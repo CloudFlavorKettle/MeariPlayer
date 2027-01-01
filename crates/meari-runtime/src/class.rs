@@ -270,6 +270,11 @@ impl NativeClass {
         class
     }
 
+    /// 메서드 묶음을 더하는 함수를 적용한다 (정의를 여러 파일에 나눠 쓸 때).
+    pub fn with(self, add: fn(NativeClass) -> NativeClass) -> Self {
+        add(self)
+    }
+
     pub fn implements(mut self, interface: &str) -> Self {
         self.interfaces.push(interface.to_string());
         self

@@ -30,6 +30,9 @@ pub enum Native {
     },
     /// `java.lang.Class` 객체가 나타내는 클래스.
     Class(ClassId),
+    /// `java.lang.ThreadLocal`이 담은 값. 스레드가 하나뿐이라 값도 하나다.
+    /// `None`은 아직 값을 정하지 않은 상태.
+    ThreadLocal(Option<Option<ObjRef>>),
     /// `java.lang.Enum`의 이름과 순서.
     Enum {
         name: Option<ObjRef>,

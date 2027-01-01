@@ -37,10 +37,10 @@ interp.expected.txt는 같은 자바 코드를 OpenJDK에서 실행해 얻은 �
 | android.jar API 23 (우분투 `libandroid-23-java`) | 컴파일할 때 참조만 함 | Apache-2.0 |
 | R8/D8 8.7.18 | 자바 클래스를 DEX로 변환 | BSD 3-Clause |
 
-## AOSP 자바 기본 부품: 라이선스 조사 (아직 가져온 코드 없음)
+## AOSP 자바 기본 부품
 
-자바 기본 부품(`java.lang`, `java.util` 등)을 AOSP에서 가져오기로 하고, 가져오기 전에
-라이선스를 조사했다. 이 절은 조사 결과이며, 실제로 파일을 가져올 때 아래에 목록을 더한다.
+자바 기본 부품(`java.lang`, `java.util` 등)은 AOSP에서 가져온다. 가져오기 전에 전체
+라이선스를 조사했고(아래 "라이선스 조사"), 실제로 가져온 파일은 "가져온 파일"에 적는다.
 
 - 출처: `https://android.googlesource.com/platform/libcore`
 - 버전: 태그 `android-6.0.1_r81` (커밋 `5bfcb2534dcdb777849221e4ff3e7f73484bd508`)
@@ -60,6 +60,8 @@ interp.expected.txt는 같은 자바 코드를 OpenJDK에서 실행해 얻은 �
 
 (Apache와 퍼블릭 도메인 표시가 함께 있는 파일 2개는 Apache 쪽에 넣어 셌다.)
 
+### 라이선스 조사
+
 확인된 것:
 - GPL인 파일은 없다. (안드로이드 7.0부터 들어온 OpenJDK 코드가 이 버전에는 없다.)
 - 처음 가져올 범위인 `java.lang`, `java.util`(concurrent 포함)은 Apache-2.0과 퍼블릭
@@ -76,3 +78,31 @@ interp.expected.txt는 같은 자바 코드를 OpenJDK에서 실행해 얻은 �
 - 퍼블릭 도메인 파일은 조건이 없지만 머리말은 그대로 둔다.
 - 머리말이 없는 파일과 XML 관련(W3C, kXML, xmlpull)은 지금 범위가 아니다. 필요해지면
   그때 다시 조사한다.
+
+### 가져온 파일
+
+- 위치: `third_party/aosp-libcore/src/` (자바 소스 63개). 모두 **고치지 않은 원본 그대로**다.
+  고치는 파일이 생기면 파일 머리말에 고쳤다는 표시를 하고 여기에 적는다.
+- 변환한 결과: `crates/meari-runtime/core/core.dex`. `third_party/aosp-libcore/build.sh`가
+  위 소스를 javac과 D8으로 변환해 만들며, 런타임 실행 파일 안에 들어간다.
+- 함께 둔 고지: `third_party/aosp-libcore/NOTICE`(libcore의 NOTICE 전체),
+  `third_party/aosp-libcore/LICENSE`(Apache-2.0). 윈도우용 배포 묶음에도 넣는다.
+- 파일마다 머리말을 확인해 분류했다.
+
+**Apache-2.0 (Apache Harmony에서 온 것): 50개**
+
+`java/io/IOException`, `java/io/InvalidObjectException`, `java/io/ObjectStreamException`, `java/io/Serializable`, `java/lang/Boolean`, `java/lang/Byte`, `java/lang/Character`, `java/lang/Cloneable`, `java/lang/Comparable`, `java/lang/Double`, `java/lang/Float`, `java/lang/Integer`, `java/lang/Iterable`, `java/lang/Long`, `java/lang/Math`, `java/lang/Number`, `java/lang/Short`, `java/lang/StackTraceElement`, `java/lang/reflect/Type`, `java/lang/reflect/TypeVariable`, `java/util/AbstractCollection`, `java/util/AbstractList`, `java/util/AbstractMap`, `java/util/AbstractSequentialList`, `java/util/AbstractSet`, `java/util/ArrayList`, `java/util/Arrays`, `java/util/Collection`, `java/util/Collections`, `java/util/Comparator`, `java/util/ConcurrentModificationException`, `java/util/DualPivotQuicksort`, `java/util/Enumeration`, `java/util/HashMap`, `java/util/HashSet`, `java/util/Iterator`, `java/util/LinkedHashMap`, `java/util/LinkedHashSet`, `java/util/LinkedList`, `java/util/List`, `java/util/ListIterator`, `java/util/Map`, `java/util/MapEntry`, `java/util/NoSuchElementException`, `java/util/Random`, `java/util/RandomAccess`, `java/util/Set`, `java/util/SortedMap`, `java/util/SortedSet`, `java/util/TreeSet`
+
+**Apache-2.0 (AOSP): 7개**
+
+`java/lang/IntegralToString`, `java/util/ComparableTimSort`, `java/util/Objects`, `java/util/TimSort`, `java/util/TreeMap`, `libcore/util/EmptyArray`, `libcore/util/Objects`
+
+**퍼블릭 도메인 (CC0, Doug Lea 등): 6개**
+
+`java/util/AbstractQueue`, `java/util/ArrayDeque`, `java/util/Deque`, `java/util/NavigableMap`, `java/util/NavigableSet`, `java/util/Queue`
+
+가져오지 않고 런타임이 직접 구현한 것(AOSP 코드를 옮기지 않았다): `Object`, `Class`,
+`String`, `StringBuilder`, `Throwable`과 기본 예외들, `Enum`, `System`, `ThreadLocal`,
+`StrictMath`(fdlibm 고지가 있는 원본을 피하려고 `sqrt`, `log`만 직접 둠),
+`java.io.ObjectStreamField`(빈 껍데기), 실수와 글자 사이의 변환(`RealToString`,
+`StringToReal` 대신), `Math`·`Character`·`Float`·`Double`의 네이티브 메서드.

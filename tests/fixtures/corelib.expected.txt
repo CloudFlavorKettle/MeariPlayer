@@ -1,0 +1,27 @@
+arrayCopy	[1, 2, 1, 2, 3, 4] [a, b, c] IOOBE ASE
+arrayList	19 first v5 9 false [v1, v2, v4] false IOOBE [] 0
+arrayListIteration	[8, 2] CME 3 8 true 37641
+arraysHelpers	[7, 7, 7, 7, 7, 0, 0] [b, c] true 35309286 true [m, e, a, r, i] [[1, 2], [3]] ear
+booleans	true true false false 1231 1237 true false
+boxing	Integer=1 Long=2 Float=3.0 Double=4.0 Character=c Boolean=true Short=5 Byte=6 30 true 9.0
+characters	true true false false A q true 15 b a 8 65535 true 2
+collectionsHelpers	[2, 3, 1, 4] [4, 3, 1, 2] 4 1 0 [x] [ab, ab, ab] 1 UOE
+doubles	0.75 0 2500.0 -0.125 true true 1 true 1072168960 4604930618986332160 100.0 1.7976931348623157E308 1.0E-5 100.0 4.9E-324
+floats	0.33333334 1.5 1051372203 3.1415927 1051372203 -1 true 3.4028235E38 0.3333333432674408 NFE
+hashMap	100 500 null -1 true true 5438 1486 100 true
+hashMapWithObjects	[a, d] [bb, cc, ff] [eee] null x null true
+integerBasics	true true 1000 -1 -5 1000 1000.0 2147483647 -2147483648
+integerBits	8 8388608 4096 8 12 986880 15790080 251658255 -1
+integerParse	123 -2147483648 255 77 NFE NFE NFE NFE
+integerText	-12345 ff ffffffff 1010 100 -2147483648 42 7
+linkedHashMap	{하나=10, 셋=3, 넷=4} [하나, 셋, 넷] [10, 3, 4]
+linkedListAndDeque	[-1, 0, 99, 1, 2, 3] -1 3 b a c 1 NSEE
+longBasics	12000000000 -884901886 -9223372036854775808 2cb417800 5ighn9c 12 11 true 9223372036854775807 -1
+math	7 3 -7 1.4142135623730951 1024.0 -1.0 1.0 3 -2 1 2.0 -1.0 0.0 5.0 3.0 180.0 909297.0 693147.0 7389056.0 463647.0
+sets	10 false true [-4, 0, 1, 2, 3, 4, 6, 7, 8, 9] -4 9 [-4, 0, 1, 2] 6 [c, a, b]
+smallNumbers	-300 -56 32767 -128 -300 -56 32767 -128
+sorting	true 1 998 0 [Alpha, bravo, charlie, delta, echo] [echo, Alpha, bravo, delta, charlie] [-1.0, 0.0, 2.5, 9.75] [-3, 0, 5, 1099511627776]
+stringBuilderMethods	>fedcba< e142.52.03null 14 e 10 42.
+stringKeys	joined joined 3105 true 47452732
+stringMethods	Meari World|Hello|7|4|14|-1|true|true|true|HELLO, MEARI WORLD|hello, meari world|HeLLo, Meari WorLd|Hello, 메아리 World|13|-1|true|Hello, Meari World!|Hell|22|true|1.5ctrue99
+treeMap	{apple=5, banana=6, kiwi=4, pear=4} apple 4 {apple=5, banana=6} banana [4, 3, 2, 1, 0] {pear=4, kiwi=4, banana=6, apple=5}

@@ -51,7 +51,11 @@ crates/
     runtime.rs       클래스 준비, 객체, 메서드 호출
     exec/            Executor 트레이트 + 해석기 (JIT 교체 지점). Dalvik 명령어 전부
     heap.rs          객체 저장소 (핸들 방식)
-    java.rs          java.lang.* 최소 구현 (Object, String, StringBuilder, 예외들, Enum, Class)
+    java.rs          런타임이 직접 구현하는 자바 클래스 (Object, Class, Throwable과 기본 예외,
+                     Enum, System, ThreadLocal)
+    strings.rs       String·StringBuilder의 메서드, System.arraycopy
+    intrinsics.rs    가져온 클래스의 메서드 중 Rust로 대신 구현하는 것 (Math, Character 등의 네이티브)
+    core/core.dex    AOSP에서 가져온 자바 기본 부품을 변환한 것. 실행 파일에 담긴다 (커밋됨)
     android/         Activity, View, LinearLayout, TextView, Button
       ui.rs            뷰 트리의 배치, 그리기, 클릭 전달
     canvas.rs        Canvas 트레이트(그리기 인터페이스) + 기록용 HeadlessCanvas
@@ -64,7 +68,10 @@ crates/
   meari-link/      메아리 링크                                   (나중에)
 testapps/hello/    테스트 앱 자바 소스와 build.sh
 testapps/interp/   해석기 검사용 자바 프로그램(Cases.java)과 build.sh
-tests/fixtures/    빌드된 hello.apk, interp.dex, interp-debug.dex, interp.expected.txt (커밋됨)
+testapps/corelib/  자바 기본 부품 검사용 자바 프로그램(Cases.java)과 build.sh
+third_party/aosp-libcore/  AOSP 6.0.1에서 가져온 자바 소스(src/, 원본 그대로), NOTICE,
+                   add.sh(파일 가져오기), build.sh(core.dex 만들기), README.md
+tests/fixtures/    빌드된 hello.apk, interp*.dex, corelib.dex, *.expected.txt (커밋됨)
 docs/THIRD-PARTY.md  외부 코드·도구 라이선스 기록
 ```
 
@@ -143,7 +150,7 @@ ARM 번역, .so 로딩, OpenGL ES, 구글 플레이 서비스, 게임 호환, �
   메아리에서 돌린 결과를 비교한다 (`crates/meari-runtime/tests/interp.rs`). 같은
   프로그램을 D8의 배포 방식과 디버그 방식으로 각각 변환해 둘 다 돌린다. 자바 컴파일러가
   내놓지 않는 명령어들은 `exec/interp.rs`의 단위 테스트가 손으로 짠 바이트코드로 확인한다.
-- 다음 후보: 자바 기본 부품을 AOSP의 것으로 채우기 (라이선스 확인 후), 리소스와 XML
+- 다음 후보: 리소스와 XML
   레이아웃 읽기, 쓰레기 수집.
 
 ### 통합: `.apk` 더블클릭 실행 (완료)
@@ -163,14 +170,36 @@ ARM 번역, .so 로딩, OpenGL ES, 구글 플레이 서비스, 게임 호환, �
 - 통합에서 남은 것: 앱 아이콘(APK의 리소스와 PNG를 읽어야 함), 시작 메뉴 등록,
   복사·붙여넣기, 알림, 설치 프로그램.
 
+### 호환성: 자바 기본 부품 가져오기 (숫자·컬렉션 완료)
+- AOSP 6.0.1(libcore, 태그 `android-6.0.1_r81`)의 자바 소스 63개를 고치지 않고 가져와
+  `core.dex`로 변환했다. 런타임이 시작할 때 올리고, 클래스는 처음 쓰일 때 준비된다.
+  - 숫자: `Integer`, `Long`, `Short`, `Byte`, `Character`, `Boolean`, `Float`, `Double`,
+    `Number`, `Math`
+  - 컬렉션: `ArrayList`, `LinkedList`, `ArrayDeque`, `HashMap`, `LinkedHashMap`, `TreeMap`,
+    `HashSet`, `LinkedHashSet`, `TreeSet`, `Arrays`, `Collections`, `Objects`, `Random`과
+    그 부모·인터페이스(`List`, `Map`, `Iterator`, `Comparable` 등), 정렬(`TimSort` 등)
+- 가져온 부품과 직접 만든 부품의 경계: 문자열·예외의 뿌리·`System`처럼 런타임 안쪽과
+  맞닿은 것은 Rust로 직접 구현하고(`java.rs`, `strings.rs`), 그 위의 것은 AOSP 코드를
+  그대로 쓴다. 가져온 클래스의 네이티브 메서드와, 우리에게 없는 부품에 기대는 메서드는
+  `Runtime::register_intrinsic`으로 Rust 구현을 끼운다(`intrinsics.rs`). 끼우지 않은
+  네이티브 메서드는 이름을 담은 오류로 멈춘다.
+- 같은 이름의 클래스가 `core.dex`와 Rust 양쪽에 있으면 런타임을 만들 때 오류가 난다.
+- 확인 방법: `testapps/corelib/Cases.java`의 검사 27개를 진짜 자바에서 돌린 결과와
+  비교한다 (`crates/meari-runtime/tests/corelib.rs`). `HashMap`은 꺼내는 순서가 자바
+  구현마다 달라서 검사가 순서에 기대지 않게 썼다.
+- 파일을 더하는 방법은 `third_party/aosp-libcore/README.md`.
+- 다음 후보: 문자열의 나머지(`split`, `format`, 정규식), 입출력(`java.io`), 스레드,
+  쓰레기 수집. 그 뒤 작은 오픈소스 앱 하나를 목표로 잡는다.
+
 - 미뤄 둔 것: 매니페스트의 리소스 참조(`@string/...`) 해석,
   짝 없는 서러게이트가 든 문자열의 정확한 표현.
 - 런타임에서 미뤄 둔 것: 쓰레기 수집(지금은 객체가 계속 남음), 스레드(`synchronized`는
   null 검사만 한다), 메서드 핸들 명령어 넷(`invoke-polymorphic`, `invoke-custom`,
   `const-method-handle`, `const-method-type`; 만나면 이름을 담은 오류로 멈춘다),
   예외의 `getStackTrace`·`printStackTrace`, 배열이 아닌 객체의 `clone()`.
-- 자바 기본 부품은 아직 아주 적다: 숫자를 객체로 감싸는 `Integer` 등(`TYPE`만 있음),
-  컬렉션, `Math`, `System`, 문자열의 대부분의 메서드가 없다. 없는 클래스·메서드를
+- 자바 기본 부품에서 아직 없는 것: 가져온 것 밖의 클래스 전부(`java.util.concurrent`,
+  `java.io`, `java.text`, `Random` 밖의 유틸리티, `Thread` 등), 문자열의 `split`·`format`·
+  정규식, `Character`의 유니코드 분류 일부, 16진 실수 읽기, 직렬화. 없는 클래스·메서드를
   부르면 자바 예외가 아니라 이름을 담은 런타임 오류로 멈추고, 앱이 catch할 수 없다.
 - 안드로이드 쪽에서 미뤄 둔 것: Activity 생명주기는 onCreate만 부른다(onStart,
   onResume 없음). 배치는 안드로이드의 측정 규칙을 크게 줄인 것이다(LayoutParams,

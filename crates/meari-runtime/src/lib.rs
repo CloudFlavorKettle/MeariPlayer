@@ -15,9 +15,11 @@ mod class;
 mod error;
 pub mod exec;
 mod heap;
+mod intrinsics;
 pub mod java;
 mod native;
 mod runtime;
+mod strings;
 mod value;
 
 pub use app::App;

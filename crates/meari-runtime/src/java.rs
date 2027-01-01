@@ -17,6 +17,9 @@ pub mod names {
     pub const STRING_BUILDER: &str = "Ljava/lang/StringBuilder;";
     pub const CHAR_SEQUENCE: &str = "Ljava/lang/CharSequence;";
     pub const ENUM: &str = "Ljava/lang/Enum;";
+    // 아래 둘은 AOSP에서 가져온 것이다 (core.dex).
+    pub const COMPARABLE: &str = "Ljava/lang/Comparable;";
+    pub const SERIALIZABLE: &str = "Ljava/io/Serializable;";
 
     pub const THROWABLE: &str = "Ljava/lang/Throwable;";
     pub const EXCEPTION: &str = "Ljava/lang/Exception;";
@@ -50,6 +53,8 @@ const THROWABLES: &[(&str, &str)] = &[
     (RUNTIME_EXCEPTION, EXCEPTION),
     ("Ljava/lang/CloneNotSupportedException;", EXCEPTION),
     ("Ljava/lang/InterruptedException;", EXCEPTION),
+    ("Ljava/lang/ClassNotFoundException;", EXCEPTION),
+    ("Ljava/lang/IllegalAccessException;", EXCEPTION),
     (NULL_POINTER_EXCEPTION, RUNTIME_EXCEPTION),
     (ARITHMETIC_EXCEPTION, RUNTIME_EXCEPTION),
     (CLASS_CAST_EXCEPTION, RUNTIME_EXCEPTION),
@@ -136,19 +141,80 @@ pub(crate) fn register(runtime: &mut Runtime) -> Result<()> {
             }),
     )?;
 
-    runtime.define_class(NativeClass::new(CLASS, Some(OBJECT)).method(
-        "getName",
-        "()Ljava/lang/String;",
-        |runtime, args| {
-            let Native::Class(class) = runtime.object(this(args)).native else {
-                return Err(
-                    ErrorKind::InvalidCode("Class가 아닌 객체를 Class로 썼습니다".into()).into(),
-                );
-            };
-            let name = binary_name(&runtime.class(class).descriptor);
-            Ok(Some(runtime.new_string(&name)?.into()))
-        },
-    ))?;
+    runtime.define_class(
+        NativeClass::new(CLASS, Some(OBJECT))
+            .implements(SERIALIZABLE)
+            .method("getName", "()Ljava/lang/String;", |runtime, args| {
+                let class = class_of_mirror(runtime, this(args))?;
+                let name = binary_name(&runtime.class(class).descriptor);
+                Ok(Some(runtime.new_string(&name)?.into()))
+            })
+            .method("toString", "()Ljava/lang/String;", |runtime, args| {
+                let class = class_of_mirror(runtime, this(args))?;
+                let info = runtime.class(class);
+                let kind = if info.access_flags & meari_dex::access::INTERFACE != 0 {
+                    "interface "
+                } else if info.descriptor.len() == 1 {
+                    "" // 기본 타입
+                } else {
+                    "class "
+                };
+                let text = format!("{kind}{}", binary_name(&info.descriptor));
+                Ok(Some(runtime.new_string(&text)?.into()))
+            })
+            .method(
+                "getComponentType",
+                "()Ljava/lang/Class;",
+                |runtime, args| {
+                    let class = class_of_mirror(runtime, this(args))?;
+                    let descriptor = runtime.class(class).descriptor.clone();
+                    let Some(element) = descriptor.strip_prefix('[') else {
+                        return Ok(Some(Value::NULL));
+                    };
+                    let element = runtime.find_class(element)?;
+                    Ok(Some(runtime.class_object(element)?.into()))
+                },
+            )
+            .method("getSuperclass", "()Ljava/lang/Class;", |runtime, args| {
+                let class = class_of_mirror(runtime, this(args))?;
+                let info = runtime.class(class);
+                match info.superclass {
+                    Some(superclass) if info.access_flags & meari_dex::access::INTERFACE == 0 => {
+                        Ok(Some(runtime.class_object(superclass)?.into()))
+                    }
+                    _ => Ok(Some(Value::NULL)),
+                }
+            })
+            .method("isArray", "()Z", |runtime, args| {
+                let class = class_of_mirror(runtime, this(args))?;
+                Ok(Some(Value::Int(
+                    runtime.class(class).element.is_some() as i32
+                )))
+            })
+            .method("isPrimitive", "()Z", |runtime, args| {
+                let class = class_of_mirror(runtime, this(args))?;
+                Ok(Some(Value::Int(
+                    (runtime.class(class).descriptor.len() == 1) as i32,
+                )))
+            })
+            .method("isInterface", "()Z", |runtime, args| {
+                let class = class_of_mirror(runtime, this(args))?;
+                let flags = runtime.class(class).access_flags;
+                Ok(Some(Value::Int(
+                    (flags & meari_dex::access::INTERFACE != 0) as i32,
+                )))
+            })
+            .method("isInstance", "(Ljava/lang/Object;)Z", |runtime, args| {
+                let class = class_of_mirror(runtime, this(args))?;
+                let is_instance = reference(args, 1)
+                    .is_some_and(|object| runtime.is_subclass(runtime.class_of(object), class));
+                Ok(Some(Value::Int(is_instance as i32)))
+            })
+            // `assert`를 쓰는 클래스가 초기화할 때 묻는다. assert는 꺼 둔다 (안드로이드와 같다).
+            .method("desiredAssertionStatus", "()Z", |_, _| {
+                Ok(Some(Value::Int(0)))
+            }),
+    )?;
 
     runtime.define_class(
         NativeClass::interface(CHAR_SEQUENCE)
@@ -160,6 +226,9 @@ pub(crate) fn register(runtime: &mut Runtime) -> Result<()> {
     runtime.define_class(
         NativeClass::new(STRING, Some(OBJECT))
             .implements(CHAR_SEQUENCE)
+            .implements(COMPARABLE)
+            .implements(SERIALIZABLE)
+            .with(crate::strings::string_methods)
             .method("length", "()I", |runtime, args| {
                 Ok(Some(Value::Int(
                     string_units(runtime, this(args))?.len() as i32
@@ -217,6 +286,8 @@ pub(crate) fn register(runtime: &mut Runtime) -> Result<()> {
     runtime.define_class(
         NativeClass::new(STRING_BUILDER, Some(OBJECT))
             .implements(CHAR_SEQUENCE)
+            .implements(SERIALIZABLE)
+            .with(crate::strings::builder_methods)
             .method("<init>", "()V", |runtime, args| {
                 runtime.object_mut(this(args)).native = Native::StringBuilder(Vec::new());
                 Ok(None)
@@ -294,6 +365,7 @@ pub(crate) fn register(runtime: &mut Runtime) -> Result<()> {
     };
     runtime.define_class(
         NativeClass::new(THROWABLE, Some(OBJECT))
+            .implements(SERIALIZABLE)
             .method("<init>", "()V", init(None, None))
             .method("<init>", "(Ljava/lang/String;)V", init(Some(1), None))
             .method(
@@ -323,23 +395,9 @@ pub(crate) fn register(runtime: &mut Runtime) -> Result<()> {
         runtime.define_class(NativeClass::new(class, Some(superclass)))?;
     }
 
-    // 기본 타입을 나타내는 클래스(`int.class` 등)와, 그것을 `TYPE`으로 갖는 클래스들.
-    // 숫자를 객체로 감싸는 기능(Integer.valueOf 등)은 아직 없다.
-    for (primitive, wrapper) in [
-        ("Z", "Ljava/lang/Boolean;"),
-        ("B", "Ljava/lang/Byte;"),
-        ("C", "Ljava/lang/Character;"),
-        ("S", "Ljava/lang/Short;"),
-        ("I", "Ljava/lang/Integer;"),
-        ("J", "Ljava/lang/Long;"),
-        ("F", "Ljava/lang/Float;"),
-        ("D", "Ljava/lang/Double;"),
-        ("V", "Ljava/lang/Void;"),
-    ] {
-        let primitive = runtime.define_class(NativeClass::new(primitive, None))?;
-        let mirror = runtime.class_object(primitive)?;
-        let wrapper = runtime.define_class(NativeClass::new(wrapper, Some(OBJECT)))?;
-        runtime.add_static_field(wrapper, "TYPE:Ljava/lang/Class;", mirror.into());
+    // 기본 타입을 나타내는 클래스 (`int.class` 등). `Integer.TYPE` 등이 가리킨다.
+    for primitive in ["Z", "B", "C", "S", "I", "J", "F", "D", "V"] {
+        runtime.define_class(NativeClass::new(primitive, None))?;
     }
 
     // 다차원 배열(`new int[3][4]`)은 컴파일러가 이 메서드 호출로 바꿔 놓는다.
@@ -367,20 +425,114 @@ pub(crate) fn register(runtime: &mut Runtime) -> Result<()> {
             ),
     )?;
 
-    // 컴파일러가 null 검사를 위해 넣는 호출 (`outer.new Inner()` 등).
+    // 스레드가 하나뿐이므로 ThreadLocal은 값 하나를 담는 상자다.
     runtime.define_class(
-        NativeClass::new("Ljava/util/Objects;", Some(OBJECT)).static_method(
-            "requireNonNull",
-            "(Ljava/lang/Object;)Ljava/lang/Object;",
-            |runtime, args| match reference(args, 0) {
-                Some(_) => Ok(Some(args[0])),
-                None => Err(runtime.throw(NULL_POINTER_EXCEPTION, "Objects.requireNonNull")),
-            },
+        NativeClass::new("Ljava/lang/ThreadLocal;", Some(OBJECT))
+            .method("<init>", "()V", |runtime, args| {
+                runtime.object_mut(this(args)).native = Native::ThreadLocal(None);
+                Ok(None)
+            })
+            .method("initialValue", "()Ljava/lang/Object;", |_, _| {
+                Ok(Some(Value::NULL))
+            })
+            .method("get", "()Ljava/lang/Object;", |runtime, args| {
+                let local = this(args);
+                if let Native::ThreadLocal(Some(value)) = runtime.object(local).native {
+                    return Ok(Some(Value::Ref(value)));
+                }
+                let initial =
+                    runtime.call_virtual(local, "initialValue()Ljava/lang/Object;", &[])?;
+                let value = initial.and_then(Value::as_ref).flatten();
+                runtime.object_mut(local).native = Native::ThreadLocal(Some(value));
+                Ok(Some(Value::Ref(value)))
+            })
+            .method("set", "(Ljava/lang/Object;)V", |runtime, args| {
+                runtime.object_mut(this(args)).native =
+                    Native::ThreadLocal(Some(reference(args, 1)));
+                Ok(None)
+            })
+            .method("remove", "()V", |runtime, args| {
+                runtime.object_mut(this(args)).native = Native::ThreadLocal(None);
+                Ok(None)
+            }),
+    )?;
+
+    // 객체를 파일에 저장하는 기능(직렬화)은 아직 없다. 가져온 컬렉션들이 초기화할 때
+    // 저장할 필드 목록을 만들기 때문에, 그 목록의 항목이 되는 빈 클래스만 둔다.
+    runtime.define_class(
+        NativeClass::new("Ljava/io/ObjectStreamField;", Some(OBJECT)).method(
+            "<init>",
+            "(Ljava/lang/String;Ljava/lang/Class;)V",
+            |_, _| Ok(None),
         ),
     )?;
 
     runtime.define_class(
+        NativeClass::new("Ljava/lang/System;", Some(OBJECT))
+            .static_method(
+                "arraycopy",
+                "(Ljava/lang/Object;ILjava/lang/Object;II)V",
+                |runtime, args| {
+                    let (from, to) = (reference(args, 0), reference(args, 2));
+                    crate::strings::array_copy(
+                        runtime,
+                        from,
+                        int(args, 1),
+                        to,
+                        int(args, 3),
+                        int(args, 4),
+                    )?;
+                    Ok(None)
+                },
+            )
+            .with(|mut class| {
+                // AOSP의 자바 코드는 배열 타입별로 나뉜 안쪽 메서드를 부른다.
+                for kind in ["Z", "B", "C", "S", "I", "J", "F", "D"] {
+                    class = class.static_method(
+                        "arraycopy",
+                        &format!("([{kind}I[{kind}II)V"),
+                        |runtime, args| {
+                            let (from, to) = (reference(args, 0), reference(args, 2));
+                            crate::strings::array_copy(
+                                runtime,
+                                from,
+                                int(args, 1),
+                                to,
+                                int(args, 3),
+                                int(args, 4),
+                            )?;
+                            Ok(None)
+                        },
+                    );
+                }
+                class
+            })
+            .static_method("identityHashCode", "(Ljava/lang/Object;)I", |_, args| {
+                Ok(Some(Value::Int(
+                    reference(args, 0).map_or(0, identity_hash),
+                )))
+            })
+            .static_method("currentTimeMillis", "()J", |_, _| {
+                let now = std::time::SystemTime::now()
+                    .duration_since(std::time::UNIX_EPOCH)
+                    .map_or(0, |elapsed| elapsed.as_millis() as i64);
+                Ok(Some(Value::Long(now)))
+            })
+            .static_method("nanoTime", "()J", |_, _| {
+                thread_local! {
+                    static START: std::time::Instant = std::time::Instant::now();
+                }
+                let nanos = START.with(|start| start.elapsed().as_nanos() as i64);
+                Ok(Some(Value::Long(nanos)))
+            }),
+    )?;
+
+    runtime.define_class(
         NativeClass::new(ENUM, Some(OBJECT))
+            .implements(COMPARABLE)
+            .implements(SERIALIZABLE)
+            .method("compareTo", "(Ljava/lang/Enum;)I", enum_compare)
+            .method("compareTo", "(Ljava/lang/Object;)I", enum_compare)
             .method("<init>", "(Ljava/lang/String;I)V", |runtime, args| {
                 runtime.object_mut(this(args)).native = Native::Enum {
                     name: reference(args, 1),
@@ -446,6 +598,26 @@ fn fill_dimensions(runtime: &mut Runtime, descriptor: &str, lengths: &[i32]) -> 
     Ok(array)
 }
 
+/// `java.lang.Class` 객체가 나타내는 클래스.
+fn class_of_mirror(runtime: &Runtime, mirror: ObjRef) -> Result<crate::ClassId> {
+    match runtime.object(mirror).native {
+        Native::Class(class) => Ok(class),
+        _ => Err(ErrorKind::InvalidCode("Class가 아닌 객체를 Class로 썼습니다".into()).into()),
+    }
+}
+
+/// `Enum.compareTo`: 선언된 순서의 차이.
+fn enum_compare(runtime: &mut Runtime, args: &[Value]) -> Result<Option<Value>> {
+    let Some(other) = reference(args, 1) else {
+        return Err(runtime.throw(NULL_POINTER_EXCEPTION, "Enum.compareTo(null)"));
+    };
+    let (mine, theirs) = (
+        enum_data(runtime, this(args))?.1,
+        enum_data(runtime, other)?.1,
+    );
+    Ok(Some(Value::Int(mine - theirs)))
+}
+
 /// 객체의 클래스 이름 (`java.lang.Object` 꼴).
 fn class_name(runtime: &Runtime, object: ObjRef) -> String {
     binary_name(&runtime.class(runtime.class_of(object)).descriptor)
@@ -467,7 +639,7 @@ fn enum_data(runtime: &Runtime, object: ObjRef) -> Result<(Option<ObjRef>, i32)>
 }
 
 /// `String.valueOf(obj)`: null이면 "null", 아니면 `obj.toString()`.
-fn object_text(runtime: &mut Runtime, object: Option<ObjRef>) -> Result<Vec<u16>> {
+pub(crate) fn object_text(runtime: &mut Runtime, object: Option<ObjRef>) -> Result<Vec<u16>> {
     let Some(object) = object else {
         return Ok(utf16("null"));
     };
@@ -482,7 +654,7 @@ fn object_text(runtime: &mut Runtime, object: Option<ObjRef>) -> Result<Vec<u16>
 /// `shortest`는 절댓값을, 원래 값과 구별되는 가장 짧은 숫자들로 적은 것이다
 /// (`1.2345e-5` 꼴). 자바는 0.001 이상 10,000,000 미만이면 보통 소수로, 그 밖이면
 /// `1.2345E-5` 꼴로 적고, 소수점 뒤에 적어도 한 자리를 둔다.
-fn real_text(shortest: String, value: f64) -> String {
+pub(crate) fn real_text(shortest: String, value: f64) -> String {
     if value.is_nan() {
         return "NaN".into();
     }
@@ -521,22 +693,22 @@ fn real_text(shortest: String, value: f64) -> String {
     }
 }
 
-fn utf16(text: &str) -> Vec<u16> {
+pub(crate) fn utf16(text: &str) -> Vec<u16> {
     text.encode_utf16().collect()
 }
 
 /// 객체마다 다른 해시값. 핸들 번호를 그대로 쓴다.
-fn identity_hash(object: ObjRef) -> i32 {
+pub(crate) fn identity_hash(object: ObjRef) -> i32 {
     object.0.get() as i32
 }
 
-fn string_units(runtime: &Runtime, object: ObjRef) -> Result<&[u16]> {
+pub(crate) fn string_units(runtime: &Runtime, object: ObjRef) -> Result<&[u16]> {
     runtime.string_units(object).ok_or_else(|| {
         ErrorKind::InvalidCode("문자열이 아닌 객체를 문자열로 썼습니다".into()).into()
     })
 }
 
-fn builder(runtime: &mut Runtime, object: ObjRef) -> Result<&mut Vec<u16>> {
+pub(crate) fn builder(runtime: &mut Runtime, object: ObjRef) -> Result<&mut Vec<u16>> {
     match &mut runtime.object_mut(object).native {
         Native::StringBuilder(units) => Ok(units),
         _ => Err(
@@ -546,7 +718,7 @@ fn builder(runtime: &mut Runtime, object: ObjRef) -> Result<&mut Vec<u16>> {
 }
 
 /// `this`의 끝에 글자들을 붙이고 `this`를 돌려준다.
-fn append(runtime: &mut Runtime, args: &[Value], text: &[u16]) -> Result<Option<Value>> {
+pub(crate) fn append(runtime: &mut Runtime, args: &[Value], text: &[u16]) -> Result<Option<Value>> {
     builder(runtime, this(args))?.extend_from_slice(text);
     Ok(Some(args[0]))
 }

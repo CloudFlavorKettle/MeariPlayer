@@ -3,7 +3,7 @@ use std::rc::Rc;
 
 use meari_dex::{access, Dex, EncodedValue};
 
-use crate::class::{parse_method_descriptor, InitState, LoadedDex};
+use crate::class::{parse_method_descriptor, InitState, LoadedDex, NativeFn};
 use crate::exec::{Executor, Interpreter};
 use crate::heap::Heap;
 use crate::java::{self, names};
@@ -24,6 +24,24 @@ const MAX_ARRAY_BYTES: usize = 256 << 20;
 /// 배열의 차원 수 한도 (자바 가상 머신 명세).
 const MAX_ARRAY_DIMENSIONS: usize = 255;
 
+/// AOSP에서 가져온 자바 기본 부품 (`third_party/aosp-libcore`를 변환한 것).
+static CORE_DEX: &[u8] = include_bytes!("../core/core.dex");
+
+thread_local! {
+    /// 파싱해 둔 기본 부품. 런타임을 여러 번 만들어도 한 번만 파싱한다.
+    static CORE: std::cell::OnceCell<Rc<LoadedDex>> = const { std::cell::OnceCell::new() };
+}
+
+fn core_dex() -> Result<Rc<LoadedDex>> {
+    CORE.with(|cell| {
+        if let Some(loaded) = cell.get() {
+            return Ok(loaded.clone());
+        }
+        let loaded = Rc::new(LoadedDex::new(Dex::parse(CORE_DEX)?)?);
+        Ok(cell.get_or_init(|| loaded).clone())
+    })
+}
+
 /// 실행 중인 앱 하나의 세계: 클래스, 객체, 메서드 호출.
 pub struct Runtime {
     classes: Vec<Class>,
@@ -31,6 +49,9 @@ pub struct Runtime {
     by_descriptor: HashMap<String, ClassId>,
     /// DEX에 있지만 아직 쓰인 적이 없어 준비하지 않은 클래스들.
     pending: HashMap<String, (Rc<LoadedDex>, usize)>,
+    /// DEX 클래스의 메서드 가운데 런타임이 Rust로 대신 구현하는 것들.
+    /// 키는 `Lcls;->name(sig)ret`. 클래스를 준비할 때 본문으로 끼워 넣는다.
+    intrinsics: HashMap<String, NativeFn>,
     heap: Heap,
     /// 문자열 상수는 내용이 같으면 같은 객체여야 한다.
     interned: HashMap<String, ObjRef>,
@@ -89,6 +110,7 @@ impl Runtime {
             methods: Vec::new(),
             by_descriptor: HashMap::new(),
             pending: HashMap::new(),
+            intrinsics: HashMap::new(),
             heap: Heap::default(),
             interned: HashMap::new(),
             executor,
@@ -98,7 +120,11 @@ impl Runtime {
             caught: None,
             redraw_requested: false,
         };
+        // AOSP에서 가져온 자바 기본 부품을 먼저 올리고(쓰일 때 준비된다), 그 위에
+        // 런타임이 직접 구현하는 클래스들을 등록한다.
+        runtime.load_shared_dex(core_dex()?)?;
         java::register(&mut runtime)?;
+        crate::intrinsics::register(&mut runtime)?;
         Ok(runtime)
     }
 
@@ -106,7 +132,10 @@ impl Runtime {
 
     /// DEX의 클래스들을 등록한다. 각 클래스는 처음 쓰일 때 준비된다.
     pub fn load_dex(&mut self, dex: Dex) -> Result<()> {
-        let loaded = Rc::new(LoadedDex::new(dex)?);
+        self.load_shared_dex(Rc::new(LoadedDex::new(dex)?))
+    }
+
+    fn load_shared_dex(&mut self, loaded: Rc<LoadedDex>) -> Result<()> {
         for (index, class) in loaded.dex.classes().iter().enumerate() {
             let descriptor = loaded.dex.type_descriptor(class.class).unwrap_or_default();
             if self.by_descriptor.contains_key(descriptor) || self.pending.contains_key(descriptor)
@@ -125,7 +154,9 @@ impl Runtime {
     /// 런타임이 직접 구현하는 클래스를 등록한다. 상위 클래스와 인터페이스는 먼저
     /// 등록되어 있어야 한다.
     pub fn define_class(&mut self, definition: NativeClass) -> Result<ClassId> {
-        if self.by_descriptor.contains_key(&definition.descriptor) {
+        if self.by_descriptor.contains_key(&definition.descriptor)
+            || self.pending.contains_key(&definition.descriptor)
+        {
             return Err(ErrorKind::Unsupported(format!(
                 "같은 이름의 클래스가 이미 있습니다: {}",
                 definition.descriptor
@@ -339,6 +370,8 @@ impl Runtime {
             let id = &dex.methods()[method.method as usize];
             let descriptor = dex.proto_descriptor(id.proto).unwrap_or_default();
             let (params, ret) = parse_method_descriptor(&descriptor)?;
+            let full_name = format!("{}->{}{descriptor}", type_of(id.class), text(id.name));
+            let intrinsic = self.intrinsics.get(&full_name).cloned();
             new_methods.push(Method {
                 class: class_id,
                 name: text(id.name).to_string(),
@@ -346,12 +379,14 @@ impl Runtime {
                 access_flags: method.access_flags,
                 params,
                 ret,
-                body: match &method.code {
-                    Some(code) => Body::Bytecode {
+                body: match (intrinsic, &method.code) {
+                    // 런타임이 Rust로 대신 구현하는 메서드 (원래 native이든 아니든).
+                    (Some(native), _) => Body::Native(native),
+                    (None, Some(code)) => Body::Bytecode {
                         dex: loaded.clone(),
                         code: Rc::new(code.clone()),
                     },
-                    None => Body::None,
+                    (None, None) => Body::None,
                 },
             });
         }
@@ -549,13 +584,17 @@ impl Runtime {
             .find_map(|&parent| self.find_static_field_in(parent, key, depth + 1))
     }
 
-    /// 런타임이 직접 구현하는 클래스에 static 필드를 더한다. `key`는 `name:type`.
-    pub(crate) fn add_static_field(&mut self, class: ClassId, key: &str, value: Value) {
-        let class = &mut self.classes[class.0 as usize];
-        class
-            .static_fields
-            .insert(key.to_string(), class.statics.len());
-        class.statics.push(value);
+    /// DEX에 있는 클래스의 메서드 하나를 Rust 구현으로 바꿔 끼운다. 그 클래스가
+    /// 준비되기 전에(보통 런타임을 만들 때) 불러야 한다.
+    pub fn register_intrinsic(
+        &mut self,
+        class: &str,
+        name: &str,
+        descriptor: &str,
+        body: impl Fn(&mut Runtime, &[Value]) -> Result<Option<Value>> + 'static,
+    ) {
+        self.intrinsics
+            .insert(format!("{class}->{name}{descriptor}"), Rc::new(body));
     }
 
     pub fn static_field(&self, class: ClassId, slot: usize) -> Value {
@@ -827,7 +866,7 @@ impl Runtime {
             let what = self.method_display(method);
             if info.access_flags & access::NATIVE != 0 {
                 return Err(ErrorKind::Unsupported(format!(
-                    "네이티브 코드(.so)로 구현된 메서드: {what}"
+                    "구현되지 않은 네이티브 메서드: {what}"
                 ))
                 .into());
             }
