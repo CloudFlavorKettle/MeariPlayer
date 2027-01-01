@@ -1,0 +1,179 @@
+/*
+ * 메아리 플레이어의 안드로이드 부품. 메아리 프로젝트가 직접 쓴 파일이다 (Apache-2.0).
+ * 공개된 API 설명에 맞춰 새로 썼다.
+ */
+package android.graphics;
+
+/**
+ * 그리는 도구. 그려지는 곳은 Bitmap이거나 화면의 뷰다. 실제로 점을 찍는 일은 런타임이
+ * 한다 (native 메서드).
+ */
+public class Canvas {
+    /** 그릴 곳이 아직 없는 Canvas. setBitmap으로 정해야 그릴 수 있다. */
+    public Canvas() {
+    }
+
+    public Canvas(Bitmap bitmap) {
+        if (bitmap == null) {
+            throw new NullPointerException("bitmap");
+        }
+        setBitmap(bitmap);
+    }
+
+    public native void setBitmap(Bitmap bitmap);
+
+    public native int getWidth();
+
+    public native int getHeight();
+
+    // 좌표 옮기기와 그릴 범위
+
+    public native int save();
+
+    public native void restore();
+
+    public native int getSaveCount();
+
+    public native void restoreToCount(int saveCount);
+
+    public native void translate(float dx, float dy);
+
+    public native void scale(float sx, float sy);
+
+    public final void scale(float sx, float sy, float px, float py) {
+        translate(px, py);
+        scale(sx, sy);
+        translate(-px, -py);
+    }
+
+    public native void rotate(float degrees);
+
+    public final void rotate(float degrees, float px, float py) {
+        translate(px, py);
+        rotate(degrees);
+        translate(-px, -py);
+    }
+
+    public native boolean clipRect(float left, float top, float right, float bottom);
+
+    public boolean clipRect(int left, int top, int right, int bottom) {
+        return clipRect((float) left, (float) top, (float) right, (float) bottom);
+    }
+
+    public boolean clipRect(Rect rect) {
+        return clipRect((float) rect.left, (float) rect.top, (float) rect.right,
+                (float) rect.bottom);
+    }
+
+    public boolean clipRect(RectF rect) {
+        return clipRect(rect.left, rect.top, rect.right, rect.bottom);
+    }
+
+    // 전체 칠하기
+
+    private native void nDrawColor(int color, String mode);
+
+    public void drawColor(int color) {
+        nDrawColor(color, "SRC_OVER");
+    }
+
+    public void drawColor(int color, PorterDuff.Mode mode) {
+        nDrawColor(color, mode.name());
+    }
+
+    public void drawARGB(int a, int r, int g, int b) {
+        drawColor(Color.argb(a, r, g, b));
+    }
+
+    public void drawRGB(int r, int g, int b) {
+        drawColor(Color.rgb(r, g, b));
+    }
+
+    public void drawPaint(Paint paint) {
+        drawColor(paint.getColor());
+    }
+
+    // 도형
+
+    public native void drawRect(float left, float top, float right, float bottom, Paint paint);
+
+    public void drawRect(RectF rect, Paint paint) {
+        drawRect(rect.left, rect.top, rect.right, rect.bottom, paint);
+    }
+
+    public void drawRect(Rect rect, Paint paint) {
+        drawRect((float) rect.left, (float) rect.top, (float) rect.right, (float) rect.bottom,
+                paint);
+    }
+
+    public native void drawCircle(float cx, float cy, float radius, Paint paint);
+
+    private native void nDrawOval(float left, float top, float right, float bottom, Paint paint);
+
+    public void drawOval(RectF oval, Paint paint) {
+        nDrawOval(oval.left, oval.top, oval.right, oval.bottom, paint);
+    }
+
+    private native void nDrawRoundRect(float left, float top, float right, float bottom,
+            float rx, float ry, Paint paint);
+
+    public void drawRoundRect(RectF rect, float rx, float ry, Paint paint) {
+        nDrawRoundRect(rect.left, rect.top, rect.right, rect.bottom, rx, ry, paint);
+    }
+
+    public native void drawLine(float startX, float startY, float stopX, float stopY,
+            Paint paint);
+
+    /** 점 넷(x0, y0, x1, y1)마다 선 하나. */
+    public void drawLines(float[] points, Paint paint) {
+        for (int i = 0; i + 3 < points.length; i += 4) {
+            drawLine(points[i], points[i + 1], points[i + 2], points[i + 3], paint);
+        }
+    }
+
+    public native void drawPath(Path path, Paint paint);
+
+    // 그림
+
+    private native void nDrawBitmap(Bitmap bitmap, int srcLeft, int srcTop, int srcRight,
+            int srcBottom, float left, float top, float right, float bottom, Paint paint);
+
+    public void drawBitmap(Bitmap bitmap, float left, float top, Paint paint) {
+        int width = bitmap.getWidth();
+        int height = bitmap.getHeight();
+        nDrawBitmap(bitmap, 0, 0, width, height, left, top, left + width, top + height, paint);
+    }
+
+    public void drawBitmap(Bitmap bitmap, Rect src, RectF dst, Paint paint) {
+        if (dst == null) {
+            throw new NullPointerException("dst");
+        }
+        if (src == null) {
+            nDrawBitmap(bitmap, 0, 0, bitmap.getWidth(), bitmap.getHeight(), dst.left, dst.top,
+                    dst.right, dst.bottom, paint);
+        } else {
+            nDrawBitmap(bitmap, src.left, src.top, src.right, src.bottom, dst.left, dst.top,
+                    dst.right, dst.bottom, paint);
+        }
+    }
+
+    public void drawBitmap(Bitmap bitmap, Rect src, Rect dst, Paint paint) {
+        if (dst == null) {
+            throw new NullPointerException("dst");
+        }
+        drawBitmap(bitmap, src, new RectF(dst), paint);
+    }
+
+    // 글자
+
+    /** (x, y)는 글자의 밑줄 자리다. */
+    public native void drawText(String text, float x, float y, Paint paint);
+
+    public void drawText(String text, int start, int end, float x, float y, Paint paint) {
+        drawText(text.substring(start, end), x, y, paint);
+    }
+
+    public void drawText(CharSequence text, int start, int end, float x, float y, Paint paint) {
+        drawText(text.subSequence(start, end).toString(), x, y, paint);
+    }
+}

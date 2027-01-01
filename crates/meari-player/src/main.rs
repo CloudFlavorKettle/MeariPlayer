@@ -395,6 +395,18 @@ fn print_screen(screen: &mut Screen) -> Result<(), Box<dyn std::error::Error>> {
                 "  비치는 사각형 ({}, {}) {}x{} 색 #{:06X} 진하기 {}/255",
                 rect.x, rect.y, rect.width, rect.height, color.0, alpha
             ),
+            DrawCommand::Image { x, y, image } => {
+                // 그림은 글로 옮길 수 없으니 크기와, 쓰인 색의 가짓수만 알린다.
+                let mut colors: Vec<u32> = image.pixels().to_vec();
+                colors.sort_unstable();
+                colors.dedup();
+                println!(
+                    "  그림 ({x}, {y}) {}x{} 색 {}가지",
+                    image.width(),
+                    image.height(),
+                    colors.len()
+                );
+            }
             DrawCommand::Text { text, x, y, .. } => println!("  글자 ({x}, {y}) {text:?}"),
         }
     }

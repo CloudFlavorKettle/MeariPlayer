@@ -40,7 +40,8 @@ target\release\meari register
 
 지금 목표는 진짜 앱 하나를 고치지 않고 실행하는 것입니다: F-Droid의 오픈소스 게임
 [Dodge](https://f-droid.org/packages/com.dozingcatsoftware.dodge/). 리소스 읽기(앱 이름·글자·색)와
-XML 화면 읽기가 되어 메뉴 화면까지 뜨고, 직접 그리기와 스레드가 남았습니다.
+XML 화면 읽기, 직접 그리기(Canvas)가 되어 메뉴 화면까지 뜨고, 게임을 움직이게 할 스레드가
+남았습니다.
 
 ## 라이선스
 

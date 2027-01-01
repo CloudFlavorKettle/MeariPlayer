@@ -6,6 +6,7 @@
 //! 뷰의 상태([`ViewData`])는 자바 객체의 네이티브 데이터에 들어 있고, 배치와
 //! 그리기는 [`ui`]가 맡는다.
 
+pub mod graphics;
 pub mod inflate;
 pub mod ui;
 mod views;
@@ -59,6 +60,16 @@ pub struct ViewData {
     pub background: Option<u32>,
     /// 부모에게 바라는 크기와 자리. `None`이면 부모 종류의 기본값.
     pub layout: Option<LayoutParams>,
+    /// 앱의 클래스가 `onDraw`를 재정의했는가 (자기 모습을 직접 그리는 뷰).
+    pub custom_draw: bool,
+    /// 앱의 클래스가 `onSizeChanged`를 재정의했는가.
+    pub size_hook: bool,
+    /// 마지막으로 뷰에 알려 준 크기.
+    pub known_size: (i32, i32),
+    /// SurfaceView의 그릴 곳.
+    pub surface: Option<graphics::Surface>,
+    /// `onDraw`가 마지막으로 그린 그림.
+    pub picture: Option<graphics::SharedPixmap>,
 }
 
 /// `View.VISIBLE`(0), `INVISIBLE`(4), `GONE`(8).
@@ -185,6 +196,11 @@ impl ViewData {
             padding: None,
             background: None,
             layout: None,
+            custom_draw: false,
+            size_hook: false,
+            known_size: (0, 0),
+            surface: None,
+            picture: None,
         })
     }
 }
@@ -429,6 +445,7 @@ fn resource_string(runtime: &mut Runtime, args: &[Value]) -> Result<Option<Value
 /// 안드로이드 클래스들을 런타임에 등록한다.
 pub fn register(runtime: &mut Runtime) -> Result<()> {
     register_host(runtime);
+    graphics::register(runtime);
     runtime.define_class(log_class())?;
     runtime.define_class(NativeClass::new(
         RESOURCES_NOT_FOUND,

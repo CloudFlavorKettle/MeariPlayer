@@ -22,6 +22,11 @@ public class Paint {
     private float strokeWidth;
     private Style style = Style.FILL;
     private Align textAlign = Align.LEFT;
+    /** style과 textAlign의 순서 번호. 런타임이 그릴 때 읽는다. */
+    private int styleCode;
+    private int alignCode;
+    private boolean filterBitmap;
+    private boolean dither;
 
     public Paint() {
     }
@@ -39,8 +44,10 @@ public class Paint {
         antiAlias = other.antiAlias;
         textSize = other.textSize;
         strokeWidth = other.strokeWidth;
-        style = other.style;
-        textAlign = other.textAlign;
+        setStyle(other.style);
+        setTextAlign(other.textAlign);
+        filterBitmap = other.filterBitmap;
+        dither = other.dither;
     }
 
     public int getColor() {
@@ -93,6 +100,7 @@ public class Paint {
 
     public void setStyle(Style style) {
         this.style = style;
+        styleCode = style.ordinal();
     }
 
     public Align getTextAlign() {
@@ -101,5 +109,45 @@ public class Paint {
 
     public void setTextAlign(Align textAlign) {
         this.textAlign = textAlign;
+        alignCode = textAlign.ordinal();
+    }
+
+    public boolean isFilterBitmap() {
+        return filterBitmap;
+    }
+
+    /** 그림을 늘일 때 부드럽게 할지. 값만 기억한다 (늘일 때는 가까운 점을 그대로 쓴다). */
+    public void setFilterBitmap(boolean filter) {
+        filterBitmap = filter;
+    }
+
+    public boolean isDither() {
+        return dither;
+    }
+
+    public void setDither(boolean dither) {
+        this.dither = dither;
+    }
+
+    /**
+     * 글자가 차지할 너비. 런타임에는 글꼴이 없어서 어림값이다: 영문·숫자는 글자 크기의
+     * 절반, 그 밖의 글자(한글 등)는 글자 크기만큼으로 센다.
+     */
+    public float measureText(String text) {
+        float width = 0;
+        for (int i = 0; i < text.length(); i++) {
+            width += text.charAt(i) < 0x80 ? textSize / 2 : textSize;
+        }
+        return width;
+    }
+
+    /** 글자의 밑줄 자리에서 위쪽 끝까지 (음수). */
+    public float ascent() {
+        return -0.8f * textSize;
+    }
+
+    /** 글자의 밑줄 자리에서 아래쪽 끝까지. */
+    public float descent() {
+        return 0.2f * textSize;
     }
 }

@@ -10,18 +10,20 @@ use std::path::Path;
 use std::ptr::{null, null_mut};
 
 use meari_runtime::canvas::{Canvas, Color, DrawCommand, Rect, Size};
+use meari_runtime::pixmap::Pixmap;
 use meari_runtime::App;
 
 use crate::journal::Journal;
 use crate::manager::library::Library;
 use windows_sys::Win32::Foundation::{GetLastError, HWND, LPARAM, LRESULT, RECT, SIZE, WPARAM};
 use windows_sys::Win32::Graphics::Gdi::{
-    AlphaBlend, BeginPaint, BitBlt, CreateCompatibleBitmap, CreateCompatibleDC, CreateFontW,
-    CreateSolidBrush, DeleteDC, DeleteObject, EndPaint, FillRect, GetTextExtentPoint32W,
-    InvalidateRect, RedrawWindow, SelectObject, SetBkMode, SetPixel, SetTextColor, TextOutW,
-    AC_SRC_OVER, BLENDFUNCTION, CLEARTYPE_QUALITY, CLIP_DEFAULT_PRECIS, DEFAULT_CHARSET,
-    DEFAULT_PITCH, FW_NORMAL, HDC, HFONT, HGDIOBJ, OUT_DEFAULT_PRECIS, PAINTSTRUCT, RDW_INVALIDATE,
-    RDW_UPDATENOW, SRCCOPY, TRANSPARENT,
+    AlphaBlend, BeginPaint, BitBlt, CreateCompatibleBitmap, CreateCompatibleDC, CreateDIBSection,
+    CreateFontW, CreateSolidBrush, DeleteDC, DeleteObject, EndPaint, FillRect,
+    GetTextExtentPoint32W, InvalidateRect, RedrawWindow, SelectObject, SetBkMode, SetPixel,
+    SetTextColor, TextOutW, AC_SRC_ALPHA, AC_SRC_OVER, BITMAPINFO, BITMAPINFOHEADER, BI_RGB,
+    BLENDFUNCTION, CLEARTYPE_QUALITY, CLIP_DEFAULT_PRECIS, DEFAULT_CHARSET, DEFAULT_PITCH,
+    DIB_RGB_COLORS, FW_NORMAL, HDC, HFONT, HGDIOBJ, OUT_DEFAULT_PRECIS, PAINTSTRUCT,
+    RDW_INVALIDATE, RDW_UPDATENOW, SRCCOPY, TRANSPARENT,
 };
 use windows_sys::Win32::System::LibraryLoader::GetModuleHandleW;
 use windows_sys::Win32::UI::Shell::SetCurrentProcessExplicitAppUserModelID;
@@ -545,6 +547,50 @@ impl Canvas for GdiCanvas {
         }
         self.commands
             .push(DrawCommand::BlendRect { rect, color, alpha });
+    }
+
+    fn draw_image(&mut self, x: i32, y: i32, image: &Pixmap) {
+        let (width, height) = (image.width(), image.height());
+        let mut info: BITMAPINFO = unsafe { std::mem::zeroed() };
+        info.bmiHeader.biSize = std::mem::size_of::<BITMAPINFOHEADER>() as u32;
+        info.bmiHeader.biWidth = width;
+        // 음수 높이: 점들이 위에서 아래 순서다.
+        info.bmiHeader.biHeight = -height;
+        info.bmiHeader.biPlanes = 1;
+        info.bmiHeader.biBitCount = 32;
+        info.bmiHeader.biCompression = BI_RGB as _;
+        // SAFETY: 그림과 같은 크기의 점 저장소를 만들어 점들을 베끼고, 비치는 정도를
+        // 살려 덧칠한 뒤, 만든 것은 모두 지운다. 그림의 점은 윈도우가 바라는 모양
+        // (파랑·초록·빨강·비침 순서, 색에 비침이 미리 곱해짐)과 같다.
+        unsafe {
+            let mut bits: *mut c_void = null_mut();
+            let dib = CreateDIBSection(self.dc, &info, DIB_RGB_COLORS, &mut bits, null_mut(), 0);
+            if !dib.is_null() && !bits.is_null() {
+                let pixels = image.pixels();
+                std::ptr::copy_nonoverlapping(pixels.as_ptr(), bits as *mut u32, pixels.len());
+                let source = CreateCompatibleDC(self.dc);
+                let old = SelectObject(source, dib);
+                let blend = BLENDFUNCTION {
+                    BlendOp: AC_SRC_OVER as u8,
+                    BlendFlags: 0,
+                    SourceConstantAlpha: 255,
+                    AlphaFormat: AC_SRC_ALPHA as u8,
+                };
+                AlphaBlend(
+                    self.dc, x, y, width, height, source, 0, 0, width, height, blend,
+                );
+                SelectObject(source, old);
+                DeleteDC(source);
+            }
+            if !dib.is_null() {
+                DeleteObject(dib);
+            }
+        }
+        self.commands.push(DrawCommand::Image {
+            x,
+            y,
+            image: image.clone(),
+        });
     }
 
     fn draw_text(&mut self, text: &str, x: i32, y: i32, font_px: i32, color: Color) {

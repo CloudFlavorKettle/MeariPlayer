@@ -10,6 +10,7 @@ use super::views::default_layout;
 use super::Dim;
 use super::{view, view_mut, GroupKind, LayoutParams, Parent, Visibility, Widget};
 use crate::canvas::{Canvas, Color, Rect, Size};
+use crate::pixmap::TextAlign;
 use crate::{ErrorKind, ObjRef, Result, Runtime, Value};
 
 /// 글자 높이(픽셀)의 기본값.
@@ -23,7 +24,7 @@ const BUTTON_MIN_HEIGHT: i32 = 48;
 /// Button의 바탕이 자기 자리 안쪽으로 들어가는 정도.
 const BUTTON_INSET: i32 = 2;
 /// 뷰가 이보다 깊게 중첩되면 오류로 멈춘다 (Rust 스택 보호).
-const MAX_DEPTH: usize = 256;
+pub(crate) const MAX_DEPTH: usize = 256;
 
 // `android.view.Gravity`의 값들.
 const GRAVITY_HORIZONTAL_MASK: i32 = 0x07;
@@ -60,7 +61,7 @@ fn palette(runtime: &Runtime) -> Palette {
     }
 }
 
-fn too_deep() -> crate::Error {
+pub(crate) fn too_deep() -> crate::Error {
     ErrorKind::Unsupported("뷰가 너무 깊게 중첩되어 있습니다".into()).into()
 }
 
@@ -146,6 +147,7 @@ pub fn render(
         0,
     )?;
     place(runtime, root, window, 0)?;
+    super::graphics::prepare(runtime, root, 0)?;
     draw(runtime, canvas, root, 0)
 }
 
@@ -602,6 +604,32 @@ fn draw(runtime: &Runtime, canvas: &mut dyn Canvas, object: ObjRef, depth: usize
             for &child in children {
                 draw(runtime, canvas, child, depth + 1)?;
             }
+        }
+    }
+    // 앱이 직접 그린 것: SurfaceView의 앞쪽 그림과 onDraw의 그림.
+    let surface = data.surface.as_ref().and_then(|s| s.buffers.as_ref());
+    for picture in surface
+        .map(|(front, _)| front)
+        .into_iter()
+        .chain(&data.picture)
+    {
+        let picture = picture.borrow();
+        canvas.draw_image(frame.x, frame.y, &picture);
+        for item in &picture.texts {
+            let width = canvas.text_size(&item.text, item.font_px).width;
+            let x = match item.align {
+                TextAlign::Left => item.x,
+                TextAlign::Center => item.x - width / 2,
+                TextAlign::Right => item.x - width,
+            };
+            let color = Color(item.color);
+            canvas.draw_text(
+                &item.text,
+                frame.x + x,
+                frame.y + item.y,
+                item.font_px,
+                color,
+            );
         }
     }
     Ok(())

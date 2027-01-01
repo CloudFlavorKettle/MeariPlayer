@@ -72,14 +72,19 @@ crates/
     core/core.dex    AOSP에서 가져온 자바 기본 부품을 변환한 것. 실행 파일에 담긴다 (커밋됨)
     core/java/       AOSP 것을 쓸 수 없어 메아리가 자바로 직접 쓴 부품. core.dex에 함께 들어간다.
                      안드로이드 부품 가운데 자바로 쓰는 편이 쉬운 것도 여기 있다 (android/:
-                     Bundle, Handler, Message, Paint, SurfaceView, Display, SharedPreferences 등.
+                     Bundle, Handler, Message, SurfaceView, Display, SharedPreferences,
+                     graphics/의 Canvas·Bitmap·Path·Paint·Rect·RectF·Color 등.
                      dev/meari/android/: 그 구현과, 런타임에 묻는 창구 Host)
     android/         Context(저장 폴더, 리소스, 설정 저장소), Resources, Activity, Log
       views.rs         뷰 클래스들: View, ViewGroup, LinearLayout, FrameLayout, TableLayout,
                        TableRow, TextView, Button
       inflate.rs       화면 XML(res/layout)을 읽어 뷰 만들기, XML 속성 적용
+      graphics.rs      앱이 직접 그리는 길: Canvas·Bitmap·Path의 Rust 구현, SurfaceView의
+                       그릴 곳, onDraw 부르기
       ui.rs            뷰 트리의 측정·배치, 그리기, 클릭 전달
     canvas.rs        Canvas 트레이트(그리기 인터페이스) + 기록용 HeadlessCanvas
+    pixmap.rs        점으로 된 그림(Pixmap)과 그 위에 도형 그리기. 앱이 직접 그리는 것은
+                     모두 여기서 점 단위로 그려진다
     app.rs           App: APK를 열어 실행. 플레이어는 render와 click만 부른다
   meari-player/    실행 파일 둘                                  (있음)
     main.rs          `meari`: 명령줄 (manifest, resources, dex, run, register, unregister)
@@ -100,11 +105,12 @@ testapps/counter/  파일 저장 테스트 앱 (누른 횟수를 저장해 두�
 testapps/memo/     글자 입력 테스트 앱. 입력창(EditText)이 없는 동안은 "켜지지 않는 앱"의 본보기
 testapps/label/    리소스 테스트 앱 (앱 이름·글자·색을 리소스 번호로 꺼낸다)
 testapps/menu/     화면 XML 테스트 앱 (화면을 res/layout/main.xml로 만들고, 설정 저장소를 쓴다)
+testapps/draw/     직접 그리기 테스트 앱 (onDraw로 그리는 뷰와, Canvas를 빌려 그리는 SurfaceView)
 testapps/interp/   해석기 검사용 자바 프로그램(Cases.java)과 build.sh
 testapps/corelib/  자바 기본 부품 검사용 자바 프로그램(Cases.java)과 build.sh
 third_party/aosp-libcore/  AOSP 6.0.1에서 가져온 자바 소스(src/, 원본 그대로), NOTICE,
                    add.sh(파일 가져오기), build.sh(core.dex 만들기), README.md
-tests/fixtures/    빌드된 hello.apk, counter.apk, memo.apk, label.apk, menu.apk, interp*.dex, corelib.dex, *.expected.txt (커밋됨)
+tests/fixtures/    빌드된 hello.apk, counter.apk, memo.apk, label.apk, menu.apk, draw.apk, interp*.dex, corelib.dex, *.expected.txt (커밋됨)
 docs/THIRD-PARTY.md  외부 코드·도구 라이선스 기록
 ```
 
@@ -125,7 +131,7 @@ cargo build && target\debug\meariw                        # 관리 창 (윈도�
 cargo build && target\debug\meari register                 # .apk 더블클릭 등록 (윈도우)
 target\debug\meari unregister                              # 등록 해제
 ```
-테스트 앱을 고쳤을 때만 `testapps/hello/build.sh`로 hello.apk를 다시 만든다 (`testapps/counter`, `testapps/memo`, `testapps/label`, `testapps/menu`도 같다)
+테스트 앱을 고쳤을 때만 `testapps/hello/build.sh`로 hello.apk를 다시 만든다 (`testapps/counter`, `testapps/memo`, `testapps/label`, `testapps/menu`, `testapps/draw`도 같다)
 (필요한 도구는 스크립트 머리말 참고). `testapps/interp/build.sh`도 같다: Cases.java를
 고쳤을 때만 돌리며, DEX 둘과 함께 진짜 자바에서 돌린 기대 결과도 다시 만든다.
 
@@ -292,7 +298,7 @@ ARM 번역, .so 로딩, OpenGL ES, 구글 플레이 서비스, 게임 호환, �
 |---|---|---|
 | 1 | 리소스 표 읽기: 앱 이름, 글자, 색, 숫자 (`Resources`, `Context.getString`) | 완료 |
 | 2 | XML 화면 읽기(`setContentView(int)`, `findViewById`)와 Dodge가 쓰는 뷰들 | 완료 |
-| 3 | 직접 그리기: `Canvas`, `Paint`, `Path`, `Bitmap`, `SurfaceView` | |
+| 3 | 직접 그리기: `Canvas`, `Paint`, `Path`, `Bitmap`, `SurfaceView` | 완료 |
 | 4 | 스레드와 `Handler`(게임이 스스로 움직이게) | |
 | 5 | 터치·키보드 입력, 설정 저장(`SharedPreferences`), 나머지 자잘한 것 | |
 
@@ -300,6 +306,32 @@ ARM 번역, .so 로딩, OpenGL ES, 구글 플레이 서비스, 게임 호환, �
   "Free Play"를 누르면 메뉴가 사라지고 게임이 시작되지만 게임판은 아직 그려지지 않는다
   (SurfaceView가 자리만 차지한다). "Help/About"과 "Preferences"는 `android.content.Intent`가
   없어 멈춘다 (다른 화면으로 넘어가기).
+- 3단계 뒤의 Dodge: 게임판을 그리는 코드는 돌 준비가 됐지만, Dodge는 게임 스레드가
+  장면을 그리므로 화면에는 아직 검은 게임판만 보인다. 게임 스레드가 하는 일(한 박자
+  진행 → 장면 그리기)을 시험용 코드로 대신 불러 보니 Dodge가 그린 게임판(출발·도착 구역,
+  공, 총알들)이 그대로 나왔고, 디버그 빌드에서 장면당 2ms쯤 걸렸다.
+- 직접 그리기:
+  - 앱이 그리는 것은 창의 GDI가 아니라 런타임 안의 그림(`pixmap.rs`)에 점 단위로 그려진다
+    (폰에서도 소프트웨어가 하는 일이다). 창은 완성된 그림을 `Canvas::draw_image`로 받아
+    올리기만 한다. 그래서 윈도우 없이도 테스트가 점의 색을 확인할 수 있다.
+  - 도형은 모두 다각형으로 바꿔 칠한다. 가장자리는 `Paint`의 antiAlias에 따라 매끄럽게
+    하고, 겹친 곳은 감긴 방향(또는 홀짝)으로 판단한다. 테두리(STROKE)는 조각마다 네모,
+    꺾이는 곳마다 동그라미를 만들어 한 번에 칠한다 (선 끝은 잘린 모양, 꺾이는 곳은 둥글게).
+  - `Canvas`: drawRect·drawCircle·drawOval·drawRoundRect·drawLine(s)·drawPath·drawBitmap·
+    drawText·drawColor, save/restore, translate·scale·rotate, clipRect(사각형만).
+    `Path`: 선, 2·3차 굽은 선, 원·타원·사각형 더하기, 채우기 규칙 둘.
+    `Bitmap`: 만들기, 크기 바꿔 베끼기, 점 읽고 쓰기. `Rect`·`RectF`·`Color`·`PorterDuff.Mode`.
+  - 글자: 런타임에는 글꼴이 없어서, 그림 위에 놓을 글자를 목록으로 적어 두고 창이 그림
+    위에 그린다. 그래서 글자는 항상 그 그림의 도형들 위에 나오고, 글자가 그려진 Bitmap을
+    다른 곳에 그리면 글자는 따라가지 않는다(알림을 남긴다). `Paint.measureText`는 어림값이다.
+  - `SurfaceView`: 뷰의 자리가 정해지면 그릴 곳(앞쪽·뒤쪽 그림)을 만들고 Callback의
+    `surfaceCreated`·`surfaceChanged`를 부른다. `lockCanvas`는 뒤쪽 그림의 Canvas를
+    내주고, `unlockCanvasAndPost`가 그 내용을 앞쪽으로 넘겨 화면에 보이게 한다. 바탕은 검정.
+  - 앱의 뷰가 `onDraw`를 재정의했으면 그릴 때마다 투명한 그림을 주고 불러, 뷰의 바탕 위에
+    올린다. `onSizeChanged`도 크기가 바뀔 때 부른다. `onMeasure` 재정의는 알림만 남긴다.
+  - 아직 없는 것: 그림 파일 읽기(`BitmapFactory`: PNG·JPEG), 그림을 늘일 때 부드럽게 하기,
+    `Matrix`·`Typeface`·`Shader`(그러데이션)·`PorterDuff` 나머지, `clipPath`, `drawArc`,
+    `Path.arcTo`, 선 끝·꺾임 모양 고르기, `SurfaceHolder.setFixedSize`, `surfaceDestroyed`.
 - 화면 XML과 배치:
   - 요소 하나가 뷰 하나다. 이름에 점이 없으면 `android.widget`·`android.view`의 뷰, 있으면
     앱의 클래스이고, 폰에서처럼 `(Context, AttributeSet)` 생성자로 만든다. 속성은 뷰의
@@ -320,8 +352,8 @@ ARM 번역, .so 로딩, OpenGL ES, 구글 플레이 서비스, 게임 호환, �
   - 아직 없는 것: `<include>`·`<merge>`, RelativeLayout 등 다른 배치, ScrollView, 글자
     줄바꿈(줄바꿈 문자로만 나눈다), 그림 바탕, `LayoutParams`를 코드로 바꾸기, `LayoutInflater`.
 - 자바로 쓴 안드로이드 부품 (`core/java/android`): `Bundle`, `Message`, `Handler`(만들 수만
-  있다. 일을 맡기는 메서드는 4단계), `Paint`(값만 담는다), `SurfaceView`·`SurfaceHolder`(자리만
-  차지한다), `Display`·`WindowManager`·`DisplayMetrics`(화면 = 앱 창), `SharedPreferences`와
+  있다. 일을 맡기는 메서드는 4단계), `SurfaceView`·`SurfaceHolder`, `android.graphics`의
+  클래스들, `Display`·`WindowManager`·`DisplayMetrics`(화면 = 앱 창), `SharedPreferences`와
   `PreferenceManager`. 설정 저장소는 폰과 같은 자리(`shared_prefs/이름.xml`)에 같은 모양의
   XML로 적고, 읽을 때는 자기가 쓴 모양만 알아듣는다. `core.dex`를 만들 때 android.jar가
   필요해졌다 (Rust로 구현한 클래스의 모양을 컴파일 때 읽는다. 결과물에는 들어가지 않는다).
@@ -343,8 +375,7 @@ ARM 번역, .so 로딩, OpenGL ES, 구글 플레이 서비스, 게임 호환, �
   ISO-8859-1(문자열 변환은 UTF-16도)만 안다. 없는 클래스·메서드를 부르면 자바 예외가
   아니라 이름을 담은 런타임 오류로 멈추고, 앱이 catch할 수 없다.
 - 안드로이드 쪽에서 미뤄 둔 것: Activity 생명주기는 onCreate만 부른다(onStart,
-  onResume 없음). 뷰의 그리기는 Rust 쪽에 고정되어 있어 앱이 onDraw를 재정의하는
-  커스텀 뷰는 아직 안 된다. 다른 화면(Activity)으로 넘어가기(`Intent`)가 없다.
+  onResume 없음). 기본 뷰(글자, 버튼)의 그리기는 Rust 쪽에 고정되어 있다. 다른 화면(Activity)으로 넘어가기(`Intent`)가 없다.
 - 창에서 미뤄 둔 것: 고해상도(DPI) 대응이 없어 배율이 높은 화면에서는 윈도우가
   확대해 보여 주므로 약간 흐리다. 키보드 입력, 창 아이콘 없음.
 - 해석기는 자바 메서드가 자바 메서드를 부를 때 Rust 스택을 쓰지 않는다 (호출 기록을

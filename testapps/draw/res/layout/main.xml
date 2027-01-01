@@ -1,0 +1,21 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- 직접 그리기 테스트: 위는 onDraw로 그리는 뷰, 가운데는 SurfaceView, 아래는 버튼. -->
+<LinearLayout xmlns:android="http://schemas.android.com/apk/res/android"
+    android:orientation="vertical"
+    android:layout_width="match_parent"
+    android:layout_height="match_parent">
+    <dev.meari.draw.Picture
+        android:id="@+id/picture"
+        android:layout_width="match_parent"
+        android:layout_height="120dp" />
+    <dev.meari.draw.Stage
+        android:id="@+id/stage"
+        android:layout_width="match_parent"
+        android:layout_height="0dp"
+        android:layout_weight="1" />
+    <Button
+        android:id="@+id/next"
+        android:text="@string/next"
+        android:layout_width="match_parent"
+        android:layout_height="wrap_content" />
+</LinearLayout>

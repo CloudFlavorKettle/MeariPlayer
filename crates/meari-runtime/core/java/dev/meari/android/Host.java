@@ -14,6 +14,15 @@ public final class Host {
 
     public static native int windowHeight();
 
+    /** 이 뷰를 앱이 직접 그리는 곳(SurfaceView)으로 만든다. */
+    public static native void makeSurface(android.view.View view);
+
+    /** 그릴 곳의 Canvas를 내준다. 아직 그릴 곳이 없거나 이미 내준 뒤면 null. */
+    public static native android.graphics.Canvas lockCanvas(android.view.View view);
+
+    /** 다 그린 것을 화면에 보이게 한다. */
+    public static native void unlockCanvasAndPost(android.view.View view);
+
     /** 앱의 저장 폴더 경로 (/data/data/패키지). */
     public static native String dataDir();
 }

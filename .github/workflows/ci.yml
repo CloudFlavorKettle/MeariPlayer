@@ -61,5 +61,6 @@ jobs:
             tests/fixtures/memo.apk
             tests/fixtures/label.apk
             tests/fixtures/menu.apk
+            tests/fixtures/draw.apk
             LICENSE
             third_party/aosp-libcore/NOTICE

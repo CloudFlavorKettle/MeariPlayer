@@ -5,6 +5,7 @@
 //!   ([`exec::Interpreter`]) 하나뿐이고, 나중에 JIT/AOT로 바꿔 끼울 수 있다.
 //! - [`java`]: 자바 기본 클래스의 네이티브 구현.
 //! - [`android`]: 안드로이드 API(Activity, View …)의 네이티브 구현.
+//! - [`pixmap`]: 앱이 직접 그리는 그림. 점 단위로 그린다.
 //! - [`canvas`]: 화면 그리기 인터페이스. 창이 있는 쪽(플레이어)이 구현한다.
 //! - [`App`]: APK 하나를 열어 실행하는 가장 바깥의 창구.
 
@@ -20,6 +21,7 @@ mod heap;
 mod intrinsics;
 pub mod java;
 mod native;
+pub mod pixmap;
 mod runtime;
 mod strings;
 mod value;

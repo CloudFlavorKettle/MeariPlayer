@@ -4,6 +4,8 @@
 //! 플레이어가 Win32로 구현하고, 테스트에서는 [`HeadlessCanvas`]가 그리기 명령을
 //! 기록만 한다.
 
+use crate::pixmap::Pixmap;
+
 /// 왼쪽 위 모서리와 크기. 단위는 픽셀.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
 pub struct Rect {
@@ -56,6 +58,10 @@ pub trait Canvas {
     /// 비치는 색으로 사각형을 덧칠한다. `alpha`가 255면 완전히 덮고 0이면 그대로다.
     fn blend_rect(&mut self, rect: Rect, color: Color, alpha: u8);
 
+    /// 앱이 직접 그린 그림을 `(x, y)`를 왼쪽 위로 해서 올린다. 그림의 비치는 곳으로는
+    /// 아래에 있던 것이 보인다. 그림에 딸린 글자는 부르는 쪽이 따로 그린다.
+    fn draw_image(&mut self, x: i32, y: i32, image: &Pixmap);
+
     /// `(x, y)`를 왼쪽 위로 해서 글자를 그린다.
     fn draw_text(&mut self, text: &str, x: i32, y: i32, font_px: i32, color: Color);
 }
@@ -71,6 +77,12 @@ pub enum DrawCommand {
         rect: Rect,
         color: Color,
         alpha: u8,
+    },
+    /// 앱이 직접 그린 그림.
+    Image {
+        x: i32,
+        y: i32,
+        image: Pixmap,
     },
     Text {
         text: String,
@@ -125,6 +137,14 @@ impl Canvas for HeadlessCanvas {
     fn blend_rect(&mut self, rect: Rect, color: Color, alpha: u8) {
         self.commands
             .push(DrawCommand::BlendRect { rect, color, alpha });
+    }
+
+    fn draw_image(&mut self, x: i32, y: i32, image: &Pixmap) {
+        self.commands.push(DrawCommand::Image {
+            x,
+            y,
+            image: image.clone(),
+        });
     }
 
     fn draw_text(&mut self, text: &str, x: i32, y: i32, font_px: i32, color: Color) {

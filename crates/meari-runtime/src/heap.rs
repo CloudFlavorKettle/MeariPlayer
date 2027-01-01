@@ -42,6 +42,12 @@ pub enum Native {
     View(Box<ViewData>),
     /// XML 화면의 요소 하나에 적힌 속성들 (`android.util.AttributeSet`).
     Attributes(std::rc::Rc<Vec<meari_apk::axml::Attribute>>),
+    /// `android.graphics.Bitmap`이 쥔 그림.
+    Pixmap(crate::android::graphics::SharedPixmap),
+    /// `android.graphics.Canvas`의 상태.
+    Canvas(Box<crate::android::graphics::CanvasState>),
+    /// `android.graphics.Path`의 내용.
+    Path(Box<crate::android::graphics::PathData>),
     /// `android.app.Activity`의 상태.
     Activity(ActivityData),
 }

@@ -11,6 +11,8 @@ use crate::java::{NULL_POINTER_EXCEPTION, OBJECT};
 use crate::native::{float, int, reference, this};
 use crate::{ErrorKind, Native, NativeClass, ObjRef, Result, Runtime, Value};
 
+const ON_DRAW: &str = "onDraw(Landroid/graphics/Canvas;)V";
+
 /// `LinearLayout.VERTICAL`.
 const VERTICAL: i32 = 1;
 
@@ -18,7 +20,19 @@ const VERTICAL: i32 = 1;
 /// `(Context, AttributeSet, int)`. 속성이 오면 바로 적용한다.
 pub(crate) fn with_constructors(class: NativeClass, widget: fn() -> Widget) -> NativeClass {
     let init = move |runtime: &mut Runtime, args: &[Value]| -> Result<Option<Value>> {
-        runtime.object_mut(this(args)).native = Native::View(ViewData::new(widget()));
+        let mut data = ViewData::new(widget());
+        // 앱의 클래스가 그리기나 크기 알림을 재정의했는지 미리 봐 둔다.
+        let class = runtime.class_of(this(args));
+        let base = runtime.find_class(VIEW)?;
+        let overridden = |runtime: &Runtime, key: &str| {
+            runtime.find_virtual(class, key) != runtime.find_method(base, key)
+        };
+        data.custom_draw = overridden(runtime, ON_DRAW);
+        data.size_hook = overridden(runtime, "onSizeChanged(IIII)V");
+        if overridden(runtime, "onMeasure(II)V") {
+            runtime.notice("View.onMeasure 재정의 (크기는 화면 XML의 값만 본다)");
+        }
+        runtime.object_mut(this(args)).native = Native::View(data);
         if let Some(Some(attributes)) = args.get(2).map(|_| reference(args, 2)) {
             inflate::apply_attributes(runtime, this(args), attributes)?;
         }
@@ -172,7 +186,11 @@ pub(crate) fn register(runtime: &mut Runtime) -> Result<()> {
                 Ok(None)
             })
             // 화면 XML을 다 읽은 뒤 불린다. 앱이 재정의해서 쓴다.
-            .method("onFinishInflate", "()V", |_, _| Ok(None)),
+            .method("onFinishInflate", "()V", |_, _| Ok(None))
+            // 아래 셋도 앱이 재정의해서 쓴다. 뷰 자체는 할 일이 없다.
+            .method("onDraw", "(Landroid/graphics/Canvas;)V", |_, _| Ok(None))
+            .method("onSizeChanged", "(IIII)V", |_, _| Ok(None))
+            .method("onMeasure", "(II)V", |_, _| Ok(None)),
     )?;
 
     runtime.define_class(NativeClass::new(VIEW_GROUP, Some(VIEW)).method(

@@ -118,6 +118,18 @@ fn xml_shows_a_layout_file() {
     assert!(output.contains("background = @color/panel"), "{output}");
 }
 
+/// 앱이 직접 그린 화면은 그림으로 나오고, 버튼을 누르면 새 장면으로 바뀐다.
+/// 윈도우에서는 진짜 창이 그림을 화면에 올리는 길을 거친다.
+#[test]
+fn drawn_pictures_are_shown_and_replaced() {
+    let apk = concat!(env!("CARGO_MANIFEST_DIR"), "/../../tests/fixtures/draw.apk");
+    let output = stdout(&["run", apk, "--click", "240,340"]);
+    assert!(output.contains("그림 (0, 0) 480x120"), "{output}");
+    assert!(output.contains("그림 (0, 120) 480x192"), "{output}");
+    assert!(output.contains("\"공 0, 생김 1, 바뀜 1\""), "{output}");
+    assert!(output.contains("\"공 1, 생김 1, 바뀜 1\""), "{output}");
+}
+
 #[test]
 fn dex_lists_classes_and_code() {
     let output = stdout(&["dex", HELLO_APK, "--code"]);
