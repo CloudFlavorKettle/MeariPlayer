@@ -9,7 +9,7 @@
 pub mod ui;
 
 use crate::canvas::Rect;
-use crate::java::OBJECT;
+use crate::java::{ILLEGAL_STATE_EXCEPTION, NULL_POINTER_EXCEPTION, OBJECT};
 use crate::native::{int, reference, this};
 use crate::{ErrorKind, Native, NativeClass, ObjRef, Result, Runtime, Value};
 
@@ -120,16 +120,15 @@ fn view_init(widget: fn() -> Widget) -> impl Fn(&mut Runtime, &[Value]) -> Resul
 /// 자식 뷰를 부모에 붙일 수 있는지 확인하고 붙었다고 표시한다.
 fn attach(runtime: &mut Runtime, child: ObjRef, parent: Parent) -> Result<()> {
     if parent == Parent::View(child) {
-        return Err(ErrorKind::IllegalState("뷰를 자기 자신에 넣을 수 없습니다".into()).into());
+        return Err(runtime.throw(ILLEGAL_STATE_EXCEPTION, "뷰를 자기 자신에 넣을 수 없습니다"));
     }
-    let data = view_mut(runtime, child)?;
-    if data.parent != Parent::None {
-        return Err(ErrorKind::IllegalState(
-            "이미 다른 곳에 붙어 있는 뷰입니다. 먼저 원래 부모에서 떼어야 합니다".into(),
-        )
-        .into());
+    if view(runtime, child)?.parent != Parent::None {
+        return Err(runtime.throw(
+            ILLEGAL_STATE_EXCEPTION,
+            "이미 다른 곳에 붙어 있는 뷰입니다. 먼저 원래 부모에서 떼어야 합니다",
+        ));
     }
-    data.parent = parent;
+    view_mut(runtime, child)?.parent = parent;
     Ok(())
 }
 
@@ -149,8 +148,9 @@ pub fn register(runtime: &mut Runtime) -> Result<()> {
                 "setContentView",
                 "(Landroid/view/View;)V",
                 |runtime, args| {
-                    let content = reference(args, 1)
-                        .ok_or_else(|| ErrorKind::NullPointer("setContentView(null)".into()))?;
+                    let Some(content) = reference(args, 1) else {
+                        return Err(runtime.throw(NULL_POINTER_EXCEPTION, "setContentView(null)"));
+                    };
                     activity(runtime, this(args))?;
                     attach(runtime, content, Parent::Window)?;
                     if let Native::Activity(data) = &mut runtime.object_mut(this(args)).native {
@@ -187,8 +187,9 @@ pub fn register(runtime: &mut Runtime) -> Result<()> {
         "(Landroid/view/View;)V",
         |runtime, args| {
             let parent = this(args);
-            let child =
-                reference(args, 1).ok_or_else(|| ErrorKind::NullPointer("addView(null)".into()))?;
+            let Some(child) = reference(args, 1) else {
+                return Err(runtime.throw(NULL_POINTER_EXCEPTION, "addView(null)"));
+            };
             if !matches!(view(runtime, parent)?.widget, Widget::Linear { .. }) {
                 return Err(ErrorKind::Unsupported(
                     "LinearLayout이 아닌 ViewGroup의 addView".into(),

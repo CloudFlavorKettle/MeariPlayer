@@ -1,5 +1,7 @@
 use std::fmt;
 
+use crate::ObjRef;
+
 pub type Result<T> = std::result::Result<T, Error>;
 
 /// 실행 중에 생긴 오류와, 그때 실행 중이던 메서드들.
@@ -26,17 +28,34 @@ pub enum ErrorKind {
     UnsupportedInstruction(&'static str),
     /// 그 밖에 아직 지원하지 않는 기능.
     Unsupported(String),
-    /// null 객체를 사용했다 (자바의 NullPointerException).
-    NullPointer(String),
-    /// 객체를 쓸 수 없는 상태에서 썼다 (자바의 IllegalStateException).
-    IllegalState(String),
+    /// 자바 예외가 던져졌고 아무도 받지 않았다. 바이트코드의 try/catch로 받을 수
+    /// 있는 것은 이 종류뿐이다. 나머지 종류는 런타임 자체의 한계나 잘못된 입력이라
+    /// 앱이 받지 못하고 실행이 멈춘다.
+    Exception {
+        /// 던져진 예외 객체.
+        object: ObjRef,
+        /// 예외의 클래스 디스크립터 (예: `Ljava/lang/NullPointerException;`).
+        class: String,
+        message: Option<String>,
+    },
     /// 바이트코드가 규칙에 맞지 않는다 (자바라면 검증기가 걸러 낸다).
     InvalidCode(String),
-    /// 메서드 호출이 너무 깊어졌다 (자바의 StackOverflowError).
-    StackOverflow,
 }
 
 impl Error {
+    /// 이 오류가 주어진 클래스의 자바 예외인가 (하위 클래스는 치지 않는다).
+    pub fn is_exception(&self, class_descriptor: &str) -> bool {
+        matches!(&self.kind, ErrorKind::Exception { class, .. } if class == class_descriptor)
+    }
+
+    /// 자바 예외라면 그 메시지.
+    pub fn exception_message(&self) -> Option<&str> {
+        match &self.kind {
+            ErrorKind::Exception { message, .. } => message.as_deref(),
+            _ => None,
+        }
+    }
+
     /// 오류가 지나온 위치를 하나 덧붙인다.
     pub(crate) fn at(mut self, location: String) -> Self {
         self.trace.push(location);
@@ -70,7 +89,6 @@ impl fmt::Display for ErrorKind {
         match self {
             ErrorKind::Dex(e) => write!(f, "{e}"),
             ErrorKind::Apk(e) => write!(f, "{e}"),
-            ErrorKind::IllegalState(why) => write!(f, "잘못된 상태: {why}"),
             ErrorKind::ClassNotFound(c) => write!(f, "클래스를 찾을 수 없습니다: {c}"),
             ErrorKind::MethodNotFound(m) => write!(f, "메서드를 찾을 수 없습니다: {m}"),
             ErrorKind::FieldNotFound(x) => write!(f, "필드를 찾을 수 없습니다: {x}"),
@@ -78,9 +96,17 @@ impl fmt::Display for ErrorKind {
                 write!(f, "아직 지원하지 않는 명령어입니다: {name}")
             }
             ErrorKind::Unsupported(what) => write!(f, "아직 지원하지 않습니다: {what}"),
-            ErrorKind::NullPointer(what) => write!(f, "null 객체를 사용했습니다: {what}"),
+            ErrorKind::Exception { class, message, .. } => {
+                let name = class
+                    .trim_start_matches('L')
+                    .trim_end_matches(';')
+                    .replace('/', ".");
+                match message {
+                    Some(message) => write!(f, "자바 예외 {name}: {message}"),
+                    None => write!(f, "자바 예외 {name}"),
+                }
+            }
             ErrorKind::InvalidCode(why) => write!(f, "잘못된 바이트코드: {why}"),
-            ErrorKind::StackOverflow => write!(f, "메서드 호출이 너무 깊어졌습니다"),
         }
     }
 }

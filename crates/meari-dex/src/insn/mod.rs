@@ -269,6 +269,64 @@ pub fn decode_all(insns: &[u16]) -> Result<Vec<(usize, Instruction)>> {
     Ok(out)
 }
 
+fn payload_error(pc: usize) -> Error {
+    Error::Invalid(format!(
+        "명령어의 데이터 덩어리가 잘못되었습니다 (위치 {pc:#06x})"
+    ))
+}
+
+fn i32_at(insns: &[u16], at: usize) -> Option<i32> {
+    let (lo, hi) = (*insns.get(at)? as u32, *insns.get(at + 1)? as u32);
+    Some((lo | (hi << 16)) as i32)
+}
+
+/// switch 명령어의 표를 `(값, 분기 거리)` 목록으로 읽는다. `pc`는 표의 위치.
+/// packed-switch(연속된 값)와 sparse-switch(흩어진 값) 둘 다 받는다.
+pub fn switch_table(insns: &[u16], pc: usize) -> Result<Vec<(i32, i32)>> {
+    let bad = || payload_error(pc);
+    let size = payload_size(insns, pc).ok_or_else(bad)?;
+    let end = pc
+        .checked_add(size)
+        .filter(|&end| end <= insns.len())
+        .ok_or_else(bad)?;
+    let body = &insns[pc..end];
+    let count = body[1] as usize;
+    let value = |at: usize| i32_at(body, at).ok_or_else(bad);
+    (0..count)
+        .map(|i| match body[0] {
+            0x0100 => Ok((value(2)?.wrapping_add(i as i32), value(4 + i * 2)?)),
+            0x0200 => Ok((value(2 + i * 2)?, value(2 + count * 2 + i * 2)?)),
+            _ => Err(bad()),
+        })
+        .collect()
+}
+
+/// fill-array-data 명령어의 데이터를 읽는다. `pc`는 데이터의 위치.
+/// `(원소 하나의 바이트 수, 원소들의 바이트)`를 돌려준다.
+pub fn array_data(insns: &[u16], pc: usize) -> Result<(usize, Vec<u8>)> {
+    let bad = || payload_error(pc);
+    if insns.get(pc) != Some(&0x0300) {
+        return Err(bad());
+    }
+    let size = payload_size(insns, pc).ok_or_else(bad)?;
+    let end = pc
+        .checked_add(size)
+        .filter(|&end| end <= insns.len())
+        .ok_or_else(bad)?;
+    let body = &insns[pc..end];
+    let width = body[1] as usize;
+    let count = body[2] as usize | ((body[3] as usize) << 16);
+    if !matches!(width, 1 | 2 | 4 | 8) {
+        return Err(bad());
+    }
+    let mut bytes: Vec<u8> = body[4..]
+        .iter()
+        .flat_map(|unit| unit.to_le_bytes())
+        .collect();
+    bytes.truncate(width * count);
+    Ok((width, bytes))
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -339,6 +397,33 @@ mod tests {
     fn truncated_instruction_is_an_error() {
         assert!(Instruction::decode(&[0x0014, 0x5678], 0).is_err());
         assert!(Instruction::decode(&[], 0).is_err());
+    }
+
+    #[test]
+    fn switch_tables_are_read() {
+        // packed: 첫 값 10, 분기 거리 5, 6, 7
+        let packed = [0x0100, 3, 10, 0, 5, 0, 6, 0, 7, 0];
+        assert_eq!(
+            switch_table(&packed, 0).unwrap(),
+            [(10, 5), (11, 6), (12, 7)]
+        );
+        // sparse: 값 -1, 100 → 분기 거리 8, 9
+        let sparse = [0x0200, 2, 0xFFFF, 0xFFFF, 100, 0, 8, 0, 9, 0];
+        assert_eq!(switch_table(&sparse, 0).unwrap(), [(-1, 8), (100, 9)]);
+        assert!(switch_table(&packed[..7], 0).is_err());
+        assert!(switch_table(&[0x0000], 0).is_err());
+    }
+
+    #[test]
+    fn array_data_is_read() {
+        // 2바이트 원소 3개: 1, 2, 3
+        let shorts = [0x0300, 2, 3, 0, 1, 2, 3];
+        assert_eq!(array_data(&shorts, 0).unwrap(), (2, vec![1, 0, 2, 0, 3, 0]));
+        // 1바이트 원소 3개는 2단위(4바이트)에 담기고 남는 바이트는 버린다.
+        let bytes = [0x0300, 1, 3, 0, 0x0201, 0x0003];
+        assert_eq!(array_data(&bytes, 0).unwrap(), (1, vec![1, 2, 3]));
+        assert!(array_data(&shorts[..5], 0).is_err());
+        assert!(array_data(&[0x0300, 3, 1, 0, 0, 0], 0).is_err());
     }
 
     #[test]

@@ -45,9 +45,9 @@ crates/
   meari-dex/       DEX 파서, 명령어 디코더                       (있음)
   meari-runtime/   메아리 런타임                                 (있음)
     runtime.rs       클래스 준비, 객체, 메서드 호출
-    exec/            Executor 트레이트 + 해석기 (JIT 교체 지점)
+    exec/            Executor 트레이트 + 해석기 (JIT 교체 지점). Dalvik 명령어 전부
     heap.rs          객체 저장소 (핸들 방식)
-    java.rs          java.lang.* 최소 구현 (Object, String, StringBuilder)
+    java.rs          java.lang.* 최소 구현 (Object, String, StringBuilder, 예외들, Enum, Class)
     android/         Activity, View, LinearLayout, TextView, Button
       ui.rs            뷰 트리의 배치, 그리기, 클릭 전달
     canvas.rs        Canvas 트레이트(그리기 인터페이스) + 기록용 HeadlessCanvas
@@ -59,7 +59,8 @@ crates/
     assoc.rs         .apk 파일 연결 등록·해제 (현재 사용자의 레지스트리)
   meari-link/      메아리 링크                                   (나중에)
 testapps/hello/    테스트 앱 자바 소스와 build.sh
-tests/fixtures/    빌드된 hello.apk (커밋됨)
+testapps/interp/   해석기 검사용 자바 프로그램(Cases.java)과 build.sh
+tests/fixtures/    빌드된 hello.apk, interp.dex, interp-debug.dex, interp.expected.txt (커밋됨)
 docs/THIRD-PARTY.md  외부 코드·도구 라이선스 기록
 ```
 
@@ -77,7 +78,8 @@ cargo build && target\debug\meari register                 # .apk 더블클릭 �
 target\debug\meari unregister                              # 등록 해제
 ```
 테스트 앱을 고쳤을 때만 `testapps/hello/build.sh`로 hello.apk를 다시 만든다
-(필요한 도구는 스크립트 머리말 참고).
+(필요한 도구는 스크립트 머리말 참고). `testapps/interp/build.sh`도 같다: Cases.java를
+고쳤을 때만 돌리며, DEX 둘과 함께 진짜 자바에서 돌린 기대 결과도 다시 만든다.
 
 ## 1단계 목표
 직접 만든 "안녕" 버튼 앱을 윈도우 창에 띄우고, 누르면 글자가 바뀌게 한다.
@@ -126,6 +128,20 @@ ARM 번역, .so 로딩, OpenGL ES, 구글 플레이 서비스, 게임 호환, �
 
 ## 1단계 이후
 
+### 호환성: 해석기 완성 (완료)
+- Dalvik 명령어를 모두 실행한다 (메서드 핸들 넷 제외). 분기·반복·switch, long·double,
+  배열(다차원 포함), static 필드와 정적 초기화, 자바 예외(try/catch/finally),
+  인터페이스의 default·static 메서드, enum, 람다(D8이 클래스로 바꿔 놓은 것).
+- 런타임이 스스로 내는 오류(null 사용, 0으로 나누기, 배열 범위, 잘못된 형변환, 너무
+  깊은 호출 등)는 자바 예외로 던져져 앱이 catch할 수 있다. 런타임의 한계나 잘못된
+  바이트코드는 자바 예외가 아닌 오류(`ErrorKind`의 나머지)로, 앱이 받지 못하고 멈춘다.
+- 확인 방법: `testapps/interp/Cases.java`의 검사 44개를 진짜 자바(JVM)에서 돌린 결과와
+  메아리에서 돌린 결과를 비교한다 (`crates/meari-runtime/tests/interp.rs`). 같은
+  프로그램을 D8의 배포 방식과 디버그 방식으로 각각 변환해 둘 다 돌린다. 자바 컴파일러가
+  내놓지 않는 명령어들은 `exec/interp.rs`의 단위 테스트가 손으로 짠 바이트코드로 확인한다.
+- 다음 후보: 자바 기본 부품을 AOSP의 것으로 채우기 (라이선스 확인 후), 리소스와 XML
+  레이아웃 읽기, 쓰레기 수집.
+
 ### 통합: `.apk` 더블클릭 실행 (완료)
 - `meari register`가 현재 사용자의 레지스트리에 파일 연결을 쓴다 (관리자 권한 불필요).
   다른 프로그램이 이미 `.apk`의 기본 프로그램이면 덮어쓰지 않고 후보로만 추가한다.
@@ -143,19 +159,26 @@ ARM 번역, .so 로딩, OpenGL ES, 구글 플레이 서비스, 게임 호환, �
 - 통합에서 남은 것: 앱 아이콘(APK의 리소스와 PNG를 읽어야 함), 시작 메뉴 등록,
   복사·붙여넣기, 알림, 설치 프로그램.
 
-- 미뤄 둔 것: 매니페스트의 리소스 참조(`@string/...`) 해석, DEX의 예외 처리표,
+- 미뤄 둔 것: 매니페스트의 리소스 참조(`@string/...`) 해석,
   짝 없는 서러게이트가 든 문자열의 정확한 표현.
-- 런타임에서 미뤄 둔 것 (만나면 이름을 담은 오류로 멈춘다): 자바 예외(throw,
-  try/catch), long·double 값, static 필드와 정적 초기화(`<clinit>`), 배열,
-  분기·반복 명령어, 인터페이스의 default 메서드, 쓰레기 수집(지금은 객체가 계속 남음).
+- 런타임에서 미뤄 둔 것: 쓰레기 수집(지금은 객체가 계속 남음), 스레드(`synchronized`는
+  null 검사만 한다), 메서드 핸들 명령어 넷(`invoke-polymorphic`, `invoke-custom`,
+  `const-method-handle`, `const-method-type`; 만나면 이름을 담은 오류로 멈춘다),
+  예외의 `getStackTrace`·`printStackTrace`, 배열이 아닌 객체의 `clone()`.
+- 자바 기본 부품은 아직 아주 적다: 숫자를 객체로 감싸는 `Integer` 등(`TYPE`만 있음),
+  컬렉션, `Math`, `System`, 문자열의 대부분의 메서드가 없다. 없는 클래스·메서드를
+  부르면 자바 예외가 아니라 이름을 담은 런타임 오류로 멈추고, 앱이 catch할 수 없다.
 - 안드로이드 쪽에서 미뤄 둔 것: Activity 생명주기는 onCreate만 부른다(onStart,
   onResume 없음). 배치는 안드로이드의 측정 규칙을 크게 줄인 것이다(LayoutParams,
   여백, 정렬, 글자 크기 지정 없음). 뷰의 그리기는 Rust 쪽에 고정되어 있어 앱이
   onDraw를 재정의하는 커스텀 뷰는 아직 안 된다.
 - 창에서 미뤄 둔 것: 고해상도(DPI) 대응이 없어 배율이 높은 화면에서는 윈도우가
   확대해 보여 주므로 약간 흐리다. 키보드 입력, 창 아이콘 없음.
-- 해석기는 자바 호출마다 Rust 스택을 쓴다. 호출 깊이를 256으로 제한해 두었으니,
-  실제 앱을 돌릴 때는 큰 스택을 가진 전용 스레드에서 실행하고 한도를 올린다.
+- 해석기는 자바 메서드가 자바 메서드를 부를 때 Rust 스택을 쓰지 않는다 (호출 기록을
+  목록에 쌓는다. 한도 4096). 런타임의 부품(네이티브 메서드)이 자바 메서드를 다시 부르는
+  경우만 Rust 스택에 겹쳐 쌓이며, 이 깊이는 64로 제한한다. 한도를 넘으면 둘 다
+  `StackOverflowError`가 된다. 윈도우 기본 스택(1MB)에서 디버그 빌드로도 넘치지 않는지
+  `tests/interp.rs`가 확인하므로, 해석기의 `run` 함수를 키울 때는 이 검사를 본다.
 - 검토 후보로만 기록: 윈도우 커널 드라이버로 안드로이드(리눅스)의 요청을 직접
   받는 방식(WSL 1이 리눅스용으로 쓴 방법). 기계어 부품(`.so`)을 다룰 때 다시 본다.
   드라이버 오류는 윈도우 전체를 멈추고 배포에 마이크로소프트 서명이 필요하므로

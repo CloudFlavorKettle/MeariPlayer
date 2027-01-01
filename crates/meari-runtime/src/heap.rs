@@ -20,10 +20,59 @@ pub enum Native {
     String(Box<[u16]>),
     /// `java.lang.StringBuilder`가 모으고 있는 글자들.
     StringBuilder(Vec<u16>),
+    /// 배열의 원소들.
+    Array(ArrayData),
+    /// `java.lang.Throwable`과 그 하위 클래스의 상태.
+    Throwable {
+        /// 메시지 문자열 객체.
+        message: Option<ObjRef>,
+        cause: Option<ObjRef>,
+    },
+    /// `java.lang.Class` 객체가 나타내는 클래스.
+    Class(ClassId),
+    /// `java.lang.Enum`의 이름과 순서.
+    Enum {
+        name: Option<ObjRef>,
+        ordinal: i32,
+    },
     /// `android.view.View`와 그 하위 클래스의 상태.
     View(Box<ViewData>),
     /// `android.app.Activity`의 상태.
     Activity(ActivityData),
+}
+
+/// 배열의 내용. 원소 타입별로 따로 둔다.
+#[derive(Debug, Clone, PartialEq)]
+pub enum ArrayData {
+    Boolean(Vec<u8>),
+    Byte(Vec<i8>),
+    Char(Vec<u16>),
+    Short(Vec<i16>),
+    Int(Vec<i32>),
+    Long(Vec<i64>),
+    Float(Vec<f32>),
+    Double(Vec<f64>),
+    Ref(Vec<Option<ObjRef>>),
+}
+
+impl ArrayData {
+    pub fn len(&self) -> usize {
+        match self {
+            ArrayData::Boolean(v) => v.len(),
+            ArrayData::Byte(v) => v.len(),
+            ArrayData::Char(v) => v.len(),
+            ArrayData::Short(v) => v.len(),
+            ArrayData::Int(v) => v.len(),
+            ArrayData::Long(v) => v.len(),
+            ArrayData::Float(v) => v.len(),
+            ArrayData::Double(v) => v.len(),
+            ArrayData::Ref(v) => v.len(),
+        }
+    }
+
+    pub fn is_empty(&self) -> bool {
+        self.len() == 0
+    }
 }
 
 /// 객체들이 사는 곳. 객체는 번호(핸들)로 가리킨다.

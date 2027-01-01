@@ -194,7 +194,7 @@ fn string_builder_can_start_from_a_string() {
     let error = runtime
         .call(STRING_BUILDER, init, &[other.into(), Value::NULL])
         .unwrap_err();
-    assert!(matches!(error.kind, ErrorKind::NullPointer(_)));
+    assert!(error.is_exception("Ljava/lang/NullPointerException;"));
 }
 
 /// toString은 그 순간의 내용을 복사한 새 문자열이다.

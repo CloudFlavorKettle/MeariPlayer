@@ -26,3 +26,24 @@ pub(crate) fn int(args: &[Value], index: usize) -> i32 {
         _ => unreachable!("invoke가 인자 종류를 검사한다"),
     }
 }
+
+pub(crate) fn long(args: &[Value], index: usize) -> i64 {
+    match args[index] {
+        Value::Long(value) => value,
+        _ => unreachable!("invoke가 인자 종류를 검사한다"),
+    }
+}
+
+pub(crate) fn float(args: &[Value], index: usize) -> f32 {
+    match args[index] {
+        Value::Float(value) => value,
+        _ => unreachable!("invoke가 인자 종류를 검사한다"),
+    }
+}
+
+pub(crate) fn double(args: &[Value], index: usize) -> f64 {
+    match args[index] {
+        Value::Double(value) => value,
+        _ => unreachable!("invoke가 인자 종류를 검사한다"),
+    }
+}

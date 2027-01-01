@@ -157,7 +157,8 @@ fn null_receiver_is_reported() {
             &[Value::NULL],
         )
         .unwrap_err();
-    assert!(matches!(error.kind, ErrorKind::NullPointer(what) if what.contains("count:I")));
+    assert!(error.is_exception("Ljava/lang/NullPointerException;"));
+    assert!(error.exception_message().unwrap().contains("count:I"));
 }
 
 /// 런타임에 없는 API를 부르면 조용히 넘어가지 않고 이름을 알려 준다.
@@ -203,7 +204,7 @@ fn missing_class_is_reported_by_name() {
 /// 지원하지 않는 명령어는 이름을 찍고 멈춘다.
 #[test]
 fn unsupported_instruction_is_reported_by_name() {
-    // access$000의 코드 `iget v0, v0, count; return v0`에서 return을 throw로 바꾼다.
+    // access$000의 코드 `iget v0, v0, count; return v0`에서 return을 쓰이지 않는 번호로 바꾼다.
     let mut bytes = hello_bytes();
     let pattern = [0x52, 0x00, 0x01, 0x00, 0x0f, 0x00];
     let positions: Vec<usize> = bytes
@@ -213,7 +214,7 @@ fn unsupported_instruction_is_reported_by_name() {
         .map(|(at, _)| at)
         .collect();
     assert_eq!(positions.len(), 1, "바꿀 자리가 정확히 하나여야 한다");
-    bytes[positions[0] + 4] = 0x27;
+    bytes[positions[0] + 4] = 0x3e;
 
     let mut runtime = runtime_with(Dex::parse_without_checksum(&bytes).unwrap());
     let activity = new_activity(&mut runtime);
@@ -224,12 +225,12 @@ fn unsupported_instruction_is_reported_by_name() {
             &[activity.into()],
         )
         .unwrap_err();
-    assert_eq!(error.kind, ErrorKind::UnsupportedInstruction("throw"));
+    assert_eq!(error.kind, ErrorKind::UnsupportedInstruction("unused-3e"));
     assert_eq!(
         error.trace,
         [format!("{ACTIVITY}->access$000({ACTIVITY})I +0x0002")]
     );
-    assert!(error.to_string().contains("throw"));
+    assert!(error.to_string().contains("unused-3e"));
 }
 
 #[test]
@@ -243,12 +244,10 @@ fn endless_recursion_is_stopped() {
         ))
         .unwrap();
     let error = runtime.call("LLoop;", "again()V", &[]).unwrap_err();
-    assert_eq!(error.kind, ErrorKind::StackOverflow);
+    assert!(error.is_exception("Ljava/lang/StackOverflowError;"));
     // 오류 뒤에도 런타임을 계속 쓸 수 있어야 한다.
-    assert_eq!(
-        runtime.call("LLoop;", "again()V", &[]).unwrap_err().kind,
-        ErrorKind::StackOverflow
-    );
+    let again = runtime.call("LLoop;", "again()V", &[]).unwrap_err();
+    assert!(again.is_exception("Ljava/lang/StackOverflowError;"));
 }
 
 #[test]

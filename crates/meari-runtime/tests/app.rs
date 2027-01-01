@@ -169,12 +169,15 @@ fn a_view_can_only_have_one_parent() {
         let error = runtime
             .call_virtual(parent, ADD_VIEW, &[child.into()])
             .unwrap_err();
-        assert!(matches!(error.kind, ErrorKind::IllegalState(_)), "{error}");
+        assert!(
+            error.is_exception("Ljava/lang/IllegalStateException;"),
+            "{error}"
+        );
     }
     let error = runtime
         .call_virtual(first, ADD_VIEW, &[Value::NULL])
         .unwrap_err();
-    assert!(matches!(error.kind, ErrorKind::NullPointer(_)));
+    assert!(error.is_exception("Ljava/lang/NullPointerException;"));
 }
 
 #[test]

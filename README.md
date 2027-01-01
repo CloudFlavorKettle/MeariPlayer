@@ -25,8 +25,9 @@ target\release\meari register
 필요 없고, `meari unregister`로 되돌립니다. Rust 없이 써 보려면 GitHub Actions의 CI
 실행에서 `meari-windows-x64` 아티팩트를 내려받아 압축을 풀고 `meari register`를 실행하세요.
 
-테스트 앱이 쓰는 기능만 구현되어 있어서 다른 앱은 아직 실행되지 않습니다. 없는 기능을
-만나면 그 이름을 알려 주며 멈춥니다. 목표와 진행 상황은 [CLAUDE.md](CLAUDE.md)에 있습니다.
+앱의 코드를 실행하는 부분(해석기)은 갖춰졌지만, 앱이 쓰는 자바·안드로이드 부품은 아직
+테스트 앱에 필요한 만큼만 있어서 다른 앱은 실행되지 않습니다. 없는 기능을 만나면 그 이름을
+알려 주며 멈춥니다. 목표와 진행 상황은 [CLAUDE.md](CLAUDE.md)에 있습니다.
 
 ## 라이선스
 

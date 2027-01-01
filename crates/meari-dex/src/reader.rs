@@ -75,6 +75,26 @@ impl<'a> Cursor<'a> {
         Ok(value)
     }
 
+    /// 부호 있는 LEB128. 마지막 바이트의 둘째 비트(0x40)가 부호다.
+    pub(crate) fn sleb128(&mut self) -> Result<i32> {
+        let start = self.pos;
+        let mut value: i32 = 0;
+        for shift in (0..35).step_by(7) {
+            let byte = self.u8()?;
+            value |= ((byte & 0x7F) as i32) << shift;
+            if byte & 0x80 == 0 {
+                // 남은 위쪽 비트를 부호로 채운다.
+                if shift + 7 < 32 && byte & 0x40 != 0 {
+                    value |= -1i32 << (shift + 7);
+                }
+                return Ok(value);
+            }
+        }
+        Err(Error::Invalid(format!(
+            "LEB128 값이 너무 깁니다 (오프셋 {start:#x})"
+        )))
+    }
+
     /// 부호 없는 LEB128. 한 바이트에 7비트씩, 최대 5바이트.
     pub(crate) fn uleb128(&mut self) -> Result<u32> {
         let start = self.pos;

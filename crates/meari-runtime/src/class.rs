@@ -100,6 +100,40 @@ pub struct Class {
     pub(crate) fields: HashMap<String, usize>,
     /// 새 객체의 필드 초기값. 상위 클래스의 필드까지 포함한다.
     pub(crate) field_defaults: Vec<Value>,
+    /// 이 클래스에 선언된 static 필드. 키는 `name:type`, 값은 `statics` 안의 자리.
+    pub(crate) static_fields: HashMap<String, usize>,
+    pub(crate) statics: Vec<Value>,
+    /// 정적 초기화 블록(`<clinit>`).
+    pub(crate) clinit: Option<MethodId>,
+    pub(crate) init: InitState,
+    /// 배열 클래스라면 원소의 타입.
+    pub element: Option<Element>,
+    /// 이 클래스를 나타내는 `java.lang.Class` 객체 (처음 쓰일 때 만든다).
+    pub(crate) mirror: Option<crate::ObjRef>,
+}
+
+/// 클래스의 정적 초기화가 어디까지 되었는가.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum InitState {
+    NotStarted,
+    InProgress,
+    Done,
+    /// 초기화하다 예외가 났다. 이 클래스는 더 쓸 수 없다.
+    Failed,
+}
+
+/// 배열 원소의 타입.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Element {
+    Boolean,
+    Byte,
+    Char,
+    Short,
+    Int,
+    Long,
+    Float,
+    Double,
+    Ref(ClassId),
 }
 
 pub struct Method {
@@ -144,6 +178,20 @@ pub(crate) struct MethodRef {
     /// `name(sig)ret`
     pub(crate) key: String,
     pub(crate) params: Vec<Kind>,
+}
+
+impl MethodRef {
+    /// `Lcls;->name(sig)ret`
+    pub(crate) fn display(&self) -> String {
+        format!("{}->{}", self.class, self.key)
+    }
+}
+
+impl FieldRef {
+    /// `Lcls;->name:type`
+    pub(crate) fn display(&self) -> String {
+        format!("{}->{}", self.class, self.key)
+    }
 }
 
 pub(crate) struct FieldRef {

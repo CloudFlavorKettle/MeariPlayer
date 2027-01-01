@@ -1,4 +1,6 @@
 [package]
+# `cargo run -- …`은 명령줄 도구를 실행한다.
+default-run = "meari"
 name = "meari-player"
 description = "메아리 플레이어: 사용자가 쓰는 실행 파일"
 version.workspace = true

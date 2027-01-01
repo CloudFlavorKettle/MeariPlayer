@@ -98,6 +98,9 @@ pub struct ClassDef {
     pub superclass: Option<u32>,
     pub interfaces: Vec<u32>,
     pub source_file: Option<u32>,
+    /// static 필드의 초기값. `static_fields`의 앞에서부터 차례로 대응하고,
+    /// 여기에 없는 필드는 0/null로 시작한다.
+    pub static_values: Vec<EncodedValue>,
     pub static_fields: Vec<EncodedField>,
     pub instance_fields: Vec<EncodedField>,
     /// static, private, 생성자.
@@ -122,6 +125,45 @@ pub struct EncodedMethod {
     pub code: Option<Code>,
 }
 
+/// DEX에 상수로 적힌 값. static 필드의 초기값에 쓰인다.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub enum EncodedValue {
+    Byte(i8),
+    Short(i16),
+    Char(u16),
+    Int(i32),
+    Long(i64),
+    Float(f32),
+    Double(f64),
+    /// 문자열 번호.
+    String(u32),
+    /// 타입 번호 (클래스 상수).
+    Type(u32),
+    Null,
+    Boolean(bool),
+}
+
+/// try 블록 하나: 코드의 어느 구간에서 난 예외를 어디서 받는가.
+#[derive(Debug, Clone, PartialEq)]
+pub struct TryItem {
+    /// 구간의 시작 (16비트 단위).
+    pub start: u32,
+    /// 구간의 길이 (16비트 단위).
+    pub count: u32,
+    /// `catch (타입)`들. 앞에서부터 차례로 맞춰 본다.
+    pub handlers: Vec<Handler>,
+    /// 모든 예외를 받는 처리기의 위치 (`finally` 등).
+    pub catch_all: Option<u32>,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct Handler {
+    /// 받을 예외의 타입 번호.
+    pub type_: u32,
+    /// 처리기의 위치 (16비트 단위).
+    pub address: u32,
+}
+
 /// 메서드의 바이트코드.
 #[derive(Debug, Clone, PartialEq)]
 pub struct Code {
@@ -131,10 +173,10 @@ pub struct Code {
     pub ins_size: u16,
     /// 다른 메서드를 부를 때 넘기는 인자 공간.
     pub outs_size: u16,
-    /// try 블록 수. 예외 처리표 자체는 아직 읽지 않는다.
-    pub tries_size: u16,
     /// 명령어들. 16비트 단위.
     pub insns: Vec<u16>,
+    /// try 블록들. 구간이 서로 겹치지 않는다.
+    pub tries: Vec<TryItem>,
 }
 
 impl Dex {
@@ -294,7 +336,19 @@ impl Dex {
                 let members = if class_data_off == 0 {
                     ClassData::default()
                 } else {
-                    parse_class_data(data, class_data_off as usize, fields.len(), methods.len())?
+                    parse_class_data(
+                        data,
+                        class_data_off as usize,
+                        fields.len(),
+                        methods.len(),
+                        types.len(),
+                    )?
+                };
+                let static_values = match u32_at(b, 28)? {
+                    0 => Vec::new(),
+                    offset => {
+                        parse_static_values(data, offset as usize, strings.len(), types.len())?
+                    }
                 };
                 Ok(ClassDef {
                     class: check(u32_at(b, 0)?, types.len(), "타입")?,
@@ -302,6 +356,7 @@ impl Dex {
                     superclass: optional(u32_at(b, 8)?, types.len(), "타입")?,
                     interfaces: type_list(u32_at(b, 12)?)?,
                     source_file: optional(u32_at(b, 16)?, strings.len(), "문자열")?,
+                    static_values,
                     static_fields: members.static_fields,
                     instance_fields: members.instance_fields,
                     direct_methods: members.direct_methods,
@@ -545,6 +600,7 @@ fn parse_class_data(
     offset: usize,
     field_count: usize,
     method_count: usize,
+    type_count: usize,
 ) -> Result<ClassData> {
     let mut cursor = Cursor::new(data, offset);
     let static_fields_size = cursor.uleb128()?;
@@ -587,7 +643,7 @@ fn parse_class_data(
                 access_flags,
                 code: match code_off {
                     0 => None,
-                    off => Some(parse_code(data, off as usize)?),
+                    off => Some(parse_code(data, off as usize, type_count)?),
                 },
             });
         }
@@ -604,12 +660,12 @@ fn parse_class_data(
     })
 }
 
-fn parse_code(data: &[u8], offset: usize) -> Result<Code> {
+fn parse_code(data: &[u8], offset: usize, type_count: usize) -> Result<Code> {
     let mut cursor = Cursor::new(data, offset);
     let registers_size = cursor.u16()?;
     let ins_size = cursor.u16()?;
     let outs_size = cursor.u16()?;
-    let tries_size = cursor.u16()?;
+    let tries_size = cursor.u16()? as usize;
     let _debug_info_off = cursor.u32()?;
     let insns_size = cursor.u32()?;
     if ins_size > registers_size {
@@ -617,19 +673,133 @@ fn parse_code(data: &[u8], offset: usize) -> Result<Code> {
     }
     let insns_off =
         u32::try_from(cursor.pos()).map_err(|_| invalid("코드 위치가 잘못되었습니다"))?;
-    let insns = table(data, insns_off, insns_size, 2, "명령어")?
+    let insns: Vec<u16> = table(data, insns_off, insns_size, 2, "명령어")?
         .as_chunks::<2>()
         .0
         .iter()
         .map(|b| u16::from_le_bytes(*b))
         .collect();
+
+    let mut tries = Vec::new();
+    if tries_size > 0 {
+        // 명령어 뒤, 4바이트 경계에 맞춰 try 표가 오고 그 뒤에 처리기 목록이 온다.
+        let tries_off = (insns_off as usize + insns.len() * 2).next_multiple_of(4);
+        let handlers_off = tries_off + tries_size * 8;
+        let in_code = |address: u32| -> Result<u32> {
+            if (address as usize) < insns.len() {
+                Ok(address)
+            } else {
+                Err(invalid("예외 처리기의 위치가 코드 밖입니다"))
+            }
+        };
+        for i in 0..tries_size {
+            let at = tries_off + i * 8;
+            let start = u32_at(data, at)?;
+            let count = u16_at(data, at + 4)? as u32;
+            if start as usize + count as usize > insns.len() {
+                return Err(invalid("try 구간이 코드 밖으로 나갑니다"));
+            }
+            let mut cursor = Cursor::new(data, handlers_off + u16_at(data, at + 6)? as usize);
+            // 개수가 0 이하이면 그 절댓값만큼의 catch 뒤에 "모두 받기"가 하나 붙는다.
+            let size = cursor.sleb128()?;
+            let mut handlers = Vec::new();
+            for _ in 0..size.unsigned_abs() {
+                let type_ = cursor.uleb128()?;
+                if type_ as usize >= type_count {
+                    return Err(invalid(format!("타입 번호 {type_}가 표에 없습니다")));
+                }
+                handlers.push(Handler {
+                    type_,
+                    address: in_code(cursor.uleb128()?)?,
+                });
+            }
+            let catch_all = if size <= 0 {
+                Some(in_code(cursor.uleb128()?)?)
+            } else {
+                None
+            };
+            tries.push(TryItem {
+                start,
+                count,
+                handlers,
+                catch_all,
+            });
+        }
+    }
     Ok(Code {
         registers_size,
         ins_size,
         outs_size,
-        tries_size,
         insns,
+        tries,
     })
+}
+
+/// 클래스의 static 필드 초기값 목록을 읽는다.
+fn parse_static_values(
+    data: &[u8],
+    offset: usize,
+    string_count: usize,
+    type_count: usize,
+) -> Result<Vec<EncodedValue>> {
+    let mut cursor = Cursor::new(data, offset);
+    let count = cursor.uleb128()?;
+    let mut values = Vec::new();
+    for _ in 0..count {
+        // 첫 바이트: 위 3비트는 (뒤따르는 바이트 수 - 1), 아래 5비트는 값의 종류.
+        let header = cursor.u8()?;
+        let (kind, arg) = (header & 0x1F, (header >> 5) as usize);
+        // 뒤따르는 바이트들을 리틀엔디언 정수로 모은다.
+        let mut read = |max: usize| -> Result<(u64, usize)> {
+            let len = arg + 1;
+            if len > max {
+                return Err(invalid("상수 값의 길이가 잘못되었습니다"));
+            }
+            let mut raw = 0u64;
+            for i in 0..len {
+                raw |= (cursor.u8()? as u64) << (8 * i);
+            }
+            Ok((raw, len))
+        };
+        // 부호 있는 값은 적힌 바이트의 최상위 비트로 부호를 확장한다.
+        let signed = |(raw, len): (u64, usize)| -> i64 {
+            let shift = 64 - 8 * len as u32;
+            ((raw << shift) as i64) >> shift
+        };
+        let index = |(raw, _): (u64, usize), limit: usize, what: &str| -> Result<u32> {
+            if (raw as usize) < limit {
+                Ok(raw as u32)
+            } else {
+                Err(invalid(format!("{what} 번호 {raw}가 표에 없습니다")))
+            }
+        };
+        values.push(match kind {
+            0x00 => EncodedValue::Byte(signed(read(1)?) as i8),
+            0x02 => EncodedValue::Short(signed(read(2)?) as i16),
+            0x03 => EncodedValue::Char(read(2)?.0 as u16),
+            0x04 => EncodedValue::Int(signed(read(4)?) as i32),
+            0x06 => EncodedValue::Long(signed(read(8)?)),
+            // 실수는 아래쪽(오른쪽) 바이트가 생략되므로 위쪽으로 밀어 올린다.
+            0x10 => {
+                let (raw, len) = read(4)?;
+                EncodedValue::Float(f32::from_bits((raw as u32) << (32 - 8 * len as u32)))
+            }
+            0x11 => {
+                let (raw, len) = read(8)?;
+                EncodedValue::Double(f64::from_bits(raw << (64 - 8 * len as u32)))
+            }
+            0x17 => EncodedValue::String(index(read(4)?, string_count, "문자열")?),
+            0x18 => EncodedValue::Type(index(read(4)?, type_count, "타입")?),
+            0x1e => EncodedValue::Null,
+            0x1f => EncodedValue::Boolean(arg != 0),
+            other => {
+                return Err(Error::Unsupported(format!(
+                    "static 필드 초기값의 종류 {other:#04x}"
+                )))
+            }
+        });
+    }
+    Ok(values)
 }
 
 /// DEX 헤더의 체크섬 알고리즘.

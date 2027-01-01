@@ -1,21 +1,28 @@
 use std::collections::HashMap;
 use std::rc::Rc;
 
-use meari_dex::{access, Dex};
+use meari_dex::{access, Dex, EncodedValue};
 
-use crate::class::{parse_method_descriptor, LoadedDex};
+use crate::class::{parse_method_descriptor, InitState, LoadedDex};
 use crate::exec::{Executor, Interpreter};
 use crate::heap::Heap;
+use crate::java::{self, names};
 use crate::{
-    java, Body, Class, ClassId, Error, ErrorKind, Kind, Method, MethodId, Native, NativeClass,
-    ObjRef, Object, Result, Value,
+    ArrayData, Body, Class, ClassId, Element, Error, ErrorKind, Kind, Method, MethodId, Native,
+    NativeClass, ObjRef, Object, Result, Value,
 };
 
-/// 메서드 호출이 이보다 깊어지면 오류로 멈춘다. 해석기는 자바 호출마다 Rust 스택을
-/// 쓰므로, Rust 스택이 넘치기 전에 막아야 한다.
-const MAX_CALL_DEPTH: usize = 256;
+/// 자바 메서드 호출이 이보다 깊어지면 StackOverflowError를 던진다.
+const MAX_FRAMES: usize = 4096;
+/// 네이티브 메서드를 거쳐 실행기로 다시 들어가는 깊이의 한도. 이 경로는 Rust 스택을
+/// 쓰므로 작게 제한한다.
+const MAX_NATIVE_DEPTH: usize = 64;
 /// 상위 클래스를 따라 올라가며 준비하는 깊이의 한도.
 const MAX_LINK_DEPTH: usize = 1024;
+/// 배열 하나가 차지할 수 있는 최대 바이트 수. 넘으면 OutOfMemoryError를 던진다.
+const MAX_ARRAY_BYTES: usize = 256 << 20;
+/// 배열의 차원 수 한도 (자바 가상 머신 명세).
+const MAX_ARRAY_DIMENSIONS: usize = 255;
 
 /// 실행 중인 앱 하나의 세계: 클래스, 객체, 메서드 호출.
 pub struct Runtime {
@@ -28,10 +35,46 @@ pub struct Runtime {
     /// 문자열 상수는 내용이 같으면 같은 객체여야 한다.
     interned: HashMap<String, ObjRef>,
     executor: Rc<dyn Executor>,
-    call_depth: usize,
+    /// 지금 실행 중인 자바 메서드의 수 (네이티브 포함).
+    frames: usize,
+    native_depth: usize,
     link_depth: usize,
+    /// 마지막으로 catch 블록이 받은 예외와, 그때까지 지나온 위치들. 같은 예외를 다시
+    /// 던지면(finally가 그렇게 한다) 처음 난 자리를 잃지 않도록 이어 붙인다.
+    caught: Option<(ObjRef, Vec<String>)>,
     /// 화면을 다시 그려야 하는 변화가 있었는가.
     redraw_requested: bool,
+}
+
+fn invalid(why: impl Into<String>) -> Error {
+    ErrorKind::InvalidCode(why.into()).into()
+}
+
+/// 디스크립터를 자바 식 이름으로 (`Ljava/lang/String;` → `java.lang.String`).
+/// 배열은 자바의 `Class.getName()`처럼 디스크립터 꼴을 유지한다 (`[I`).
+pub(crate) fn binary_name(descriptor: &str) -> String {
+    let primitive = match descriptor {
+        "Z" => "boolean",
+        "B" => "byte",
+        "C" => "char",
+        "S" => "short",
+        "I" => "int",
+        "J" => "long",
+        "F" => "float",
+        "D" => "double",
+        "V" => "void",
+        _ => "",
+    };
+    if !primitive.is_empty() {
+        return primitive.to_string();
+    }
+    match descriptor
+        .strip_prefix('L')
+        .and_then(|d| d.strip_suffix(';'))
+    {
+        Some(name) => name.replace('/', "."),
+        None => descriptor.replace('/', "."),
+    }
 }
 
 impl Runtime {
@@ -49,8 +92,10 @@ impl Runtime {
             heap: Heap::default(),
             interned: HashMap::new(),
             executor,
-            call_depth: 0,
+            frames: 0,
+            native_depth: 0,
             link_depth: 0,
+            caught: None,
             redraw_requested: false,
         };
         java::register(&mut runtime)?;
@@ -125,20 +170,30 @@ impl Runtime {
             methods,
             fields: HashMap::new(),
             field_defaults,
+            static_fields: HashMap::new(),
+            statics: Vec::new(),
+            clinit: None,
+            init: InitState::Done,
+            element: None,
+            mirror: None,
         });
         Ok(id)
     }
 
-    /// 디스크립터로 클래스를 찾는다. DEX의 클래스라면 필요할 때 준비한다.
+    /// 디스크립터로 클래스를 찾는다. DEX의 클래스라면 필요할 때 준비하고, 배열
+    /// 클래스(`[I`, `[Ljava/lang/String;`)는 필요할 때 만든다.
     pub fn find_class(&mut self, descriptor: &str) -> Result<ClassId> {
         if let Some(&id) = self.by_descriptor.get(descriptor) {
             return Ok(id);
+        }
+        if descriptor.starts_with('[') {
+            return self.define_array_class(descriptor);
         }
         let Some((dex, index)) = self.pending.remove(descriptor) else {
             return Err(ErrorKind::ClassNotFound(descriptor.to_string()).into());
         };
         if self.link_depth >= MAX_LINK_DEPTH {
-            return Err(ErrorKind::InvalidCode("상위 클래스가 너무 깊게 이어집니다".into()).into());
+            return Err(invalid("상위 클래스가 너무 깊게 이어집니다"));
         }
         self.link_depth += 1;
         let result = self.link(&dex, index);
@@ -150,13 +205,66 @@ impl Runtime {
         result.map_err(|e: Error| e.at(format!("{descriptor} 클래스를 준비하는 중")))
     }
 
+    fn define_array_class(&mut self, descriptor: &str) -> Result<ClassId> {
+        let dimensions = descriptor.len() - descriptor.trim_start_matches('[').len();
+        if dimensions > MAX_ARRAY_DIMENSIONS {
+            return Err(invalid("배열의 차원이 너무 많습니다"));
+        }
+        // 바깥 차원부터 하나씩 안쪽으로 들어가며 만든다 (재귀 대신 반복).
+        let mut element = match &descriptor[dimensions..] {
+            "Z" => Element::Boolean,
+            "B" => Element::Byte,
+            "C" => Element::Char,
+            "S" => Element::Short,
+            "I" => Element::Int,
+            "J" => Element::Long,
+            "F" => Element::Float,
+            "D" => Element::Double,
+            class if class.starts_with('L') => Element::Ref(self.find_class(class)?),
+            _ => return Err(ErrorKind::ClassNotFound(descriptor.to_string()).into()),
+        };
+        let object = self.find_class(names::OBJECT)?;
+        let mut id = None;
+        for depth in (0..dimensions).rev() {
+            let name = &descriptor[depth..];
+            let class = match self.by_descriptor.get(name) {
+                Some(&existing) => existing,
+                None => {
+                    let new = ClassId(self.classes.len() as u32);
+                    self.by_descriptor.insert(name.to_string(), new);
+                    self.classes.push(Class {
+                        descriptor: name.to_string(),
+                        superclass: Some(object),
+                        interfaces: Vec::new(),
+                        access_flags: access::PUBLIC | access::FINAL,
+                        methods: HashMap::new(),
+                        fields: HashMap::new(),
+                        field_defaults: Vec::new(),
+                        static_fields: HashMap::new(),
+                        statics: Vec::new(),
+                        clinit: None,
+                        init: InitState::Done,
+                        element: Some(element),
+                        mirror: None,
+                    });
+                    new
+                }
+            };
+            element = Element::Ref(class);
+            id = Some(class);
+        }
+        id.ok_or_else(|| ErrorKind::ClassNotFound(descriptor.to_string()).into())
+    }
+
     /// DEX의 클래스 하나를 쓸 수 있게 준비한다: 상위 클래스를 찾고, 필드 자리를
-    /// 정하고, 메서드를 등록한다.
+    /// 정하고, 메서드를 등록한다. 정적 초기화는 처음 쓰일 때 따로 한다.
     fn link(&mut self, loaded: &Rc<LoadedDex>, index: usize) -> Result<ClassId> {
         let dex = &loaded.dex;
         let definition = &dex.classes()[index];
         let text = |i| dex.string(i).unwrap_or_default();
         let type_of = |i| dex.type_descriptor(i).unwrap_or_default();
+        let bad_type =
+            |descriptor: &str| invalid(format!("필드 타입이 잘못되었습니다: {descriptor}"));
 
         let superclass = match definition.superclass {
             Some(t) => Some(self.find_class(type_of(t))?),
@@ -174,18 +282,54 @@ impl Runtime {
         let mut fields = HashMap::new();
         for field in &definition.instance_fields {
             let id = &dex.fields()[field.field as usize];
-            let kind = Kind::of(type_of(id.type_)).ok_or_else(|| {
-                ErrorKind::InvalidCode(format!("필드 타입이 잘못되었습니다: {}", type_of(id.type_)))
-            })?;
+            let descriptor = type_of(id.type_);
+            let kind = Kind::of(descriptor).ok_or_else(|| bad_type(descriptor))?;
             fields.insert(
-                format!("{}:{}", text(id.name), type_of(id.type_)),
+                format!("{}:{descriptor}", text(id.name)),
                 field_defaults.len(),
             );
             field_defaults.push(kind.default_value());
         }
 
+        let mut static_fields = HashMap::new();
+        let mut statics = Vec::new();
+        for (position, field) in definition.static_fields.iter().enumerate() {
+            let id = &dex.fields()[field.field as usize];
+            let descriptor = type_of(id.type_);
+            let kind = Kind::of(descriptor).ok_or_else(|| bad_type(descriptor))?;
+            // DEX에 초기값이 적혀 있으면 그것으로, 없으면 0/null로 시작한다.
+            let value = match definition.static_values.get(position) {
+                None => kind.default_value(),
+                Some(&constant) => {
+                    let value = match constant {
+                        EncodedValue::Byte(v) => Value::Int(v as i32),
+                        EncodedValue::Short(v) => Value::Int(v as i32),
+                        EncodedValue::Char(v) => Value::Int(v as i32),
+                        EncodedValue::Int(v) => Value::Int(v),
+                        EncodedValue::Boolean(v) => Value::Int(v as i32),
+                        EncodedValue::Long(v) => Value::Long(v),
+                        EncodedValue::Float(v) => Value::Float(v),
+                        EncodedValue::Double(v) => Value::Double(v),
+                        EncodedValue::Null => Value::NULL,
+                        EncodedValue::String(s) => self.intern_string(text(s))?.into(),
+                        EncodedValue::Type(t) => {
+                            let class = self.find_class(type_of(t))?;
+                            self.class_object(class)?.into()
+                        }
+                    };
+                    if !kind.matches(value) {
+                        return Err(invalid("static 필드의 초기값이 타입과 맞지 않습니다"));
+                    }
+                    value
+                }
+            };
+            static_fields.insert(format!("{}:{descriptor}", text(id.name)), statics.len());
+            statics.push(value);
+        }
+
         // 메서드는 클래스 준비가 실패하지 않는 것이 확인된 뒤에 등록한다.
         let mut new_methods = Vec::new();
+        // 위에서 다른 클래스를 준비했을 수 있으므로 번호는 여기서 정한다.
         let class_id = ClassId(self.classes.len() as u32);
         for method in definition
             .direct_methods
@@ -193,19 +337,11 @@ impl Runtime {
             .chain(&definition.virtual_methods)
         {
             let id = &dex.methods()[method.method as usize];
-            let name = text(id.name);
-            if name == "<clinit>" {
-                return Err(ErrorKind::Unsupported(format!(
-                    "정적 초기화 블록(<clinit>): {}",
-                    type_of(definition.class)
-                ))
-                .into());
-            }
             let descriptor = dex.proto_descriptor(id.proto).unwrap_or_default();
             let (params, ret) = parse_method_descriptor(&descriptor)?;
             new_methods.push(Method {
                 class: class_id,
-                name: name.to_string(),
+                name: text(id.name).to_string(),
                 descriptor,
                 access_flags: method.access_flags,
                 params,
@@ -221,9 +357,14 @@ impl Runtime {
         }
 
         let mut methods = HashMap::new();
+        let mut clinit = None;
         for method in new_methods {
             let key = format!("{}{}", method.name, method.descriptor);
-            methods.insert(key, MethodId(self.methods.len() as u32));
+            let id = MethodId(self.methods.len() as u32);
+            if key == "<clinit>()V" {
+                clinit = Some(id);
+            }
+            methods.insert(key, id);
             self.methods.push(method);
         }
         let descriptor = type_of(definition.class).to_string();
@@ -236,8 +377,67 @@ impl Runtime {
             methods,
             fields,
             field_defaults,
+            static_fields,
+            statics,
+            clinit,
+            init: InitState::NotStarted,
+            element: None,
+            mirror: None,
         });
         Ok(class_id)
+    }
+
+    /// 클래스의 정적 초기화(`<clinit>`)를 아직 안 했으면 한다. 상위 클래스가 먼저다.
+    /// 객체를 만들거나, static 메서드를 부르거나, static 필드를 쓰기 전에 불린다.
+    pub fn ensure_initialized(&mut self, class: ClassId) -> Result<()> {
+        match self.class(class).init {
+            // 초기화 도중에 자기 자신을 다시 쓰는 것은 허용된다.
+            InitState::Done | InitState::InProgress => return Ok(()),
+            InitState::Failed => {
+                let name = binary_name(&self.class(class).descriptor);
+                return Err(self.throw(
+                    names::NO_CLASS_DEF_FOUND_ERROR,
+                    &format!("Could not initialize class {name}"),
+                ));
+            }
+            InitState::NotStarted => {}
+        }
+        self.classes[class.0 as usize].init = InitState::InProgress;
+        let result = self.run_initializers(class);
+        self.classes[class.0 as usize].init = match result {
+            Ok(()) => InitState::Done,
+            Err(_) => InitState::Failed,
+        };
+        result
+    }
+
+    fn run_initializers(&mut self, class: ClassId) -> Result<()> {
+        if let Some(superclass) = self.class(class).superclass {
+            self.ensure_initialized(superclass)?;
+        }
+        let Some(clinit) = self.class(class).clinit else {
+            return Ok(());
+        };
+        let Err(error) = self.invoke(clinit, &[]) else {
+            return Ok(());
+        };
+        // 초기화 블록에서 난 예외는 ExceptionInInitializerError로 감싼다 (Error는 그대로).
+        let ErrorKind::Exception { object, .. } = error.kind else {
+            return Err(error);
+        };
+        let error_class = self.find_class(names::ERROR)?;
+        if self.is_subclass(self.class_of(object), error_class) {
+            return Err(error);
+        }
+        let class = self.find_class(names::EXCEPTION_IN_INITIALIZER_ERROR)?;
+        let wrapper = self.new_object(class)?;
+        self.object_mut(wrapper).native = Native::Throwable {
+            message: None,
+            cause: Some(object),
+        };
+        let mut wrapped = self.exception(wrapper);
+        wrapped.trace = error.trace;
+        Err(wrapped)
     }
 
     pub fn class(&self, id: ClassId) -> &Class {
@@ -272,6 +472,44 @@ impl Runtime {
         None
     }
 
+    /// 객체의 클래스에서 실제로 불릴 메서드를 찾는다: 클래스와 상위 클래스들을 먼저
+    /// 보고, 없으면 구현한 인터페이스들의 default 메서드를 본다.
+    pub fn find_virtual(&self, class: ClassId, key: &str) -> Option<MethodId> {
+        if let Some(method) = self.find_method(class, key) {
+            if !matches!(self.method(method).body, Body::None) {
+                return Some(method);
+            }
+        }
+        let mut current = Some(class);
+        while let Some(id) = current {
+            let class = self.class(id);
+            if let Some(method) = self.find_default(&class.interfaces, key, 0) {
+                return Some(method);
+            }
+            current = class.superclass;
+        }
+        // 본문 있는 것이 없으면 추상 선언이라도 돌려준다 (호출하면 오류가 난다).
+        self.find_method(class, key)
+    }
+
+    pub(crate) fn find_default(
+        &self,
+        interfaces: &[ClassId],
+        key: &str,
+        depth: usize,
+    ) -> Option<MethodId> {
+        if depth > MAX_LINK_DEPTH {
+            return None;
+        }
+        interfaces.iter().find_map(|&interface| {
+            let class = self.class(interface);
+            match class.methods.get(key) {
+                Some(&method) if !matches!(self.method(method).body, Body::None) => Some(method),
+                _ => self.find_default(&class.interfaces, key, depth + 1),
+            }
+        })
+    }
+
     /// `class`와 그 상위 클래스들에서 인스턴스 필드의 자리를 찾는다. `key`는 `name:type`.
     pub fn find_field(&self, class: ClassId, key: &str) -> Option<usize> {
         let mut current = Some(class);
@@ -285,17 +523,78 @@ impl Runtime {
         None
     }
 
-    /// `class`가 `of`이거나, `of`를 상속·구현하는가.
+    /// static 필드를 찾는다: 클래스 자신, 구현한 인터페이스들, 상위 클래스 순서.
+    /// `(필드가 선언된 클래스, 그 안의 자리)`를 돌려준다.
+    pub fn find_static_field(&self, class: ClassId, key: &str) -> Option<(ClassId, usize)> {
+        self.find_static_field_in(class, key, 0)
+    }
+
+    fn find_static_field_in(
+        &self,
+        id: ClassId,
+        key: &str,
+        depth: usize,
+    ) -> Option<(ClassId, usize)> {
+        if depth > MAX_LINK_DEPTH {
+            return None;
+        }
+        let class = self.class(id);
+        if let Some(&slot) = class.static_fields.get(key) {
+            return Some((id, slot));
+        }
+        class
+            .interfaces
+            .iter()
+            .chain(class.superclass.iter())
+            .find_map(|&parent| self.find_static_field_in(parent, key, depth + 1))
+    }
+
+    /// 런타임이 직접 구현하는 클래스에 static 필드를 더한다. `key`는 `name:type`.
+    pub(crate) fn add_static_field(&mut self, class: ClassId, key: &str, value: Value) {
+        let class = &mut self.classes[class.0 as usize];
+        class
+            .static_fields
+            .insert(key.to_string(), class.statics.len());
+        class.statics.push(value);
+    }
+
+    pub fn static_field(&self, class: ClassId, slot: usize) -> Value {
+        self.class(class).statics[slot]
+    }
+
+    pub fn set_static_field(&mut self, class: ClassId, slot: usize, value: Value) {
+        self.classes[class.0 as usize].statics[slot] = value;
+    }
+
+    /// `class` 타입의 값을 `of` 타입의 자리에 넣을 수 있는가: 같은 클래스이거나,
+    /// `of`를 상속·구현하거나, 원소끼리 그런 관계인 배열이다.
     pub fn is_subclass(&self, class: ClassId, of: ClassId) -> bool {
         if class == of {
             return true;
         }
-        let class = self.class(class);
-        class
-            .superclass
+        let (info, target) = (self.class(class), self.class(of));
+        if let (Some(Element::Ref(a)), Some(Element::Ref(b))) = (info.element, target.element) {
+            return self.is_subclass(a, b);
+        }
+        info.superclass
             .into_iter()
-            .chain(class.interfaces.iter().copied())
+            .chain(info.interfaces.iter().copied())
             .any(|parent| self.is_subclass(parent, of))
+    }
+
+    /// 클래스를 나타내는 `java.lang.Class` 객체. 클래스마다 하나다.
+    pub fn class_object(&mut self, class: ClassId) -> Result<ObjRef> {
+        if let Some(mirror) = self.class(class).mirror {
+            return Ok(mirror);
+        }
+        let class_class = self.find_class(names::CLASS)?;
+        let mirror = self.heap.alloc(Object {
+            class: class_class,
+            fields: Vec::new(),
+            native: Native::Class(class),
+        });
+        self.classes[class.0 as usize].mirror = Some(mirror);
+        Ok(mirror)
     }
 
     // ---- 객체 ----
@@ -303,19 +602,69 @@ impl Runtime {
     /// 필드가 모두 0/null인 새 객체를 만든다. 생성자는 부르지 않는다.
     pub fn new_object(&mut self, class: ClassId) -> Result<ObjRef> {
         let info = self.class(class);
-        if info.access_flags & (access::ABSTRACT | access::INTERFACE) != 0 {
-            return Err(ErrorKind::InvalidCode(format!(
-                "추상 클래스나 인터페이스는 객체로 만들 수 없습니다: {}",
-                info.descriptor
-            ))
-            .into());
+        let abstract_or_interface = info.access_flags & (access::ABSTRACT | access::INTERFACE) != 0;
+        if abstract_or_interface || info.element.is_some() {
+            let name = binary_name(&info.descriptor);
+            return Err(self.throw(names::INSTANTIATION_ERROR, &name));
         }
-        let fields = info.field_defaults.clone();
+        self.ensure_initialized(class)?;
+        let fields = self.class(class).field_defaults.clone();
         Ok(self.heap.alloc(Object {
             class,
             fields,
             native: Native::None,
         }))
+    }
+
+    /// 원소가 모두 0/null인 새 배열을 만든다. `class`는 배열 클래스여야 한다.
+    pub fn new_array(&mut self, class: ClassId, length: i32) -> Result<ObjRef> {
+        let Some(element) = self.class(class).element else {
+            return Err(invalid("배열이 아닌 클래스로 배열을 만들려 했습니다"));
+        };
+        if length < 0 {
+            return Err(self.throw(names::NEGATIVE_ARRAY_SIZE_EXCEPTION, &length.to_string()));
+        }
+        let length = length as usize;
+        let element_bytes = match element {
+            Element::Boolean | Element::Byte => 1,
+            Element::Char | Element::Short => 2,
+            Element::Int | Element::Float => 4,
+            Element::Long | Element::Double | Element::Ref(_) => 8,
+        };
+        if length > MAX_ARRAY_BYTES / element_bytes {
+            return Err(self.throw(names::OUT_OF_MEMORY_ERROR, "배열이 너무 큽니다"));
+        }
+        let data = match element {
+            Element::Boolean => ArrayData::Boolean(vec![0; length]),
+            Element::Byte => ArrayData::Byte(vec![0; length]),
+            Element::Char => ArrayData::Char(vec![0; length]),
+            Element::Short => ArrayData::Short(vec![0; length]),
+            Element::Int => ArrayData::Int(vec![0; length]),
+            Element::Long => ArrayData::Long(vec![0; length]),
+            Element::Float => ArrayData::Float(vec![0.0; length]),
+            Element::Double => ArrayData::Double(vec![0.0; length]),
+            Element::Ref(_) => ArrayData::Ref(vec![None; length]),
+        };
+        Ok(self.heap.alloc(Object {
+            class,
+            fields: Vec::new(),
+            native: Native::Array(data),
+        }))
+    }
+
+    /// 배열 객체의 내용. 배열이 아니면 `None`.
+    pub fn array(&self, object: ObjRef) -> Option<&ArrayData> {
+        match &self.object(object).native {
+            Native::Array(data) => Some(data),
+            _ => None,
+        }
+    }
+
+    pub fn array_mut(&mut self, object: ObjRef) -> Option<&mut ArrayData> {
+        match &mut self.object_mut(object).native {
+            Native::Array(data) => Some(data),
+            _ => None,
+        }
     }
 
     pub fn object(&self, object: ObjRef) -> &Object {
@@ -346,7 +695,7 @@ impl Runtime {
 
     /// UTF-16 단위들로 새 문자열 객체를 만든다.
     pub fn new_string_utf16(&mut self, units: Vec<u16>) -> Result<ObjRef> {
-        let class = self.find_class(java::STRING)?;
+        let class = self.find_class(names::STRING)?;
         Ok(self.heap.alloc(Object {
             class,
             fields: Vec::new(),
@@ -377,6 +726,62 @@ impl Runtime {
         self.string_units(object).map(String::from_utf16_lossy)
     }
 
+    // ---- 예외 ----
+
+    /// 주어진 클래스의 자바 예외를 만들어, 던질 수 있는 오류로 돌려준다.
+    /// 런타임이 스스로 예외를 낼 때 쓴다 (null 사용, 0으로 나누기 등).
+    ///
+    /// ```ignore
+    /// return Err(runtime.throw(names::NULL_POINTER_EXCEPTION, "…"));
+    /// ```
+    pub fn throw(&mut self, class: &str, message: &str) -> Error {
+        let created: Result<ObjRef> = (|| {
+            let class = self.find_class(class)?;
+            let message = self.new_string(message)?;
+            Ok(self.heap.alloc(Object {
+                class,
+                fields: self.class(class).field_defaults.clone(),
+                native: Native::Throwable {
+                    message: Some(message),
+                    cause: None,
+                },
+            }))
+        })();
+        match created {
+            Ok(object) => self.exception(object),
+            Err(error) => error,
+        }
+    }
+
+    /// catch 블록이 예외를 받았음을 기록한다. `trace`는 그때까지 지나온 위치들.
+    pub(crate) fn remember_caught(&mut self, object: ObjRef, trace: Vec<String>) {
+        self.caught = Some((object, trace));
+    }
+
+    /// 이미 있는 예외 객체를 던지는 오류로 만든다 (`throw` 명령어).
+    pub fn exception(&mut self, object: ObjRef) -> Error {
+        // 방금 받았던 예외를 다시 던지는 것이면 처음 난 자리부터 이어 간다.
+        let trace = match self.caught.take() {
+            Some((caught, trace)) if caught == object => trace,
+            _ => Vec::new(),
+        };
+        let message = match &self.object(object).native {
+            Native::Throwable {
+                message: Some(message),
+                ..
+            } => self.string_value(*message),
+            _ => None,
+        };
+        Error {
+            kind: ErrorKind::Exception {
+                object,
+                class: self.class(self.class_of(object)).descriptor.clone(),
+                message,
+            },
+            trace,
+        }
+    }
+
     // ---- 화면 ----
 
     /// 화면에 보이는 것이 바뀌었음을 알린다 (안드로이드의 `invalidate`).
@@ -396,8 +801,9 @@ impl Runtime {
 
     // ---- 호출 ----
 
-    /// 메서드를 부른다. 인스턴스 메서드면 `args[0]`이 `this`다.
-    pub fn invoke(&mut self, method: MethodId, args: &[Value]) -> Result<Option<Value>> {
+    /// 호출하기 전의 검사: 인자의 개수와 종류, null인 `this`, 본문의 유무.
+    /// static 메서드라면 클래스의 정적 초기화도 여기서 한다.
+    pub(crate) fn check_call(&mut self, method: MethodId, args: &[Value]) -> Result<()> {
         let info = self.method(method);
         let receiver = usize::from(!info.is_static());
         let kinds_match = args.len() == info.params.len() + receiver
@@ -408,39 +814,60 @@ impl Runtime {
                 .zip(&args[receiver..])
                 .all(|(kind, &value)| kind.matches(value));
         if !kinds_match {
-            return Err(ErrorKind::InvalidCode(format!(
+            return Err(invalid(format!(
                 "{}에 넘긴 인자가 맞지 않습니다",
                 self.method_display(method)
-            ))
-            .into());
+            )));
         }
         if receiver == 1 && args[0] == Value::NULL {
-            return Err(
-                ErrorKind::NullPointer(format!("{} 호출", self.method_display(method))).into(),
-            );
+            let what = self.method_display(method);
+            return Err(self.throw(names::NULL_POINTER_EXCEPTION, &format!("{what} 호출")));
         }
-        let ret = info.ret;
-        let native = match &info.body {
-            Body::Native(body) => Some(body.clone()),
-            Body::Bytecode { .. } => None,
-            Body::None => {
-                let why = if info.access_flags & access::NATIVE != 0 {
-                    "네이티브 코드(.so)로 구현된 메서드"
-                } else {
-                    "본문이 없는 추상 메서드 호출"
-                };
+        if matches!(info.body, Body::None) {
+            let what = self.method_display(method);
+            if info.access_flags & access::NATIVE != 0 {
                 return Err(ErrorKind::Unsupported(format!(
-                    "{why}: {}",
-                    self.method_display(method)
+                    "네이티브 코드(.so)로 구현된 메서드: {what}"
                 ))
                 .into());
             }
+            return Err(self.throw(names::ABSTRACT_METHOD_ERROR, &what));
+        }
+        if info.is_static() {
+            let class = info.class;
+            self.ensure_initialized(class)?;
+        }
+        Ok(())
+    }
+
+    /// 자바 메서드 하나에 들어간다. 너무 깊으면 StackOverflowError.
+    pub(crate) fn enter_frame(&mut self) -> Result<()> {
+        if self.frames >= MAX_FRAMES {
+            return Err(self.throw(names::STACK_OVERFLOW_ERROR, "메서드 호출이 너무 깊습니다"));
+        }
+        self.frames += 1;
+        Ok(())
+    }
+
+    pub(crate) fn leave_frame(&mut self) {
+        self.frames -= 1;
+    }
+
+    /// 메서드를 부른다. 인스턴스 메서드면 `args[0]`이 `this`다.
+    pub fn invoke(&mut self, method: MethodId, args: &[Value]) -> Result<Option<Value>> {
+        self.check_call(method, args)?;
+        let info = self.method(method);
+        let ret = info.ret;
+        let native = match &info.body {
+            Body::Native(body) => Some(body.clone()),
+            _ => None,
         };
 
-        if self.call_depth >= MAX_CALL_DEPTH {
-            return Err(ErrorKind::StackOverflow.into());
+        if self.native_depth >= MAX_NATIVE_DEPTH {
+            return Err(self.throw(names::STACK_OVERFLOW_ERROR, "메서드 호출이 너무 깊습니다"));
         }
-        self.call_depth += 1;
+        self.enter_frame()?;
+        self.native_depth += 1;
         let result = match native {
             Some(body) => body(self, args),
             None => {
@@ -448,7 +875,8 @@ impl Runtime {
                 executor.execute(self, method, args)
             }
         };
-        self.call_depth -= 1;
+        self.native_depth -= 1;
+        self.leave_frame();
 
         let value = result?;
         let ret_matches = match (ret, value) {
@@ -457,11 +885,10 @@ impl Runtime {
             _ => false,
         };
         if !ret_matches {
-            return Err(ErrorKind::InvalidCode(format!(
+            return Err(invalid(format!(
                 "{}의 반환값이 선언과 맞지 않습니다",
                 self.method_display(method)
-            ))
-            .into());
+            )));
         }
         Ok(value)
     }
@@ -485,7 +912,7 @@ impl Runtime {
         args: &[Value],
     ) -> Result<Option<Value>> {
         let class = self.class_of(receiver);
-        let method = self.find_method(class, key).ok_or_else(|| {
+        let method = self.find_virtual(class, key).ok_or_else(|| {
             ErrorKind::MethodNotFound(format!("{}->{key}", self.class(class).descriptor))
         })?;
         let mut all = Vec::with_capacity(args.len() + 1);
