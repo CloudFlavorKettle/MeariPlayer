@@ -8,8 +8,9 @@ import android.app.AlertDialog;
 import android.content.Context;
 import android.content.DialogInterface;
 import android.util.AttributeSet;
+import android.text.InputType;
+import android.widget.EditText;
 import dev.meari.android.Host;
-import dev.meari.android.TextField;
 
 /** 글자를 적어 넣는 항목. */
 public class EditTextPreference extends DialogPreference {
@@ -48,16 +49,20 @@ public class EditTextPreference extends DialogPreference {
 
     @Override
     protected void onClick() {
-        final TextField field = new TextField(getContext());
-        field.setDigitsOnly(digitsOnly);
-        field.setValue(text);
+        final EditText field = new EditText(getContext());
+        field.setSingleLine(true);
+        if (digitsOnly) {
+            field.setInputType(InputType.TYPE_CLASS_NUMBER);
+        }
+        field.setText(text);
+        field.setSelection(field.getText().length());
         new AlertDialog.Builder(getContext())
                 .setTitle(getDialogTitle())
                 .setView(field)
                 .setPositiveButton("확인", new DialogInterface.OnClickListener() {
                     @Override
                     public void onClick(DialogInterface dialog, int which) {
-                        String typed = field.getValue();
+                        String typed = field.getText().toString();
                         if (callChangeListener(typed)) {
                             setText(typed);
                         }

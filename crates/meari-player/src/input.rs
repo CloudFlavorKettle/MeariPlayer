@@ -9,10 +9,13 @@ pub mod vk {
     pub const RETURN: u32 = 0x0D;
     pub const ESCAPE: u32 = 0x1B;
     pub const SPACE: u32 = 0x20;
+    pub const END: u32 = 0x23;
+    pub const HOME: u32 = 0x24;
     pub const LEFT: u32 = 0x25;
     pub const UP: u32 = 0x26;
     pub const RIGHT: u32 = 0x27;
     pub const DOWN: u32 = 0x28;
+    pub const DELETE: u32 = 0x2E;
     /// 메뉴 키 (오른쪽 Ctrl 옆).
     pub const APPS: u32 = 0x5D;
 }
@@ -31,6 +34,9 @@ pub fn android_key(virtual_key: u32) -> Option<i32> {
         vk::SPACE => keys::SPACE,
         vk::TAB => keys::TAB,
         vk::BACK => keys::DEL,
+        vk::DELETE => keys::FORWARD_DEL,
+        vk::HOME => keys::MOVE_HOME,
+        vk::END => keys::MOVE_END,
         vk::APPS => keys::MENU,
         // 숫자와 글자는 윈도우에서 글자 코드와 같고, 안드로이드에서는 차례로 이어진다.
         0x30..=0x39 => keys::DIGIT_0 + (virtual_key - 0x30) as i32,
@@ -51,6 +57,10 @@ pub fn virtual_key_named(name: &str) -> Option<u32> {
         "enter" => vk::RETURN,
         "space" => vk::SPACE,
         "tab" => vk::TAB,
+        "backspace" => vk::BACK,
+        "delete" => vk::DELETE,
+        "home" => vk::HOME,
+        "end" => vk::END,
         "menu" => vk::APPS,
         _ => {
             let mut letters = name.chars();

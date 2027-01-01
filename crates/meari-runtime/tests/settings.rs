@@ -268,30 +268,21 @@ fn preference_screen_changes_and_saves_values() {
     assert!(!dimmed(&mut app));
     assert_eq!(row(&mut app, "난이도"), "어려움");
 
-    // 글자 적기: 키보드로 지우고 적는다. 숫자만 받는다.
+    // 글자 적기: 대화 상자의 입력창에 키보드로 지우고 적는다. 숫자만 받는다.
     press(&mut app, "판 수");
-    assert!(shows(&mut app, "3_"));
-    for (code, expected) in [
-        (keys::DEL, "_"),
-        (keys::A, "_"),
-        (keys::DIGIT_0 + 7, "7_"),
-        (keys::DIGIT_0 + 2, "72_"),
-        (keys::DEL, "7_"),
-    ] {
-        app.key(true, code, 0).unwrap();
-        app.key(false, code, 0).unwrap();
-        assert!(
-            shows(&mut app, expected),
-            "{expected}: {:?}",
-            texts(&mut app)
-        );
-    }
+    assert!(shows(&mut app, "3"));
+    app.key(true, keys::DEL, 0).unwrap();
+    assert!(!app.text("a").unwrap(), "숫자 입력창은 글자를 받지 않는다");
+    assert!(app.text("72").unwrap());
+    assert!(shows(&mut app, "72"), "{:?}", texts(&mut app));
+    app.key(true, keys::DEL, 0).unwrap();
+    assert!(shows(&mut app, "7"), "{:?}", texts(&mut app));
     press(&mut app, "확인");
     assert!(!dimmed(&mut app));
     assert_eq!(row(&mut app, "판 수"), "7");
     // 취소하면 바뀌지 않는다.
     press(&mut app, "판 수");
-    app.key(true, keys::DIGIT_0 + 9, 0).unwrap();
+    app.text("9").unwrap();
     press(&mut app, "취소");
     assert_eq!(row(&mut app, "판 수"), "7");
 

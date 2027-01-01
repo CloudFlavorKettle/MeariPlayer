@@ -248,6 +248,53 @@ fn dialogs_and_scrolling_work_through_the_window() {
     let _ = std::fs::remove_dir_all(&data);
 }
 
+/// 입력창에 글자를 치고, 지우고, Enter로 적는다.
+/// 윈도우에서는 진짜 창이 글자 메시지(WM_CHAR)와 키 메시지를 받아 앱에 전하는 길을 거친다.
+#[test]
+fn typing_reaches_the_input_box() {
+    let apk = concat!(env!("CARGO_MANIFEST_DIR"), "/../../tests/fixtures/memo.apk");
+    let output = stdout(&[
+        "run",
+        apk,
+        "--type",
+        "안녕 abc😀",
+        "--keydown",
+        "backspace",
+        "--keydown",
+        "home",
+        "--keydown",
+        "delete",
+        "--type",
+        "메",
+        "--keydown",
+        "enter",
+        "--click",
+        "100,105",
+        "--type",
+        "x",
+    ]);
+    let screens = screens(&output);
+    assert_eq!(screens.len(), 9, "{output}");
+    // 처음에는 안내 글, 치면 그 글자 (이모지처럼 메시지 둘로 오는 글자도 한 글자다).
+    assert_eq!(screens[0][..3], ["메모를 써 보세요", "여기에 쓰기", "0자"]);
+    assert_eq!(screens[1][1], "안녕 abc😀", "{output}");
+    assert!(
+        output.contains("\"안녕 abc😀\" 침 → 입력창이 받았습니다."),
+        "{output}"
+    );
+    assert_eq!(screens[2][1], "안녕 abc");
+    assert_eq!(screens[4][1], "녕 abc");
+    assert_eq!(screens[5][1], "메녕 abc");
+    // Enter가 글을 위로 옮겨 적는다.
+    assert_eq!(screens[6][..2], ["메녕 abc", "메녕 abc"]);
+    // 숫자 입력창을 누르고 글자를 치면 받지 않는다.
+    assert!(
+        output.contains("\"x\" 침 → 받는 입력창이 없습니다."),
+        "{output}"
+    );
+    assert!(screens[8].iter().any(|text| text == "숫자"), "{output}");
+}
+
 /// `--memory`는 끝낼 때 앱의 객체 수와 쓰레기 수집 횟수를 알려 준다.
 #[test]
 fn memory_report_is_printed_on_request() {
@@ -275,15 +322,15 @@ fn check_lists_what_is_missing() {
     assert!(output.contains("가운데 0개가 메아리에 없음"), "{output}");
     assert!(output.contains("빠진 것이 없습니다."), "{output}");
 
-    // 메모 앱은 입력창(EditText)이 없어서 켜지지 않는다.
-    let memo = concat!(env!("CARGO_MANIFEST_DIR"), "/../../tests/fixtures/memo.apk");
-    let output = stdout(&["check", memo]);
+    // 웹 앱은 웹 페이지를 보여 주는 뷰(WebView)가 없어서 켜지지 않는다.
+    let web = concat!(env!("CARGO_MANIFEST_DIR"), "/../../tests/fixtures/web.apk");
+    let output = stdout(&["check", web]);
     assert!(
-        output.contains("android.widget.EditText  (쓰는 메서드·필드 2개)"),
+        output.contains("android.webkit.WebView  (쓰는 메서드·필드 2개)"),
         "{output}"
     );
     assert!(!output.contains("빠진 것이 없습니다."), "{output}");
-    let output = stdout(&["check", memo, "--all"]);
+    let output = stdout(&["check", web, "--all"]);
     assert!(output.contains("    <init>(Context)"), "{output}");
 }
 

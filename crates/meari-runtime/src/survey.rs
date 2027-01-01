@@ -340,7 +340,8 @@ pub(crate) fn survey_layout(
         pending.extend(&element.children);
         // 이름에 점이 있으면 앱 자신의 클래스다. 그것이 준비되지 않는 까닭(없는 부모)은
         // 클래스 조사에서 이미 나온다.
-        if element.name.contains('.') {
+        // <requestFocus/>는 뷰가 아니라 "이 뷰가 키 입력을 받는다"는 표시다.
+        if element.name.contains('.') || element.name == "requestFocus" {
             continue;
         }
         if crate::android::inflate::find_view_class(runtime, &element.name).is_err() {

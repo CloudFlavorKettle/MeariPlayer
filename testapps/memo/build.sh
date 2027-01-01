@@ -18,13 +18,15 @@ android_jar="${ANDROID_JAR:-/usr/lib/android-sdk/platforms/android-23/android.ja
 work="$(mktemp -d)"
 trap 'rm -rf "$work"' EXIT
 
-mkdir -p "$work/classes" "$work/dex"
+mkdir -p "$work/classes" "$work/dex" "$work/gen"
+# 리소스를 묶고 R.java(리소스 번호 목록)를 만든다.
+aapt package -f -m -J "$work/gen" -S "$here/res" -M "$here/AndroidManifest.xml" \
+    -I "$android_jar" -F "$work/memo.apk"
 javac -encoding UTF-8 --release 8 -Xlint:-options -cp "$android_jar" -d "$work/classes" \
-    $(find "$here/src" -name '*.java')
+    $(find "$here/src" "$work/gen" -name '*.java')
 java -cp "$R8_JAR" com.android.tools.r8.D8 --min-api 21 --lib "$android_jar" \
     --output "$work/dex" $(find "$work/classes" -name '*.class')
 
-aapt package -f -M "$here/AndroidManifest.xml" -I "$android_jar" -F "$work/memo.apk"
 (cd "$work/dex" && zip -q -X "$work/memo.apk" classes.dex)
 
 mkdir -p "$(dirname "$out")"

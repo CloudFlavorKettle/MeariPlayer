@@ -1,6 +1,6 @@
 use std::num::NonZeroU32;
 
-use crate::android::{ActivityData, Parent, ViewData, Widget};
+use crate::android::{ActivityData, Edit, Parent, ViewData, Widget};
 use crate::{ClassId, ObjRef, Value};
 
 /// 힙에 있는 객체 하나.
@@ -213,7 +213,24 @@ impl Native {
                         gravity: _,
                         lines: _,
                         fixed: _,
-                    } => {}
+                        edit,
+                    } => {
+                        if let Some(edit) = edit {
+                            let Edit {
+                                cursor: _,
+                                hint: _,
+                                input_type: _,
+                                single_line: _,
+                                max_length: _,
+                                ime_action: _,
+                                watchers,
+                                on_action,
+                                pending_tap: _,
+                            } = &**edit;
+                            watchers.iter().for_each(|watcher| maybe(&Some(*watcher)));
+                            maybe(on_action);
+                        }
+                    }
                     Widget::Group {
                         kind: _,
                         gravity: _,

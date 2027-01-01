@@ -92,6 +92,12 @@ public final class Host {
     public static native void toast(String text);
 
     /** 앱의 테마가 어두운 바탕인가. */
+    /** 입력창의 글자. */
+    public static native String editText(android.view.View view);
+
+    /** 입력창 글자의 start..end를 text로 바꾼다. */
+    public static native void editReplace(android.view.View view, int start, int end, String text);
+
     public static native boolean darkTheme();
 
     /** 화면 XML(R.layout.*)로 뷰들을 만든다. */

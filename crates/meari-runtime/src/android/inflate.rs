@@ -43,6 +43,12 @@ const ATTR_LAYOUT_MARGIN_LEFT: u32 = 0x0101_00f7;
 const ATTR_LAYOUT_MARGIN_BOTTOM: u32 = 0x0101_00fa;
 const ATTR_TEXT: u32 = 0x0101_014f;
 const ATTR_LINES: u32 = 0x0101_0154;
+const ATTR_HINT: u32 = 0x0101_0150;
+const ATTR_PASSWORD: u32 = 0x0101_015c;
+const ATTR_SINGLE_LINE: u32 = 0x0101_015d;
+const ATTR_MAX_LENGTH: u32 = 0x0101_0160;
+const ATTR_INPUT_TYPE: u32 = 0x0101_0220;
+const ATTR_IME_OPTIONS: u32 = 0x0101_0264;
 const ATTR_LAYOUT_WEIGHT: u32 = 0x0101_0181;
 // RelativeLayout의 규칙들: 형제를 가리키는 것(toLeftOf … alignBottom)과 부모에 맞추는 것
 // (alignParentLeft … centerVertical). 번호가 규칙 번호와 같은 순서로 이어져 있다.
@@ -258,10 +264,7 @@ fn inflate_element(
         ));
     }
     let tag = element.name.as_str();
-    if matches!(
-        tag,
-        "merge" | "include" | "fragment" | "view" | "requestFocus"
-    ) {
+    if matches!(tag, "merge" | "include" | "fragment" | "view") {
         return Err(unsupported(format!("XML 화면의 <{tag}>")));
     }
     let class = find_view_class(runtime, tag)?;
@@ -284,6 +287,13 @@ fn inflate_element(
     )?;
 
     for child in &element.children {
+        // <requestFocus/>: 이 뷰가 키 입력을 받게 한다.
+        if child.name == "requestFocus" {
+            if super::view(runtime, object)?.focusable {
+                runtime.set_focused_view(Some(object));
+            }
+            continue;
+        }
         let child = inflate_element(runtime, context, child, depth + 1)?;
         add_child(runtime, object, child)?;
     }
@@ -489,6 +499,7 @@ fn apply_view(data: &mut super::ViewData, id: u32, value: &ResValue) -> Option<(
                 gravity,
                 lines,
                 fixed,
+                edit,
                 ..
             } => match id {
                 ATTR_WIDTH => fixed.0 = Some(pixels(value)?.max(0)),
@@ -501,7 +512,38 @@ fn apply_view(data: &mut super::ViewData, id: u32, value: &ResValue) -> Option<(
                 ATTR_TEXT_COLOR => *text_color = Some(color(value)?),
                 ATTR_GRAVITY => *gravity = int(value)?,
                 ATTR_LINES => *lines = Some(int(value)?.max(1)),
-                _ => return None,
+                // 입력창의 속성들. 입력창이 아닌 뷰에서는 모르는 속성이다.
+                _ => {
+                    let edit = edit.as_mut()?;
+                    match id {
+                        ATTR_HINT => match value {
+                            ResValue::String(hint) => edit.hint = hint.clone(),
+                            _ => return None,
+                        },
+                        ATTR_INPUT_TYPE => {
+                            let kind = int(value)?;
+                            edit.input_type = kind;
+                            edit.single_line = kind & 0x0f != 1
+                                || kind & super::edit::TYPE_TEXT_FLAG_MULTI_LINE == 0;
+                        }
+                        ATTR_SINGLE_LINE => match value {
+                            ResValue::Bool(single) => edit.single_line = *single,
+                            _ => return None,
+                        },
+                        ATTR_PASSWORD => match value {
+                            // 옛 속성: 글자 비밀번호 입력창과 같다.
+                            ResValue::Bool(true) => {
+                                edit.input_type = 0x81;
+                                edit.single_line = true;
+                            }
+                            ResValue::Bool(false) => {}
+                            _ => return None,
+                        },
+                        ATTR_MAX_LENGTH => edit.max_length = usize::try_from(int(value)?).ok(),
+                        ATTR_IME_OPTIONS => edit.ime_action = int(value)? & 0xff,
+                        _ => return None,
+                    }
+                }
             },
             Widget::Group { kind, gravity, .. } => match id {
                 ATTR_GRAVITY => *gravity = int(value)?,

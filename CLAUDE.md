@@ -84,7 +84,8 @@ crates/
                      dev/meari/android/: 그 구현과, 런타임에 묻는 창구 Host)
     android/         Context(저장 폴더, 리소스, 설정 저장소), Resources, Activity, Log
       views.rs         뷰 클래스들: View, ViewGroup, LinearLayout, FrameLayout, TableLayout,
-                       TableRow, RelativeLayout, ScrollView, TextView, Button
+                       TableRow, RelativeLayout, ScrollView, TextView, Button, EditText
+      edit.rs          입력창(EditText): 글자 넣고 지우기, 커서, 바뀐 것 알리기, 그리기
       inflate.rs       화면 XML(res/layout)을 읽어 뷰 만들기, XML 속성 적용
       graphics.rs      앱이 직접 그리는 길: Canvas·Bitmap·Path의 Rust 구현, SurfaceView의
                        그릴 곳, onDraw 부르기
@@ -95,7 +96,7 @@ crates/
     pixmap.rs        점으로 된 그림(Pixmap)과 그 위에 도형 그리기. 앱이 직접 그리는 것은
                      모두 여기서 점 단위로 그려진다
     survey.rs        앱을 실행하지 않고, 앱이 쓰는 기능 가운데 메아리에 없는 것 찾기
-    app.rs           App: APK를 열어 실행. 플레이어는 render, touch·key(입력), tick(앱의
+    app.rs           App: APK를 열어 실행. 플레이어는 render, touch·key·text(입력), tick(앱의
                      스레드와 예약된 일 돌리기)을 부른다
   meari-player/    실행 파일 둘                                  (있음)
     main.rs          `meari`: 명령줄 (manifest, resources, dex, check, run, register, unregister)
@@ -115,7 +116,9 @@ crates/
   meari-link/      메아리 링크                                   (나중에)
 testapps/hello/    테스트 앱 자바 소스와 build.sh
 testapps/counter/  파일 저장 테스트 앱 (누른 횟수를 저장해 두고 다시 켜면 이어서 센다)
-testapps/memo/     글자 입력 테스트 앱. 입력창(EditText)이 없는 동안은 "켜지지 않는 앱"의 본보기
+testapps/memo/     글자 입력 테스트 앱 (한 줄·숫자·여러 줄 입력창, 글자 수 세기, Enter로 적기)
+testapps/web/      "켜지지 않는 앱"의 본보기 (메아리에 없는 WebView를 쓴다. 관리 창과
+                   `meari check`가 그 까닭을 보여 주는지 확인하는 데 쓴다)
 testapps/label/    리소스 테스트 앱 (앱 이름·글자·색을 리소스 번호로 꺼낸다)
 testapps/menu/     화면 XML 테스트 앱 (화면을 res/layout/main.xml로 만들고, 설정 저장소를 쓴다)
 testapps/draw/     직접 그리기 테스트 앱 (onDraw로 그리는 뷰와, Canvas를 빌려 그리는 SurfaceView)
@@ -127,7 +130,7 @@ testapps/interp/   해석기 검사용 자바 프로그램(Cases.java)과 build.
 testapps/corelib/  자바 기본 부품 검사용 자바 프로그램(Cases.java)과 build.sh
 third_party/aosp-libcore/  AOSP 6.0.1에서 가져온 자바 소스(src/, 원본 그대로), NOTICE,
                    add.sh(파일 가져오기), build.sh(core.dex 만들기), README.md
-tests/fixtures/    빌드된 hello.apk, counter.apk, memo.apk, label.apk, menu.apk, draw.apk, motion.apk, settings.apk, interp*.dex, corelib.dex, *.expected.txt (커밋됨)
+tests/fixtures/    빌드된 hello.apk, counter.apk, memo.apk, label.apk, menu.apk, draw.apk, motion.apk, settings.apk, web.apk, interp*.dex, corelib.dex, *.expected.txt (커밋됨)
 docs/THIRD-PARTY.md  외부 코드·도구 라이선스 기록
 ```
 
@@ -140,7 +143,7 @@ cargo run -- manifest tests/fixtures/hello.apk
 cargo run -- resources tests/fixtures/label.apk    # 리소스(글자·색·파일) 목록
 cargo run -- xml tests/fixtures/menu.apk res/layout/main.xml   # 화면 XML을 글로
 cargo run -- dex tests/fixtures/hello.apk --code   # 명령어까지
-cargo run -- check tests/fixtures/memo.apk         # 앱이 쓰는 기능 가운데 메아리에 없는 것 (--all: 자세히)
+cargo run -- check tests/fixtures/web.apk          # 앱이 쓰는 기능 가운데 메아리에 없는 것 (--all: 자세히)
 cargo run -- run tests/fixtures/hello.apk                  # 창을 띄운다 (윈도우)
 cargo run -- run tests/fixtures/hello.apk --click 200,45   # 클릭하고 화면 내용을 글로 출력한 뒤 끝냄
 cargo run -- run tests/fixtures/hello.apk --headless       # 창 없이 화면 내용만 출력
@@ -152,12 +155,14 @@ cargo run -- run tests/fixtures/motion.apk --headless --wait 60000 --memory
                                                            # 끝낼 때 객체 수와 쓰레기 수집 횟수를 출력
 cargo run -- run tests/fixtures/settings.apk --headless --click 240,335 --wheel 100,100,5 --drag 100,300,100,100
                                                            # 휠을 굴리고(칸 수, 양수면 아래로), 누른 채 끌고 가서 뗀다
+cargo run -- run tests/fixtures/memo.apk --headless --type "안녕" --keydown backspace --keydown enter
+                                                           # 글자를 치고, 지우고, Enter를 누른다
 MEARI_GC_STRESS=1 cargo test                 # 쓰레기 수집을 기회마다 돌리며 테스트 (=reuse도 있다)
 cargo build && target\debug\meariw                        # 관리 창 (윈도우). `meari manager`도 같다
 cargo build && target\debug\meari register                 # .apk 더블클릭 등록 (윈도우)
 target\debug\meari unregister                              # 등록 해제
 ```
-테스트 앱을 고쳤을 때만 `testapps/hello/build.sh`로 hello.apk를 다시 만든다 (`testapps/counter`, `testapps/memo`, `testapps/label`, `testapps/menu`, `testapps/draw`, `testapps/motion`, `testapps/settings`도 같다)
+테스트 앱을 고쳤을 때만 `testapps/hello/build.sh`로 hello.apk를 다시 만든다 (`testapps/counter`, `testapps/memo`, `testapps/label`, `testapps/menu`, `testapps/draw`, `testapps/motion`, `testapps/settings`, `testapps/web`도 같다)
 (필요한 도구는 스크립트 머리말 참고). `testapps/interp/build.sh`도 같다: Cases.java를
 고쳤을 때만 돌리며, DEX 둘과 함께 진짜 자바에서 돌린 기대 결과도 다시 만든다.
 
@@ -344,9 +349,8 @@ ARM 번역, .so 로딩, OpenGL ES, 구글 플레이 서비스, 게임 호환, �
   `SwitchPreference`, `ListPreference`, `EditTextPreference`, `RingtonePreference`.
   `dependency`(다른 항목이 꺼져 있으면 못 누름), `defaultValue`, 바뀔 때·눌릴 때 알려 주기.
   값은 기본 설정 저장소(`<패키지>_preferences.xml`)에 적힌다. 켜고 끄는 항목은 네모 표시
-  대신 "켜짐"·"꺼짐" 글자로 보여 준다. `EditTextPreference`의 입력은 런타임 안쪽의 한 줄
-  입력칸(`dev.meari.android.TextField`: 영문자·숫자·지우기만)이고, 앱이 쓸 수 있는
-  `EditText`는 아직 없다.
+  대신 "켜짐"·"꺼짐" 글자로 보여 준다. `EditTextPreference`의 대화 상자에는 입력창(`EditText`)이
+  들어간다.
 - 배치: `RelativeLayout`(부모의 모서리·가운데, 형제의 옆·위·아래·같은 선에 맞추기. 글자
   밑줄(baseline) 맞추기는 없음), `ScrollView`(세로로 넘치는 내용을 마우스 휠이나 끌기로
   민다. 끌기는 8픽셀을 넘게 움직여야 시작되고, 그 뒤에 떼는 것은 클릭이 아니다. 보이는
@@ -359,9 +363,49 @@ ARM 번역, .so 로딩, OpenGL ES, 구글 플레이 서비스, 게임 호환, �
   목록 고르기, 알림이 사라지는 때, 설정 값이 파일에 적히고 다시 읽히는지, 휠·끌기, 닫은
   화면의 대화 상자가 수집으로 지워지는지), 진짜 창이 휠·끌기 메시지를 받는 길은
   `tests/cli.rs`(윈도우 CI와 Wine). 캡처는 `docs/screenshots/settings.png`.
-- 아직 없는 것: 입력창(`EditText`), 옵션 메뉴, `ProgressDialog`·날짜 고르기 등 다른 대화
+- 아직 없는 것: 옵션 메뉴, `ProgressDialog`·날짜 고르기 등 다른 대화
   상자, 여러 개 고르기 목록, `PreferenceFragment`, 설정 화면 안의 설정 화면, 그림 바탕
   (`drawable`의 XML·PNG), 소리.
+
+### 입력창 (완료)
+- `EditText`: 키보드로 친 글자가 커서 자리에 들어간다. 글자를 보여 주는 뷰(`Widget::Text`)에
+  입력 상태(`Edit`)가 붙은 것이고, 일은 `android/edit.rs`가 한다.
+- 글자가 들어오는 길은 둘이다. 창이 알려 주는 "친 글자"(`App::text`. 윈도우의 `WM_CHAR`)와
+  키(`App::key`: Backspace, Delete, 좌우 방향키, Home, End, Enter). 창은 키 하나에 두 가지를
+  다 보내므로(Enter는 키이면서 글자 `\r`), 제어 문자는 글자 쪽에서 버리고 글자 키는 키
+  쪽에서 넣지 않는다. 한글은 윈도우의 입력기가 조합을 끝낸 글자를 `WM_CHAR`로 보내 준다.
+- 앱이 고치는 길(`setText`, `append`, `getText()`가 돌려주는 `Editable`의 `insert`·
+  `delete`·`replace`·`clear`)과 사용자가 치는 길이 모두 `edit::replace` 하나를 거치고,
+  `TextWatcher`는 어느 길이든 같은 알림(바뀌기 전, 바뀐 뒤 두 번)을 받는다.
+- 한 줄짜리(`singleLine`, 글자가 아닌 `inputType`, "여러 줄"이 아닌 글자 `inputType`)는
+  Enter가 줄을 바꾸지 않고, 자리보다 긴 글은 커서가 보이게 옆으로 밀린다. 여러 줄짜리는
+  Enter가 줄을 바꾸고 너비를 넘으면 접히며, 줄이 늘면 뷰가 커진다. Enter는
+  `OnEditorActionListener`가 있으면 먼저 거기에 알린다 (`imeOptions`의 동작 번호와 함께).
+- `inputType`: 숫자(부호·소수점 허용 여부 포함)와 전화번호는 해당 글자만 받고, 비밀번호는
+  점으로 가려 보여 준다. `maxLength`, `hint`(비어 있을 때 흐린 안내 글).
+- 초점: 입력창은 따로 정하지 않아도 키 입력을 받는다. 누르면 그 입력창이 초점을 갖고
+  커서가 누른 자리에서 가장 가까운 글자 사이로 간다 (글자 너비는 그릴 때만 알 수 있어
+  다음 그리기에서 옮긴다). 화면의 첫 입력창은 폰에서처럼 처음부터 초점을 갖는다.
+  화면 XML의 `<requestFocus/>`. 커서는 초점을 가진 입력창에만 그려지고 깜박이지 않는다.
+- 화면 키보드는 없다: `InputMethodManager`는 띄우고 내리라는 말에 "한 일이 없다"고 답한다.
+- 자리는 런타임 안에서 글자(유니코드 문자) 수로 세고, 자바와 주고받을 때 UTF-16 단위로
+  바꾼다.
+- 그 밖: `android.text`의 `Editable`(폰과 달리 `Appendable`은 아님)·`TextWatcher`·
+  `InputType`·`TextUtils`(일부), `EditorInfo`. 명령줄의 `--type 글자`와 키 이름
+  `backspace`·`delete`·`home`·`end`.
+- 확인: `testapps/memo`와 `crates/meari-runtime/tests/memo.rs`(커서 자리, 지우기, 끼워 넣기,
+  숫자만 받기, 글자 수 한도, 여러 줄, 누른 자리로 커서 옮기기, `Editable`로 지우기, 수집 뒤
+  알림), 진짜 창이 `WM_CHAR`를 받는 길은 `tests/cli.rs`(이모지처럼 메시지 둘로 오는 글자
+  포함. 윈도우 CI와 Wine). Wine의 창에 키보드로 영문자·한글을 쳐서 확인했다 (`xdotool`이
+  글자를 바로 보내는 것이라, 윈도우 한글 입력기로 조합하는 것은 확인하지 못했다).
+  캡처는 `docs/screenshots/memo.png`.
+- 이것만으로 새로 켜지는 진짜 앱은 없다: 입력창을 쓰는 조사 대상 앱 넷은 모두 다른 것
+  (ListView, 옵션 메뉴, ImageView 등)도 찾는다.
+- 아직 없는 것: 글자 골라 두기(범위 선택. `setSelection(a, b)`는 커서를 `b`에 둔다)와
+  복사·붙여넣기, 위아래 방향키로 줄 옮기기, 조합 중인 한글을 입력창 안에 보여 주기(조합
+  창은 윈도우가 따로 띄운다), 커서 깜박임, Tab으로 다음 입력창 가기, `InputFilter`,
+  글자 꾸미기(`Spannable`), `setError`, `AutoCompleteTextView`, 높이가 정해진 여러 줄
+  입력창 안에서 밀어 보기.
 
 ### 쓰레기 수집 (완료)
 - 쓰이지 않는 객체를 지운다. 방식은 "표시하고 쓸어 내기"(`heap.rs`, `gc.rs`): 뿌리에서
@@ -495,7 +539,7 @@ ARM 번역, .so 로딩, OpenGL ES, 구글 플레이 서비스, 게임 호환, �
     키를 받을 뷰는 앱이 `requestFocus`한 뷰, 없으면 화면에 보이는 첫 focusable 뷰다.
   - 글자가 뷰의 너비를 넘으면 낱말 사이에서 줄을 바꾼다.
   - 아직 없는 것: 다른 앱 열기(웹 주소 등. 알림만 남긴다), 여러 손가락,
-    글자 입력(EditText, IME), Tab·방향키로 초점 옮기기, XML의 `focusable` 속성,
+    Tab·방향키로 초점 옮기기, XML의 `focusable` 속성,
     옵션 메뉴(`Menu`), 센서(없다고 대답한다).
 - 확인: `testapps/motion`과 `crates/meari-runtime/tests/motion.rs`(손으로 돌리는 시계로
   공의 자리와 글자를 확인), 진짜 자바와 비교하는 스레드 검사 7개(`testapps/corelib`),

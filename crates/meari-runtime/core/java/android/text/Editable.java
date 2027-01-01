@@ -1,0 +1,30 @@
+/*
+ * 메아리 플레이어의 안드로이드 부품. 메아리 프로젝트가 직접 쓴 파일이다 (Apache-2.0).
+ * 공개된 API 설명에 맞춰 새로 썼다.
+ */
+package android.text;
+
+/**
+ * 고칠 수 있는 글. 입력창(EditText)의 getText()가 돌려준다. 고치면 입력창의 글자가
+ * 바로 바뀐다. 꾸밈(span)과 글자 거르개(InputFilter)는 없다. 폰의 것과 달리 Appendable은
+ * 아니다 (append는 있다).
+ */
+public interface Editable extends CharSequence {
+    Editable replace(int st, int en, CharSequence source, int start, int end);
+
+    Editable replace(int st, int en, CharSequence text);
+
+    Editable insert(int where, CharSequence text, int start, int end);
+
+    Editable insert(int where, CharSequence text);
+
+    Editable delete(int st, int en);
+
+    Editable append(CharSequence text);
+
+    Editable append(CharSequence text, int start, int end);
+
+    Editable append(char text);
+
+    void clear();
+}

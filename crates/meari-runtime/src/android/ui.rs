@@ -22,6 +22,8 @@ const FONT_PX: i32 = 18;
 const TEXT_PADDING: [i32; 4] = [4, 4, 4, 4];
 /// Button의 글자 둘레 여백 (왼쪽, 위, 오른쪽, 아래).
 const BUTTON_PADDING: [i32; 4] = [16, 10, 16, 10];
+/// 입력창의 안쪽 여백. 아래쪽에 밑줄이 들어간다.
+const EDIT_PADDING: [i32; 4] = [6, 8, 6, 12];
 /// Button의 가장 작은 높이 (안드로이드의 버튼과 같은 48dp).
 const BUTTON_MIN_HEIGHT: i32 = 48;
 /// Button의 바탕이 자기 자리 안쪽으로 들어가는 정도.
@@ -44,6 +46,8 @@ struct Palette {
     text: Color,
     disabled_text: Color,
     button: Color,
+    /// 강조색 (초점을 가진 입력창의 밑줄).
+    accent: Color,
 }
 
 fn palette(runtime: &Runtime) -> Palette {
@@ -53,6 +57,7 @@ fn palette(runtime: &Runtime) -> Palette {
             text: Color(0xFFFFFF),
             disabled_text: Color(0x8A8A8A),
             button: Color(0x5A595B),
+            accent: Color(0x80CBC4),
         }
     } else {
         Palette {
@@ -60,6 +65,7 @@ fn palette(runtime: &Runtime) -> Palette {
             text: Color::BLACK,
             disabled_text: Color(0x9E9E9E),
             button: Color(0xE0E0E0),
+            accent: Color(0x00796B),
         }
     }
 }
@@ -104,12 +110,13 @@ impl Spec {
 pub(crate) fn default_padding(widget: &Widget) -> [i32; 4] {
     match widget {
         Widget::Text { button: true, .. } => BUTTON_PADDING,
+        Widget::Text { edit: Some(_), .. } => EDIT_PADDING,
         Widget::Text { .. } => TEXT_PADDING,
         _ => [0; 4],
     }
 }
 
-fn padding_of(data: &super::ViewData) -> [i32; 4] {
+pub(crate) fn padding_of(data: &super::ViewData) -> [i32; 4] {
     data.padding.unwrap_or(default_padding(&data.widget))
 }
 
@@ -151,7 +158,44 @@ pub fn render(
     )?;
     place(runtime, root, window, 0)?;
     super::graphics::prepare(runtime, root, 0)?;
+    settle_taps(runtime, canvas, root)?;
     draw(runtime, canvas, root, None, 0)
+}
+
+/// 눌린 입력창들의 커서를 누른 자리로 옮긴다 (글자 너비를 알아야 해서 그리기 직전에 한다).
+fn settle_taps(runtime: &mut Runtime, canvas: &mut dyn Canvas, root: ObjRef) -> Result<()> {
+    let mut tapped = Vec::new();
+    let mut pending = vec![(root, 0usize)];
+    while let Some((object, depth)) = pending.pop() {
+        if depth > MAX_DEPTH {
+            return Err(too_deep());
+        }
+        let data = view(runtime, object)?;
+        match &data.widget {
+            Widget::Group { children, .. } => {
+                pending.extend(children.iter().map(|&child| (child, depth + 1)));
+            }
+            Widget::Text {
+                size,
+                edit: Some(edit),
+                ..
+            } if edit.pending_tap.is_some() => {
+                let padding = padding_of(data);
+                let inner = Rect::new(
+                    data.frame.x + padding[0],
+                    data.frame.y + padding[1],
+                    data.frame.width - padding[0] - padding[2],
+                    data.frame.height - padding[1] - padding[3],
+                );
+                tapped.push((object, inner, size.unwrap_or(FONT_PX)));
+            }
+            _ => {}
+        }
+    }
+    for (object, inner, font) in tapped {
+        super::edit::settle_tap(runtime, canvas, object, inner, font)?;
+    }
+    Ok(())
 }
 
 /// 대화 상자의 가장자리와 창 사이에 남기는 틈.
@@ -188,6 +232,7 @@ pub fn render_overlays(
         );
         place(runtime, root, frame, 0)?;
         super::graphics::prepare(runtime, root, 0)?;
+        settle_taps(runtime, canvas, root)?;
         draw(runtime, canvas, root, None, 0)?;
     }
     if let Some(text) = runtime.toast.clone() {
@@ -296,6 +341,7 @@ fn measure(
             lines,
             button,
             fixed,
+            edit,
             ..
         } => {
             let fixed = *fixed;
@@ -303,7 +349,16 @@ fn measure(
             // 부모가 너비를 정해 주었으면 그 안에 들어가게 줄을 접는다.
             let (Spec::Exactly(limit) | Spec::AtMost(limit)) = width;
             let limit = Some(limit - pad_w);
-            let (text_lines, line_height) = text_lines(canvas, text, font, limit);
+            let (text_lines, line_height) = match edit {
+                // 입력창은 비어 있으면 안내 글의 크기를 갖고, 한 줄짜리는 접지 않는다.
+                Some(edit) => {
+                    let shown = super::edit::shown(text, edit);
+                    let placed = super::edit::lines(canvas, &shown, font, limit, edit.single_line);
+                    let lines = placed.lines.into_iter().map(|(_, line)| line).collect();
+                    (lines, placed.line_height)
+                }
+                None => text_lines(canvas, text, font, limit),
+            };
             let text_width = text_lines
                 .iter()
                 .map(|line| canvas.text_size(line, font).width)
@@ -984,6 +1039,36 @@ fn draw(
     }
     match &data.widget {
         Widget::Plain => {}
+        Widget::Text {
+            text,
+            size,
+            color,
+            edit: Some(edit),
+            ..
+        } => {
+            let padding = padding_of(data);
+            let inner = Rect::new(
+                frame.x + padding[0],
+                frame.y + padding[1],
+                frame.width - padding[0] - padding[2],
+                frame.height - padding[1] - padding[3],
+            );
+            let look = super::edit::Look {
+                text: match color {
+                    Some(argb) => Color(argb & 0xFF_FFFF),
+                    None if data.enabled => palette.text,
+                    None => palette.disabled_text,
+                },
+                dim: palette.disabled_text,
+                accent: palette.accent,
+            };
+            let focused = data.enabled && runtime.focused_view() == Some(object);
+            let font = size.unwrap_or(FONT_PX);
+            let underline = data.background.is_none();
+            super::edit::draw(
+                canvas, text, edit, frame, inner, font, look, focused, underline, clip,
+            );
+        }
         Widget::Text {
             text,
             button,

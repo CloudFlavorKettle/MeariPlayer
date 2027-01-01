@@ -314,6 +314,54 @@ pub(crate) fn register_host(runtime: &mut Runtime) {
         runtime.request_redraw();
         Ok(None)
     });
+    runtime.register_intrinsic(
+        HOST,
+        "editText",
+        "(Landroid/view/View;)Ljava/lang/String;",
+        |runtime, args| {
+            let text = match reference(args, 0) {
+                Some(object) => match &super::view(runtime, object)?.widget {
+                    super::Widget::Text { text, .. } => text.clone(),
+                    _ => String::new(),
+                },
+                None => String::new(),
+            };
+            Ok(Some(runtime.new_string(&text)?.into()))
+        },
+    );
+    // 입력창 글자의 start..end(자바가 세는 자리)를 바꾼다. Editable의 모든 고치기가 이것이다.
+    runtime.register_intrinsic(
+        HOST,
+        "editReplace",
+        "(Landroid/view/View;IILjava/lang/String;)V",
+        |runtime, args| {
+            let Some(object) = reference(args, 0) else {
+                return Ok(None);
+            };
+            let text = match &super::view(runtime, object)?.widget {
+                super::Widget::Text { text, .. } => text.clone(),
+                _ => String::new(),
+            };
+            let new = reference(args, 3)
+                .and_then(|new| runtime.string_value(new))
+                .unwrap_or_default();
+            let range = (
+                super::edit::char_index(&text, int(args, 1)),
+                super::edit::char_index(&text, int(args, 2)),
+            );
+            let (Some(start), Some(end)) = range else {
+                let message = format!(
+                    "replace({}, {}): 글자 수는 {}",
+                    int(args, 1),
+                    int(args, 2),
+                    text.encode_utf16().count()
+                );
+                return Err(runtime.throw(crate::java::INDEX_OUT_OF_BOUNDS_EXCEPTION, &message));
+            };
+            super::edit::replace(runtime, object, start, end.max(start), &new, false)?;
+            Ok(None)
+        },
+    );
     runtime.register_intrinsic(HOST, "darkTheme", "()Z", |runtime, _| {
         Ok(Some(Value::Int(runtime.dark_theme() as i32)))
     });
@@ -575,7 +623,9 @@ pub(crate) fn touch(runtime: &mut Runtime, action: Touch, x: i32, y: i32) -> Res
                         _ => false,
                     }
                 }
-                (None, _) if action == Touch::Up => ui::click(runtime, root, x, y)?,
+                (None, _) if action == Touch::Up => {
+                    super::edit::tap(runtime, root, x, y)? || ui::click(runtime, root, x, y)?
+                }
                 (None, _) => false,
             }
         }
@@ -604,6 +654,45 @@ pub(crate) fn wheel(runtime: &mut Runtime, x: i32, y: i32, amount: i32) -> Resul
     data.scroll = (data.scroll + amount).max(0);
     runtime.request_redraw();
     Ok(true)
+}
+
+/// 지금 키 입력을 받는 화면의 뿌리 뷰: 맨 위 대화 상자, 없으면 맨 위 화면의 내용.
+fn input_root(runtime: &Runtime) -> Result<Option<ObjRef>> {
+    let Some(current) = top(runtime) else {
+        return Ok(None);
+    };
+    Ok(match top_dialog(runtime) {
+        Some(window) => Some(window.view),
+        None => activity(runtime, current)?.content,
+    })
+}
+
+/// 키보드로 친 글자를 전한다 (조합이 끝난 한글 등도 이 길로 온다). 키 입력을 받는 뷰가
+/// 입력창이면 커서 자리에 넣고 `true`.
+pub(crate) fn text(runtime: &mut Runtime, typed: &str) -> Result<bool> {
+    let Some(root) = input_root(runtime)? else {
+        return Ok(false);
+    };
+    let handled = match ui::key_target(runtime, root, runtime.focused_view())? {
+        Some(target) => super::edit::type_text(runtime, target, typed)?,
+        None => false,
+    };
+    settle(runtime)?;
+    Ok(handled)
+}
+
+/// 그리기 전에: 키 입력을 받을 뷰가 입력창이면 그 뷰에 초점을 준다 (폰에서 화면의 첫
+/// 입력창에 커서가 가 있는 것과 같다). 커서는 초점을 가진 입력창에 그려진다.
+pub(crate) fn settle_focus(runtime: &mut Runtime) -> Result<()> {
+    let Some(root) = input_root(runtime)? else {
+        return Ok(());
+    };
+    if let Some(target) = ui::key_target(runtime, root, runtime.focused_view())? {
+        if super::edit::is_edit(runtime, target) {
+            runtime.set_focused_view(Some(target));
+        }
+    }
+    Ok(())
 }
 
 /// 키 하나를 누르거나(`down`) 뗀 것을 전한다. `code`는 안드로이드의 키 번호
@@ -647,7 +736,11 @@ pub(crate) fn key(runtime: &mut Runtime, down: bool, code: i32, repeat: i32) -> 
     };
     if let Some(root) = root {
         if let Some(target) = ui::key_target(runtime, root, runtime.focused_view())? {
-            handled = truthy(runtime.call_virtual(target, method, &args)?);
+            // 입력창은 지우기·커서 옮기기·Enter를 스스로 처리한다.
+            handled = down && super::edit::key(runtime, target, code, event.into())?;
+            if !handled {
+                handled = truthy(runtime.call_virtual(target, method, &args)?);
+            }
         }
     }
     if !handled {

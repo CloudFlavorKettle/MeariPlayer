@@ -27,7 +27,10 @@ const USAGE: &str = "\
   meari run <apk> --wait 밀리초
                          앱의 시간을 그만큼 흘려보낸 뒤 화면 내용을 출력 (--click과 섞어 쓸 수 있음)
   meari run <apk> --keydown 키 / --keyup 키
-                         키를 누르거나 뗌 (left, right, up, down, back, enter, space, menu, a~z, 0~9)
+                         키를 누르거나 뗌 (left, right, up, down, back, enter, space, menu, a~z, 0~9,
+                         backspace, delete, home, end)
+  meari run <apk> --type 글자
+                         키보드로 글자를 침 (입력창에 들어감)
   meari run <apk> --drag X1,Y1,X2,Y2 / --wheel X,Y,칸
                          누른 채 끌고 가서 뗌 / 그 자리에서 마우스 휠을 굴림 (양수면 아래로)
   meari run <apk> --headless [--click X,Y | --wait 밀리초]...
@@ -376,12 +379,14 @@ struct RunOptions {
 }
 
 /// `meari run`이 창을 띄운 뒤 차례로 하는 일.
-#[derive(Clone, Copy)]
+#[derive(Clone)]
 enum Step {
     /// 이 좌표를 클릭한다.
     Click(i32, i32),
     /// 첫 자리를 누른 채 둘째 자리까지 끌고 가서 뗀다.
     Drag((i32, i32), (i32, i32)),
+    /// 키보드로 글자를 친다.
+    Type(String),
     /// `(x, y)`에서 마우스 휠을 굴린다. 셋째 값은 칸 수 (양수면 아래로).
     Wheel(i32, i32, i32),
     /// 앱의 시간을 이만큼(밀리초) 흘려보낸다. 진짜로 기다리지 않고 앱의 시계를 돌린다.
@@ -432,6 +437,7 @@ fn parse_run_options(args: &[&str]) -> Option<RunOptions> {
                 };
                 options.steps.push(Step::Wheel(x, y, notches));
             }
+            "--type" => options.steps.push(Step::Type(args.next()?.to_string())),
             "--keydown" => {
                 options
                     .steps
@@ -513,6 +519,15 @@ impl Screen {
         }
     }
 
+    /// 키보드로 글자를 친다. 입력창이 받았으면 `true`.
+    fn type_text(&mut self, typed: &str) -> Result<bool, Box<dyn std::error::Error>> {
+        match self {
+            Screen::Headless(app) => Ok(app.text(typed)?),
+            #[cfg(windows)]
+            Screen::Window(window) => Ok(window.type_text(typed)?),
+        }
+    }
+
     /// 키를 누르거나 뗀다. 앱이 처리했으면 `true`.
     fn key(&mut self, down: bool, virtual_key: u32) -> Result<bool, Box<dyn std::error::Error>> {
         match self {
@@ -578,7 +593,7 @@ fn cmd_run(path: &str, options: RunOptions) -> Result<(), Box<dyn std::error::Er
     }
 
     print_screen(&mut screen)?;
-    for &step in &options.steps {
+    for step in options.steps.iter().cloned() {
         println!();
         match step {
             Step::Click(x, y) => {
@@ -601,6 +616,13 @@ fn cmd_run(path: &str, options: RunOptions) -> Result<(), Box<dyn std::error::Er
                     println!("({x}, {y})에서 휠 {notches}칸 → 화면이 밀렸습니다.");
                 } else {
                     println!("({x}, {y})에서 휠 {notches}칸 → 밀 것이 없습니다.");
+                }
+            }
+            Step::Type(ref typed) => {
+                if screen.type_text(typed)? {
+                    println!("{typed:?} 침 → 입력창이 받았습니다.");
+                } else {
+                    println!("{typed:?} 침 → 받는 입력창이 없습니다.");
                 }
             }
             Step::KeyDown(key) | Step::KeyUp(key) => {

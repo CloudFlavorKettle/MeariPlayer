@@ -201,6 +201,7 @@ impl App {
     pub fn render(&mut self, canvas: &mut dyn Canvas, width: i32, height: i32) -> Result<()> {
         self.runtime.take_redraw_request();
         self.runtime.set_window_size(width, height);
+        screens::settle_focus(&mut self.runtime)?;
         match self.content()? {
             Some(root) => ui::render(&mut self.runtime, root, canvas, width, height)?,
             // setContentView를 부르지 않은 앱은 빈 화면이다.
@@ -229,6 +230,12 @@ impl App {
     /// `amount` 픽셀만큼 밀고 `true`.
     pub fn wheel(&mut self, x: i32, y: i32, amount: i32) -> Result<bool> {
         screens::wheel(&mut self.runtime, x, y, amount)
+    }
+
+    /// 키보드로 친 글자를 전한다 (한글처럼 조합해서 만든 글자도). 키 입력을 받는 뷰가
+    /// 입력창이면 커서 자리에 들어가고 `true`. 지우기·방향키·Enter는 [`App::key`]로 보낸다.
+    pub fn text(&mut self, typed: &str) -> Result<bool> {
+        screens::text(&mut self.runtime, typed)
     }
 
     /// 키를 누르거나(`down`) 뗀 것을 앱에 전한다. `code`는 안드로이드의 키 번호
@@ -307,6 +314,11 @@ pub mod keys {
     pub const TAB: i32 = 61;
     pub const SPACE: i32 = 62;
     pub const ENTER: i32 = 66;
+    /// 커서 앞의 글자 지우기 (Backspace).
     pub const DEL: i32 = 67;
     pub const MENU: i32 = 82;
+    /// 커서 뒤의 글자 지우기 (Delete).
+    pub const FORWARD_DEL: i32 = 112;
+    pub const MOVE_HOME: i32 = 122;
+    pub const MOVE_END: i32 = 123;
 }

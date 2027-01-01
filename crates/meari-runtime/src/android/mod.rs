@@ -6,6 +6,7 @@
 //! 뷰의 상태([`ViewData`])는 자바 객체의 네이티브 데이터에 들어 있고, 배치와
 //! 그리기는 [`ui`]가 맡는다.
 
+pub(crate) mod edit;
 pub mod graphics;
 pub mod inflate;
 pub mod screens;
@@ -34,6 +35,7 @@ pub const TABLE_ROW: &str = "Landroid/widget/TableRow;";
 pub const ATTRIBUTE_SET: &str = "Landroid/util/AttributeSet;";
 pub const TEXT_VIEW: &str = "Landroid/widget/TextView;";
 pub const BUTTON: &str = "Landroid/widget/Button;";
+pub const EDIT_TEXT: &str = "Landroid/widget/EditText;";
 
 /// `android.app.Activity`의 상태.
 #[derive(Debug, Clone, PartialEq, Default)]
@@ -194,6 +196,8 @@ pub enum Widget {
         lines: Option<i32>,
         /// 내용과 상관없이 정해 둔 너비와 높이 (`android:width`, `android:height`).
         fixed: (Option<i32>, Option<i32>),
+        /// 입력창(EditText)이면 그 상태.
+        edit: Option<Box<Edit>>,
     },
     /// 자식을 담는 뷰.
     Group {
@@ -202,6 +206,29 @@ pub enum Widget {
         gravity: i32,
         children: Vec<ObjRef>,
     },
+}
+
+/// 입력창(EditText)의 상태. 글자 자체는 `Widget::Text`의 `text`에 있다.
+#[derive(Debug, Clone, PartialEq, Default)]
+pub struct Edit {
+    /// 커서의 자리: 이 수만큼의 글자 뒤 (0이면 맨 앞).
+    pub cursor: usize,
+    /// 비어 있을 때 흐리게 보여 주는 안내 글 (`android:hint`).
+    pub hint: String,
+    /// 받는 글자의 종류 (`android:inputType`. `InputType`의 값).
+    pub input_type: i32,
+    /// 한 줄짜리인가. 아니면 Enter가 줄을 바꾸고, 너비를 넘는 글은 접힌다.
+    pub single_line: bool,
+    /// 넣을 수 있는 글자 수 (`android:maxLength`).
+    pub max_length: Option<usize>,
+    /// Enter를 눌렀을 때 앱에 알릴 동작 번호 (`android:imeOptions`의 동작 부분).
+    pub ime_action: i32,
+    /// 글자가 바뀔 때 알려 줄 것들 (`TextWatcher`).
+    pub watchers: Vec<ObjRef>,
+    /// Enter를 눌렀을 때 알려 줄 것 (`OnEditorActionListener`).
+    pub on_action: Option<ObjRef>,
+    /// 눌린 자리. 다음에 그릴 때 이 자리로 커서를 옮긴다.
+    pub pending_tap: Option<(i32, i32)>,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -226,7 +253,17 @@ impl Widget {
             gravity: 0,
             lines: None,
             fixed: (None, None),
+            edit: None,
         }
+    }
+
+    /// 입력창 (EditText).
+    pub fn edit_text() -> Widget {
+        let mut widget = Widget::text(false);
+        if let Widget::Text { edit, .. } = &mut widget {
+            *edit = Some(Box::default());
+        }
+        widget
     }
 
     pub fn group(kind: GroupKind) -> Widget {
@@ -757,6 +794,9 @@ pub fn register(runtime: &mut Runtime) -> Result<()> {
                     match name.as_str() {
                         "window" => new_plain(runtime, "Ldev/meari/android/WindowManagerImpl;"),
                         "sensor" => new_plain(runtime, "Landroid/hardware/SensorManager;"),
+                        "input_method" => {
+                            new_plain(runtime, "Landroid/view/inputmethod/InputMethodManager;")
+                        }
                         // 없는 서비스는 폰에서도 null이다. 어떤 것을 찾았는지는 적어 둔다.
                         _ => {
                             runtime.notice(format!("Context.getSystemService(\"{name}\")"));

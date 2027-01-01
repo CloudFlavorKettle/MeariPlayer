@@ -43,6 +43,8 @@ target\release\meari register
 
 ![테스트 앱: 잠깐 뜨는 알림, 대화 상자, 설정 화면, 하나 고르기](docs/screenshots/settings.png)
 
+![테스트 앱: 입력창에 글자를 치고 적는다](docs/screenshots/memo.png)
+
 ```
 cargo run -- run tests/fixtures/motion.apk                          # 창을 띄워 실행 (윈도우)
 cargo run -- run tests/fixtures/motion.apk --headless --wait 5000   # 5초 흐른 뒤의 화면을 글로 출력

@@ -40,7 +40,7 @@ use windows_sys::Win32::UI::WindowsAndMessaging::{
     MsgWaitForMultipleObjects, PeekMessageW, PostQuitMessage, RegisterClassW, SendMessageW,
     SetWindowLongPtrW, ShowWindow, TranslateMessage, CREATESTRUCTW, CS_HREDRAW, CS_VREDRAW,
     CW_USEDEFAULT, GWLP_USERDATA, IDC_ARROW, MB_ICONERROR, MB_OK, MSG, PM_REMOVE, QS_ALLINPUT,
-    SW_SHOW, WHEEL_DELTA, WM_DESTROY, WM_ERASEBKGND, WM_KEYDOWN, WM_KEYUP, WM_LBUTTONDOWN,
+    SW_SHOW, WHEEL_DELTA, WM_CHAR, WM_DESTROY, WM_ERASEBKGND, WM_KEYDOWN, WM_KEYUP, WM_LBUTTONDOWN,
     WM_LBUTTONUP, WM_MOUSEMOVE, WM_MOUSEWHEEL, WM_NCCREATE, WM_PAINT, WM_QUIT, WNDCLASSW,
     WS_OVERLAPPEDWINDOW,
 };
@@ -130,6 +130,10 @@ struct State {
     last_click: Option<bool>,
     /// 마지막 휠 굴림으로 밀린 것이 있었는가.
     last_wheel: Option<bool>,
+    /// 마지막으로 친 글자를 입력창이 받았는가.
+    last_text: Option<bool>,
+    /// 글자 하나가 두 메시지로 나뉘어 올 때(이모지 등) 먼저 온 앞쪽 절반.
+    pending_surrogate: Option<u16>,
     /// 지금 누르고 있는 마우스를 누를 때 앱이 처리했는가.
     press_handled: bool,
     /// 마지막 키 입력을 앱이 처리했는가.
@@ -161,6 +165,8 @@ impl Window {
             commands: Vec::new(),
             last_click: None,
             last_wheel: None,
+            last_text: None,
+            pending_surrogate: None,
             press_handled: false,
             last_key: None,
             error: None,
@@ -323,6 +329,25 @@ impl Window {
         }
         self.check_error()?;
         let handled = self.state.borrow_mut().last_wheel.take().unwrap_or(false);
+        self.paint_now()?;
+        Ok(handled)
+    }
+
+    /// 창에 글자를 친 메시지(`WM_CHAR`)를 글자마다 보내고 화면을 다시 그린다.
+    /// 입력창이 하나라도 받았으면 `true`.
+    pub fn type_text(&mut self, typed: &str) -> Result<bool, String> {
+        let mut handled = false;
+        for unit in typed.encode_utf16() {
+            self.state.borrow_mut().last_text = None;
+            // SAFETY: 창이 살아 있을 때만 메시지를 보낸다.
+            unsafe {
+                if IsWindow(self.hwnd) != 0 {
+                    SendMessageW(self.hwnd, WM_CHAR, unit as WPARAM, 0);
+                }
+            }
+            self.check_error()?;
+            handled |= self.state.borrow_mut().last_text.take().unwrap_or(false);
+        }
         self.paint_now()?;
         Ok(handled)
     }
@@ -556,6 +581,34 @@ unsafe extern "system" fn window_proc(
                 match after_input(hwnd, state, result) {
                     Some(handled) => state.last_wheel = Some(handled),
                     None => failed = true,
+                }
+            }
+            if failed {
+                DestroyWindow(hwnd);
+            }
+            0
+        }
+        // 친 글자. 한글처럼 조합해서 만드는 글자는 조합이 끝났을 때 온다. 지우기·Enter 같은
+        // 제어 문자도 오지만 그것들은 키 메시지로 이미 처리했다 (런타임이 버린다).
+        WM_CHAR => {
+            let unit = wparam as u16;
+            let mut failed = false;
+            if let Ok(mut state) = state.try_borrow_mut() {
+                let state = &mut *state;
+                let typed = match (state.pending_surrogate.take(), unit) {
+                    (_, 0xD800..=0xDBFF) => {
+                        state.pending_surrogate = Some(unit);
+                        None
+                    }
+                    (Some(high), 0xDC00..=0xDFFF) => String::from_utf16(&[high, unit]).ok(),
+                    _ => String::from_utf16(&[unit]).ok(),
+                };
+                if let Some(typed) = typed {
+                    let result = state.app.text(&typed);
+                    match after_input(hwnd, state, result) {
+                        Some(handled) => state.last_text = Some(handled),
+                        None => failed = true,
+                    }
                 }
             }
             if failed {

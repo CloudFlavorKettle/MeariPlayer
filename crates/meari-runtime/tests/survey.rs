@@ -26,19 +26,21 @@ fn apps_that_run_have_nothing_missing() {
     }
 }
 
-/// 메모 앱은 입력창(EditText)을 쓴다. 메아리에 아직 없으므로 그것만 나와야 한다.
-/// (입력창이 생기면 이 테스트는 다른 본보기로 바꾼다.)
+/// 웹 앱은 웹 페이지를 보여 주는 뷰(WebView)를 쓴다. 메아리에 없으므로 그것만 나와야 한다.
 #[test]
 fn the_missing_class_is_named_with_what_the_app_uses_from_it() {
-    let survey = App::survey(fixture("memo.apk")).unwrap();
+    let survey = App::survey(fixture("web.apk")).unwrap();
     assert!(!survey.is_complete());
     let classes: Vec<&str> = survey.missing_classes.keys().map(String::as_str).collect();
-    assert_eq!(classes, ["android.widget.EditText"]);
-    let uses: Vec<&str> = survey.missing_classes["android.widget.EditText"]
+    assert_eq!(classes, ["android.webkit.WebView"]);
+    let uses: Vec<&str> = survey.missing_classes["android.webkit.WebView"]
         .iter()
         .map(String::as_str)
         .collect();
-    assert_eq!(uses, ["<init>(Context)", "getText()"]);
+    assert_eq!(
+        uses,
+        ["<init>(Context)", "loadData(String, String, String)"]
+    );
     assert!(survey.missing_members.is_empty(), "{survey:#?}");
     assert!(survey.missing_views.is_empty());
     assert!(survey.native_libraries.is_empty());

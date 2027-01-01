@@ -1,11 +1,12 @@
 //! 뷰 클래스들: View, ViewGroup, LinearLayout, FrameLayout, RelativeLayout, ScrollView,
 //! TableLayout, TableRow, TextView, Button.
 
+use super::edit;
 use super::inflate;
 use super::{
     attach, view, view_mut, Dim, GroupKind, LayoutParams, Parent, ViewData, Visibility, Widget,
-    ATTRIBUTE_SET, BUTTON, FRAME_LAYOUT, LINEAR_LAYOUT, ON_CLICK_LISTENER, RELATIVE_LAYOUT,
-    SCROLL_VIEW, TABLE_LAYOUT, TABLE_ROW, TEXT_VIEW, VIEW, VIEW_GROUP,
+    ATTRIBUTE_SET, BUTTON, EDIT_TEXT, FRAME_LAYOUT, LINEAR_LAYOUT, ON_CLICK_LISTENER,
+    RELATIVE_LAYOUT, SCROLL_VIEW, TABLE_LAYOUT, TABLE_ROW, TEXT_VIEW, VIEW, VIEW_GROUP,
 };
 use crate::java::{NULL_POINTER_EXCEPTION, OBJECT};
 use crate::native::{float, int, reference, this};
@@ -34,6 +35,8 @@ pub(crate) fn with_constructors(class: NativeClass, widget: fn() -> Widget) -> N
         data.size_hook = overridden(runtime, "onSizeChanged(IIII)V");
         data.touch_hook = overridden(runtime, ON_TOUCH_EVENT);
         data.context = reference(args, 1);
+        // 입력창은 따로 정하지 않아도 키 입력을 받는다.
+        data.focusable = matches!(data.widget, Widget::Text { edit: Some(_), .. });
         if overridden(runtime, "onMeasure(II)V") {
             runtime.notice("View.onMeasure 재정의 (크기는 화면 XML의 값만 본다)");
         }
@@ -336,6 +339,10 @@ pub(crate) fn register(runtime: &mut Runtime) -> Result<()> {
                 Ok(Some(Value::Int(0)))
             })
             .method("setHapticFeedbackEnabled", "(Z)V", |_, _| Ok(None))
+            // 화면 키보드를 다룰 때 넘기는 표. 메아리에는 화면 키보드가 없어서 비어 있다.
+            .method("getWindowToken", "()Landroid/os/IBinder;", |_, _| {
+                Ok(Some(Value::NULL))
+            })
             // 화면이 꺼지지 않게 해 달라는 부탁: 창은 스스로 꺼지지 않는다.
             .method("setKeepScreenOn", "(Z)V", |_, _| Ok(None))
             .method("setBackgroundResource", "(I)V", |runtime, args| {
@@ -456,15 +463,18 @@ pub(crate) fn register(runtime: &mut Runtime) -> Result<()> {
     ))?;
 
     runtime.define_class(
+        NativeClass::interface(edit::ON_EDITOR_ACTION_LISTENER).abstract_method(
+            "onEditorAction",
+            "(Landroid/widget/TextView;ILandroid/view/KeyEvent;)Z",
+        ),
+    )?;
+    runtime.define_class(
         with_constructors(NativeClass::new(TEXT_VIEW, Some(VIEW)), || {
             Widget::text(false)
         })
         .method("setText", "(Ljava/lang/CharSequence;)V", |runtime, args| {
             let new_text = char_sequence(runtime, args, 1)?;
-            if let Widget::Text { text, .. } = &mut view_mut(runtime, this(args))?.widget {
-                *text = new_text;
-            }
-            runtime.request_redraw();
+            set_text(runtime, this(args), new_text)?;
             Ok(None)
         })
         .method("setText", "(I)V", |runtime, args| {
@@ -473,12 +483,139 @@ pub(crate) fn register(runtime: &mut Runtime) -> Result<()> {
                 meari_apk::ResValue::String(text) => text,
                 _ => return Err(super::wrong_resource(runtime, id, "글자")),
             };
-            if let Widget::Text { text, .. } = &mut view_mut(runtime, this(args))?.widget {
-                *text = new_text;
-            }
-            runtime.request_redraw();
+            set_text(runtime, this(args), new_text)?;
             Ok(None)
         })
+        .method("append", "(Ljava/lang/CharSequence;)V", |runtime, args| {
+            let added = char_sequence(runtime, args, 1)?;
+            let object = this(args);
+            if edit::is_edit(runtime, object) {
+                let end = edit::length(runtime, object)?;
+                edit::replace(runtime, object, end, end, &added, false)?;
+            } else if let Widget::Text { text, .. } = &mut view_mut(runtime, object)?.widget {
+                text.push_str(&added);
+                runtime.request_redraw();
+            }
+            Ok(None)
+        })
+        .method("length", "()I", |runtime, args| {
+            let text = match &view(runtime, this(args))?.widget {
+                Widget::Text { text, .. } => text.encode_utf16().count(),
+                _ => 0,
+            };
+            Ok(Some(Value::Int(text as i32)))
+        })
+        .method(
+            "setLines",
+            "(I)V",
+            change(|data, args| {
+                if let Widget::Text { lines, .. } = &mut data.widget {
+                    *lines = Some(int(args, 1).max(1));
+                }
+            }),
+        )
+        // 아래는 입력창(EditText)의 것이다. 폰에서도 TextView에 있어서 여기에 둔다.
+        // 입력창이 아닌 뷰에서는 하는 일이 없다.
+        .method("setHint", "(Ljava/lang/CharSequence;)V", |runtime, args| {
+            let hint = char_sequence(runtime, args, 1)?;
+            with_edit(runtime, this(args), "setHint", |edit| edit.hint = hint)
+        })
+        .method("setHint", "(I)V", |runtime, args| {
+            let id = int(args, 1);
+            let hint = match super::resource(runtime, id)? {
+                meari_apk::ResValue::String(text) => text,
+                _ => return Err(super::wrong_resource(runtime, id, "글자")),
+            };
+            with_edit(runtime, this(args), "setHint", |edit| edit.hint = hint)
+        })
+        .method("getHint", "()Ljava/lang/CharSequence;", |runtime, args| {
+            let hint = match &view(runtime, this(args))?.widget {
+                Widget::Text {
+                    edit: Some(edit), ..
+                } => edit.hint.clone(),
+                _ => return Ok(Some(Value::NULL)),
+            };
+            Ok(Some(runtime.new_string(&hint)?.into()))
+        })
+        .method("setInputType", "(I)V", |runtime, args| {
+            let kind = int(args, 1);
+            with_edit(runtime, this(args), "setInputType", |edit| {
+                edit.input_type = kind;
+                // 글자 입력창은 "여러 줄"이라고 하지 않으면 한 줄이다 (폰과 같다).
+                edit.single_line = kind & 0x0f != 1 || kind & edit::TYPE_TEXT_FLAG_MULTI_LINE == 0;
+            })
+        })
+        .method("getInputType", "()I", |runtime, args| {
+            let kind = match &view(runtime, this(args))?.widget {
+                Widget::Text {
+                    edit: Some(edit), ..
+                } => edit.input_type,
+                _ => 0,
+            };
+            Ok(Some(Value::Int(kind)))
+        })
+        .method("setSingleLine", "()V", |runtime, args| {
+            with_edit(runtime, this(args), "setSingleLine", |edit| {
+                edit.single_line = true
+            })
+        })
+        .method("setSingleLine", "(Z)V", |runtime, args| {
+            let single = int(args, 1) != 0;
+            with_edit(runtime, this(args), "setSingleLine", |edit| {
+                edit.single_line = single
+            })
+        })
+        .method("setImeOptions", "(I)V", |runtime, args| {
+            // 아래 8비트가 Enter를 눌렀을 때의 동작(검색, 보내기 등)이다.
+            let action = int(args, 1) & 0xff;
+            with_edit(runtime, this(args), "setImeOptions", |edit| {
+                edit.ime_action = action
+            })
+        })
+        .method(
+            "setOnEditorActionListener",
+            "(Landroid/widget/TextView$OnEditorActionListener;)V",
+            |runtime, args| {
+                let listener = reference(args, 1);
+                with_edit(runtime, this(args), "setOnEditorActionListener", |edit| {
+                    edit.on_action = listener
+                })
+            },
+        )
+        .method(
+            "addTextChangedListener",
+            "(Landroid/text/TextWatcher;)V",
+            |runtime, args| {
+                let Some(watcher) = reference(args, 1) else {
+                    return Ok(None);
+                };
+                with_edit(runtime, this(args), "addTextChangedListener", |edit| {
+                    edit.watchers.push(watcher)
+                })
+            },
+        )
+        .method(
+            "removeTextChangedListener",
+            "(Landroid/text/TextWatcher;)V",
+            |runtime, args| {
+                let watcher = reference(args, 1);
+                with_edit(runtime, this(args), "removeTextChangedListener", |edit| {
+                    edit.watchers.retain(|&kept| Some(kept) != watcher)
+                })
+            },
+        )
+        .method(
+            "getEditableText",
+            "()Landroid/text/Editable;",
+            |runtime, args| {
+                if !edit::is_edit(runtime, this(args)) {
+                    return Ok(Some(Value::NULL));
+                }
+                Ok(Some(edit::editable(runtime, this(args))?.into()))
+            },
+        )
+        .method("getSelectionStart", "()I", selection)
+        .method("getSelectionEnd", "()I", selection)
         .method("getText", "()Ljava/lang/CharSequence;", |runtime, args| {
             let text = match &view(runtime, this(args))?.widget {
                 Widget::Text { text, .. } => text.clone(),
@@ -519,7 +656,101 @@ pub(crate) fn register(runtime: &mut Runtime) -> Result<()> {
         NativeClass::new(BUTTON, Some(TEXT_VIEW)),
         || Widget::text(true),
     ))?;
+    // 입력창. 글자는 `Editable`로 내준다 (`getText().toString()`으로 읽고, 고칠 수도 있다).
+    let get_editable = |runtime: &mut Runtime, args: &[Value]| -> Result<Option<Value>> {
+        Ok(Some(edit::editable(runtime, this(args))?.into()))
+    };
+    runtime.define_class(
+        with_constructors(
+            NativeClass::new(EDIT_TEXT, Some(TEXT_VIEW)),
+            Widget::edit_text,
+        )
+        .method("getText", "()Landroid/text/Editable;", get_editable)
+        .method("getText", "()Ljava/lang/CharSequence;", get_editable)
+        // 골라 둔 범위는 없고 커서 하나만 있다: 범위를 주면 그 끝에 커서를 둔다.
+        .method("setSelection", "(I)V", |runtime, args| {
+            let at = java_index(runtime, this(args), int(args, 1))?;
+            edit::set_cursor(runtime, this(args), at)?;
+            Ok(None)
+        })
+        .method("setSelection", "(II)V", |runtime, args| {
+            let at = java_index(runtime, this(args), int(args, 2))?;
+            edit::set_cursor(runtime, this(args), at)?;
+            Ok(None)
+        })
+        .method("selectAll", "()V", |runtime, args| {
+            edit::set_cursor(runtime, this(args), usize::MAX)?;
+            Ok(None)
+        }),
+    )?;
     Ok(())
+}
+
+/// 뷰의 글자를 통째로 바꾼다. 입력창이면 지켜보는 쪽에 알리고 커서를 맨 앞에 둔다.
+fn set_text(runtime: &mut Runtime, object: ObjRef, new_text: String) -> Result<()> {
+    if edit::is_edit(runtime, object) {
+        let end = edit::length(runtime, object)?;
+        return edit::replace(runtime, object, 0, end, &new_text, true);
+    }
+    if let Widget::Text { text, .. } = &mut view_mut(runtime, object)?.widget {
+        *text = new_text;
+    }
+    runtime.request_redraw();
+    Ok(())
+}
+
+/// 입력창의 상태를 바꾼다. 입력창이 아닌 뷰에서는 하는 일이 없어서 이름을 적어 둔다.
+fn with_edit(
+    runtime: &mut Runtime,
+    object: ObjRef,
+    name: &str,
+    change: impl FnOnce(&mut super::Edit),
+) -> Result<Option<Value>> {
+    match &mut view_mut(runtime, object)?.widget {
+        Widget::Text {
+            edit: Some(edit), ..
+        } => {
+            change(edit);
+            runtime.request_redraw();
+        }
+        _ => runtime.notice(format!("TextView.{name} (입력창이 아닌 뷰)")),
+    }
+    Ok(None)
+}
+
+/// 커서의 자리 (자바가 세는 대로 UTF-16 단위). 입력창이 아니면 -1.
+fn selection(runtime: &mut Runtime, args: &[Value]) -> Result<Option<Value>> {
+    let at = match &view(runtime, this(args))?.widget {
+        Widget::Text {
+            text,
+            edit: Some(edit),
+            ..
+        } => text
+            .chars()
+            .take(edit.cursor)
+            .map(char::len_utf16)
+            .sum::<usize>() as i32,
+        _ => -1,
+    };
+    Ok(Some(Value::Int(at)))
+}
+
+/// 자바가 준 자리(UTF-16 단위)를 글자 수로 센 자리로. 범위 밖이면 자바 예외.
+fn java_index(runtime: &mut Runtime, object: ObjRef, index: i32) -> Result<usize> {
+    let text = match &view(runtime, object)?.widget {
+        Widget::Text { text, .. } => text.clone(),
+        _ => String::new(),
+    };
+    match edit::char_index(&text, index) {
+        Some(at) => Ok(at),
+        None => Err(runtime.throw(
+            crate::java::INDEX_OUT_OF_BOUNDS_EXCEPTION,
+            &format!(
+                "setSelection({index}): 글자 수는 {}",
+                text.encode_utf16().count()
+            ),
+        )),
+    }
 }
 
 /// 부모의 종류에 따른 자식의 기본 크기 (안드로이드의 기본값과 같다).
