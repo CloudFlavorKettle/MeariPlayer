@@ -19,6 +19,7 @@ const USAGE: &str = "\
   meari xml <apk> <파일> APK 안의 바이너리 XML(화면 등)을 글로 출력
   meari dex <apk>        클래스·메서드 목록 출력
   meari dex <apk> --code 명령어까지 출력
+  meari icon <apk> <파일.png>  앱 아이콘을 PNG 파일로 꺼냄
   meari check <apk>      앱을 실행하지 않고, 앱이 쓰는 기능 가운데 메아리에 없는 것을 알려 줌
   meari check <apk> --all  없는 클래스에서 쓰는 메서드까지 모두 출력
   meari run <apk>        앱을 창에 띄워 실행 (윈도우)
@@ -40,6 +41,7 @@ const USAGE: &str = "\
   meari run <apk> ... --memory
                          끝낼 때 앱의 객체 수와 쓰레기 수집 횟수를 출력
   meari manager          메아리 관리 창을 띄움 (윈도우. meariw를 그냥 실행한 것과 같음)
+  meari pin <apk>        앱을 윈도우의 시작 메뉴에 넣음 (meari unpin <apk>: 뺌)
   meari register         .apk 파일을 더블클릭하면 메아리로 열리게 등록 (윈도우)
   meari unregister       등록 해제 (윈도우)
 ";
@@ -51,6 +53,7 @@ fn main() -> ExitCode {
         ["manifest", apk] => cmd_manifest(apk),
         ["resources", apk] => cmd_resources(apk),
         ["xml", apk, file] => cmd_xml(apk, file),
+        ["icon", apk, out] => cmd_icon(apk, out),
         ["check", apk] => cmd_check(apk, false),
         ["check", apk, "--all"] | ["check", "--all", apk] => cmd_check(apk, true),
         ["dex", apk] => cmd_dex(apk, false),
@@ -64,6 +67,8 @@ fn main() -> ExitCode {
         },
         ["manager"] => cmd_manager(),
         ["register"] => cmd_register(true),
+        ["pin", apk] => cmd_pin(apk, true),
+        ["unpin", apk] => cmd_pin(apk, false),
         ["unregister"] => cmd_register(false),
         [] | ["help" | "--help" | "-h"] => {
             print!("{USAGE}");
@@ -241,6 +246,22 @@ fn cmd_check(path: &str, all: bool) -> Result<(), Box<dyn std::error::Error>> {
         println!("빠진 것이 없습니다. (있는 기능이 모두 제대로 동작한다는 뜻은 아닙니다.)");
     }
     Ok(())
+}
+
+/// 앱 아이콘을 꺼내 PNG 파일로 적는다.
+fn cmd_icon(path: &str, out: &str) -> Result<(), Box<dyn std::error::Error>> {
+    let icon = meari_runtime::icon::load(path.as_ref(), 256)
+        .and_then(|icon| meari_runtime::icon::png_bytes(&icon));
+    match icon {
+        Some(bytes) => {
+            std::fs::write(out, bytes)?;
+            println!("아이콘을 적었습니다: {out} (256×256)");
+            Ok(())
+        }
+        None => Err("이 앱에는 메아리가 읽을 수 있는 아이콘이 없습니다 \
+                     (아이콘이 없거나, 선으로 적힌 그림으로 되어 있습니다)"
+            .into()),
+    }
 }
 
 fn cmd_manifest(path: &str) -> Result<(), Box<dyn std::error::Error>> {
@@ -772,4 +793,48 @@ fn cmd_register(register: bool) -> Result<(), Box<dyn std::error::Error>> {
 #[cfg(not(windows))]
 fn cmd_register(_register: bool) -> Result<(), Box<dyn std::error::Error>> {
     Err("파일 연결 등록은 윈도우에서만 됩니다".into())
+}
+
+/// 앱을 윈도우의 시작 메뉴에 넣거나 뺀다.
+#[cfg(windows)]
+fn cmd_pin(path: &str, pin: bool) -> Result<(), Box<dyn std::error::Error>> {
+    use meari_player::shortcut;
+
+    let mut apk = meari_apk::Apk::open(path)?;
+    let manifest = apk.manifest()?;
+    let name = apk
+        .resources()
+        .ok()
+        .and_then(|resources| manifest.label(&resources))
+        .unwrap_or_else(|| manifest.package.clone());
+    if !pin {
+        shortcut::unpin(&name, &manifest.package)?;
+        println!("시작 메뉴에서 뺐습니다: {name}");
+        return Ok(());
+    }
+    let opener = std::env::current_exe()?.with_file_name("meariw.exe");
+    if !opener.is_file() {
+        return Err(format!(
+            "{}가 없습니다. meari.exe와 같은 폴더에 meariw.exe가 있어야 합니다",
+            opener.display()
+        )
+        .into());
+    }
+    // 바로 가기에는 어디서 열어도 찾을 수 있게 파일의 온전한 경로를 적는다.
+    let apk_path = std::path::absolute(path)?;
+    let root = meari_runtime::default_data_root();
+    let link = shortcut::pin(&shortcut::Pin {
+        apk: &apk_path,
+        name: &name,
+        package: &manifest.package,
+        opener: &opener,
+        root: root.as_deref(),
+    })?;
+    println!("시작 메뉴에 넣었습니다: {}", link.display());
+    Ok(())
+}
+
+#[cfg(not(windows))]
+fn cmd_pin(_path: &str, _pin: bool) -> Result<(), Box<dyn std::error::Error>> {
+    Err("시작 메뉴에 넣기는 윈도우에서만 됩니다".into())
 }

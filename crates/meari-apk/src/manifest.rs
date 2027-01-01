@@ -4,6 +4,7 @@ use crate::{Error, Result};
 // 프레임워크 속성 ID (android.R.attr). 이름이 지워진 매니페스트에서도 찾을 수 있다.
 const ATTR_THEME: u32 = 0x0101_0000;
 const ATTR_LABEL: u32 = 0x0101_0001;
+const ATTR_ICON: u32 = 0x0101_0002;
 const ATTR_NAME: u32 = 0x0101_0003;
 const ATTR_TARGET_ACTIVITY: u32 = 0x0101_0202;
 const ATTR_MIN_SDK_VERSION: u32 = 0x0101_020c;
@@ -24,6 +25,8 @@ pub struct Manifest {
     pub target_sdk_version: Option<i32>,
     /// 앱 이름. 보통 문자열이거나 리소스 참조다.
     pub application_label: Option<Value>,
+    /// 앱 아이콘 (`<application android:icon>`). 보통 그림 리소스를 가리킨다.
+    pub application_icon: Option<Value>,
     /// `<application android:theme>`. 보통 스타일 리소스를 가리킨다.
     pub application_theme: Option<Value>,
     /// 앱 전체에 하나 있는 객체의 클래스 (`<application android:name>`). 완전한 이름.
@@ -97,6 +100,9 @@ impl Manifest {
             target_sdk_version: sdk(ATTR_TARGET_SDK_VERSION, "targetSdkVersion"),
             application_label: application
                 .and_then(|app| app.android_attr(ATTR_LABEL, "label"))
+                .cloned(),
+            application_icon: application
+                .and_then(|app| app.android_attr(ATTR_ICON, "icon"))
                 .cloned(),
             application_theme: application
                 .and_then(|app| app.android_attr(ATTR_THEME, "theme"))

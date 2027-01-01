@@ -22,27 +22,28 @@ use windows_sys::Win32::Foundation::{
     GetLastError, HWND, LPARAM, LRESULT, POINT, RECT, SIZE, WPARAM,
 };
 use windows_sys::Win32::Graphics::Gdi::{
-    AlphaBlend, BeginPaint, BitBlt, ClientToScreen, CreateCompatibleBitmap, CreateCompatibleDC,
-    CreateDIBSection, CreateFontW, CreateSolidBrush, DeleteDC, DeleteObject, EndPaint, FillRect,
-    GetTextExtentPoint32W, IntersectClipRect, InvalidateRect, RedrawWindow, ScreenToClient,
-    SelectClipRgn, SelectObject, SetBkMode, SetPixel, SetTextColor, TextOutW, AC_SRC_ALPHA,
-    AC_SRC_OVER, BITMAPINFO, BITMAPINFOHEADER, BI_RGB, BLENDFUNCTION, CLEARTYPE_QUALITY,
-    CLIP_DEFAULT_PRECIS, DEFAULT_CHARSET, DEFAULT_PITCH, DIB_RGB_COLORS, FW_NORMAL, HDC, HFONT,
-    HGDIOBJ, OUT_DEFAULT_PRECIS, PAINTSTRUCT, RDW_INVALIDATE, RDW_UPDATENOW, SRCCOPY, TRANSPARENT,
+    AlphaBlend, BeginPaint, BitBlt, ClientToScreen, CreateBitmap, CreateCompatibleBitmap,
+    CreateCompatibleDC, CreateDIBSection, CreateFontW, CreateSolidBrush, DeleteDC, DeleteObject,
+    EndPaint, FillRect, GetTextExtentPoint32W, IntersectClipRect, InvalidateRect, RedrawWindow,
+    ScreenToClient, SelectClipRgn, SelectObject, SetBkMode, SetPixel, SetTextColor, TextOutW,
+    AC_SRC_ALPHA, AC_SRC_OVER, BITMAPINFO, BITMAPINFOHEADER, BI_RGB, BLENDFUNCTION,
+    CLEARTYPE_QUALITY, CLIP_DEFAULT_PRECIS, DEFAULT_CHARSET, DEFAULT_PITCH, DIB_RGB_COLORS,
+    FW_NORMAL, HDC, HFONT, HGDIOBJ, OUT_DEFAULT_PRECIS, PAINTSTRUCT, RDW_INVALIDATE, RDW_UPDATENOW,
+    SRCCOPY, TRANSPARENT,
 };
 use windows_sys::Win32::Media::{timeBeginPeriod, timeEndPeriod};
 use windows_sys::Win32::System::LibraryLoader::GetModuleHandleW;
 use windows_sys::Win32::UI::Input::KeyboardAndMouse::{ReleaseCapture, SetCapture};
 use windows_sys::Win32::UI::Shell::SetCurrentProcessExplicitAppUserModelID;
 use windows_sys::Win32::UI::WindowsAndMessaging::{
-    AdjustWindowRectEx, CreateWindowExW, DefWindowProcW, DestroyWindow, DispatchMessageW,
-    GetClientRect, GetWindowLongPtrW, IsWindow, LoadCursorW, MessageBoxW,
+    AdjustWindowRectEx, CreateIconIndirect, CreateWindowExW, DefWindowProcW, DestroyWindow,
+    DispatchMessageW, GetClientRect, GetWindowLongPtrW, IsWindow, LoadCursorW, MessageBoxW,
     MsgWaitForMultipleObjects, PeekMessageW, PostQuitMessage, RegisterClassW, SendMessageW,
     SetWindowLongPtrW, ShowWindow, TranslateMessage, CREATESTRUCTW, CS_HREDRAW, CS_VREDRAW,
-    CW_USEDEFAULT, GWLP_USERDATA, IDC_ARROW, MB_ICONERROR, MB_OK, MSG, PM_REMOVE, QS_ALLINPUT,
-    SW_SHOW, WHEEL_DELTA, WM_CHAR, WM_DESTROY, WM_ERASEBKGND, WM_KEYDOWN, WM_KEYUP, WM_LBUTTONDOWN,
-    WM_LBUTTONUP, WM_MOUSEMOVE, WM_MOUSEWHEEL, WM_NCCREATE, WM_PAINT, WM_QUIT, WM_RBUTTONUP,
-    WNDCLASSW, WS_OVERLAPPEDWINDOW,
+    CW_USEDEFAULT, GWLP_USERDATA, ICONINFO, IDC_ARROW, MB_ICONERROR, MB_OK, MSG, PM_REMOVE,
+    QS_ALLINPUT, SW_SHOW, WHEEL_DELTA, WM_CHAR, WM_DESTROY, WM_ERASEBKGND, WM_KEYDOWN, WM_KEYUP,
+    WM_LBUTTONDOWN, WM_LBUTTONUP, WM_MOUSEMOVE, WM_MOUSEWHEEL, WM_NCCREATE, WM_PAINT, WM_QUIT,
+    WM_RBUTTONUP, WM_SETICON, WNDCLASSW, WS_OVERLAPPEDWINDOW,
 };
 
 /// 한글이 들어 있는 윈도우 기본 글꼴. 없으면 윈도우가 다른 글꼴로 대신한다.
@@ -97,7 +98,9 @@ pub fn open_app_window(path: &Path, size: (i32, i32)) -> Result<(), String> {
     let id = wide(&id);
     // SAFETY: id는 이 호출 동안 살아 있는 널 종료 문자열이다.
     unsafe { SetCurrentProcessExplicitAppUserModelID(id.as_ptr()) };
-    Window::open_with(app, size, journal)?.run()
+    let window = Window::open_with(app, size, journal)?;
+    window.set_icon(path);
+    window.run()
 }
 
 /// 오류를 알림 상자로 보여 준다 (콘솔이 없는 프로그램용).
@@ -264,6 +267,47 @@ impl Window {
             Some(error) => Err(error),
             None => Ok(()),
         }
+    }
+
+    /// 창(과 작업 표시줄 단추)의 아이콘을 앱의 아이콘으로 바꾼다. APK에 읽을 수 있는
+    /// 아이콘이 없으면 윈도우의 기본 아이콘 그대로다.
+    pub fn set_icon(&self, apk: &Path) {
+        // 큰 것(작업 표시줄, Alt+Tab)과 작은 것(창 제목 줄).
+        for (size, which) in [(32i32, 1usize), (16, 0)] {
+            let Some(picture) = meari_runtime::icon::load(apk, size) else {
+                return;
+            };
+            // 점은 0xAARRGGBB이고, 메모리에는 윈도우가 바라는 B, G, R, A 순서로 놓인다.
+            let pixels = meari_runtime::icon::straight_pixels(&picture);
+            // 가림판: 한 점에 한 비트, 줄마다 16비트 단위로 맞춘다. 비치는 정도는 색 쪽에
+            // 있으므로 모두 0이다.
+            let mask = vec![0u8; (size as usize).div_ceil(16) * 2 * size as usize];
+            // SAFETY: 두 버퍼는 넘긴 크기만큼 잡혀 있고 호출 동안 살아 있다. 만든 비트맵은
+            // 아이콘을 만든 뒤 바로 지운다 (아이콘이 자기 것으로 베껴 간다). hwnd는 살아 있는 창이다.
+            unsafe {
+                let color = CreateBitmap(size, size, 1, 32, pixels.as_ptr() as *const c_void);
+                let shape = CreateBitmap(size, size, 1, 1, mask.as_ptr() as *const c_void);
+                let info = ICONINFO {
+                    fIcon: 1,
+                    xHotspot: 0,
+                    yHotspot: 0,
+                    hbmMask: shape,
+                    hbmColor: color,
+                };
+                let icon = CreateIconIndirect(&info);
+                DeleteObject(color as HGDIOBJ);
+                DeleteObject(shape as HGDIOBJ);
+                if !icon.is_null() {
+                    SendMessageW(self.hwnd, WM_SETICON, which, icon as LPARAM);
+                }
+            }
+        }
+    }
+
+    /// 창에 아이콘(큰 것)이 붙어 있는가.
+    pub fn has_icon(&self) -> bool {
+        // SAFETY: hwnd는 살아 있는 창이다. WM_GETICON(0x7F)의 1은 큰 아이콘이다.
+        unsafe { SendMessageW(self.hwnd, 0x007F, 1, 0) != 0 }
     }
 
     /// 마지막으로 그릴 때 앱이 내린 그리기 명령.
@@ -968,5 +1012,25 @@ impl Canvas for GdiCanvas {
             font_px,
             color,
         });
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    const FIXTURES: &str = concat!(env!("CARGO_MANIFEST_DIR"), "/../../tests/fixtures");
+
+    /// 아이콘이 있는 앱의 창에는 그 아이콘이 붙고, 없는 앱의 창은 윈도우의 기본 그대로다.
+    #[test]
+    fn the_window_takes_the_apps_icon() {
+        for (name, expected) in [("stack.apk", true), ("hello.apk", false)] {
+            let path = Path::new(FIXTURES).join(name);
+            let app = App::open_in(&path, None).unwrap();
+            let window = Window::open(app, (200, 200)).unwrap();
+            assert!(!window.has_icon());
+            window.set_icon(&path);
+            assert_eq!(window.has_icon(), expected, "{name}");
+        }
     }
 }

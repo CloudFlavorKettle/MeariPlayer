@@ -235,6 +235,57 @@ fn dashes(surface: &mut Surface, outline: &[Point], stroke: Stroke) {
     }
 }
 
+/// 그림을 `rect`에 맞춰 그린다. 화면의 점마다 그림에서 그 점이 덮는 곳의 평균을 낸다
+/// (줄일 때 거칠어지지 않게).
+fn draw_picture(surface: &mut Surface, rect: super::view::Rect, picture: &super::view::Picture) {
+    let size = picture.size;
+    if size == 0 || picture.pixels.len() != size * size || rect.w < 1.0 || rect.h < 1.0 {
+        return;
+    }
+    let (left, top) = (rect.x.round() as i64, rect.y.round() as i64);
+    let (width, height) = (rect.w.round() as i64, rect.h.round() as i64);
+    for row in 0..height {
+        let y = top + row;
+        if y < 0 || y >= surface.height as i64 {
+            continue;
+        }
+        let (from_y, to_y) = (
+            row as usize * size / height as usize,
+            ((row as usize + 1) * size).div_ceil(height as usize),
+        );
+        for column in 0..width {
+            let x = left + column;
+            if x < 0 || x >= surface.width as i64 {
+                continue;
+            }
+            let (from_x, to_x) = (
+                column as usize * size / width as usize,
+                ((column as usize + 1) * size).div_ceil(width as usize),
+            );
+            let mut sums = [0u32; 4];
+            let mut count = 0u32;
+            for source_y in from_y..to_y.max(from_y + 1).min(size) {
+                for source_x in from_x..to_x.max(from_x + 1).min(size) {
+                    let pixel = picture.pixels[source_y * size + source_x];
+                    for (at, sum) in sums.iter_mut().enumerate() {
+                        *sum += (pixel >> (at * 8)) & 0xFF;
+                    }
+                    count += 1;
+                }
+            }
+            let count = count.max(1);
+            let [b, g, r, a] = sums.map(|sum| sum as f32 / count as f32);
+            // 그림의 색에는 비치는 정도가 이미 곱해져 있다.
+            let keep = 1.0 - a / 255.0;
+            let at = (y as usize * surface.width + x as usize) * 4;
+            let pixel = &mut surface.pixels[at..][..3];
+            for (channel, value) in pixel.iter_mut().zip([b, g, r]) {
+                *channel = (value + *channel as f32 * keep).round().min(255.0) as u8;
+            }
+        }
+    }
+}
+
 /// 도형 하나를 그린다. 글자는 건너뛴다.
 pub fn draw(surface: &mut Surface, shape: &Shape) {
     match shape {
@@ -303,6 +354,7 @@ pub fn draw(surface: &mut Surface, shape: &Shape) {
             color,
             width,
         } => fill(surface, &[capsule(*from, *to, *width)], *color),
+        Shape::Picture { rect, picture } => draw_picture(surface, *rect, picture),
         Shape::Text { .. } => {}
     }
 }

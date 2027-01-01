@@ -21,6 +21,7 @@ mod files;
 mod format;
 mod gc;
 mod heap;
+pub mod icon;
 mod intrinsics;
 pub mod java;
 mod native;

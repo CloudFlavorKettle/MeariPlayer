@@ -4,6 +4,7 @@
 //! 테스트는 도형과 누를 자리를 직접 살펴본다.
 
 use crate::journal::{Kind, Line};
+use std::rc::Rc;
 
 /// 색. `0xAARRGGBB`.
 pub type Argb = u32;
@@ -45,6 +46,15 @@ pub struct Card {
     pub name: String,
     pub package: String,
     pub status: Status,
+    /// 앱 아이콘. 없으면 이름의 첫 글자를 보여 준다.
+    pub icon: Option<Rc<Picture>>,
+}
+
+/// 네모난 그림 (앱 아이콘). 점은 `0xAARRGGBB`이고 색에 비치는 정도가 곱해져 있다.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Picture {
+    pub size: usize,
+    pub pixels: Vec<u32>,
 }
 
 /// 화면에 보일 모든 것.
@@ -63,6 +73,8 @@ pub struct Model {
     pub associated: Option<bool>,
     /// 고른 앱이 저장한 파일이 있는가.
     pub has_data: bool,
+    /// 고른 앱이 윈도우의 시작 메뉴에 들어 있는가. 알 수 없으면 `None`.
+    pub pinned: Option<bool>,
     /// "목록 복사" 자리에 잠깐 보일 글.
     pub copy_label: Option<String>,
 }
@@ -81,6 +93,8 @@ pub enum Action {
     CopyMissing,
     CycleSize,
     ToggleAssociation,
+    /// 고른 앱을 시작 메뉴에 넣거나 뺀다.
+    TogglePin,
     OpenFolder,
     Remove,
     /// 아무 일도 없다 (뒤에 있는 것이 눌리지 않게 막는 자리).
@@ -145,6 +159,8 @@ pub enum Shape {
         color: Argb,
         width: f32,
     },
+    /// 그림을 `rect`에 맞춰 늘이거나 줄여 그린다.
+    Picture { rect: Rect, picture: Rc<Picture> },
     /// 글자 한 줄. `(x, y)`는 글자 칸의 왼쪽 위.
     Text {
         text: String,
@@ -725,17 +741,25 @@ fn tile(p: &mut Painter, card: &Card, area: Rect, selected: bool) {
         fill: Some(band),
         stroke: None,
     });
-    let letter = initial(&card.name);
-    let f = font(36, true);
-    let width = p.width(&letter, f);
-    p.text_in(
-        &letter,
-        area.x + (area.w - width) / 2.0,
-        area.y + 6.0,
-        56.0,
-        f,
-        light,
-    );
+    match &card.icon {
+        Some(picture) => p.scene.shapes.push(Shape::Picture {
+            rect: rect(area.x + (area.w - 48.0) / 2.0, area.y + 9.0, 48.0, 48.0),
+            picture: picture.clone(),
+        }),
+        None => {
+            let letter = initial(&card.name);
+            let f = font(36, true);
+            let width = p.width(&letter, f);
+            p.text_in(
+                &letter,
+                area.x + (area.w - width) / 2.0,
+                area.y + 6.0,
+                56.0,
+                f,
+                light,
+            );
+        }
+    }
     let f = font(15, true);
     let mut name = card.name.clone();
     while name.chars().count() > 1 && p.width(&name, f) > area.w - 24.0 {
@@ -972,6 +996,33 @@ fn settings_panel(p: &mut Painter, model: &Model, x: f32, top: f32, inner: f32) 
     y += 20.0;
     y += p.paragraph(&card.name, x, y, inner, label, WHITE);
     y += p.paragraph(&card.package, x, y, inner, mono(13), DIM) + 14.0;
+    // 시작 메뉴에 넣기.
+    if let Some(on) = model.pinned {
+        let row = rect(x, y, inner, 30.0);
+        let check = rect(x, y + 4.0, 22.0, 22.0);
+        if on {
+            p.round(check, 5.0, Some(MOON_ON), None);
+            p.line((x + 5.5, y + 15.5), (x + 9.5, y + 19.5), INK, 2.4);
+            p.line((x + 9.5, y + 19.5), (x + 16.5, y + 10.5), INK, 2.4);
+        } else {
+            p.round(
+                rect(check.x + 0.75, check.y + 0.75, 20.5, 20.5),
+                4.5,
+                None,
+                outline,
+            );
+        }
+        p.text_in(
+            "시작 메뉴에 넣기",
+            x + 34.0,
+            y,
+            30.0,
+            font(16, false),
+            WHITE,
+        );
+        p.hit(row, Action::TogglePin);
+        y += 30.0 + 14.0;
+    }
     let f = font(16, true);
     if model.has_data {
         let button = rect(x, y, inner, 48.0);
@@ -1060,17 +1111,33 @@ fn small(p: &mut Painter, model: &Model, w: f32, h: f32) {
                 );
             }
             p.round(area, 24.0, Some(base), None);
-            let letter = initial(&card.name);
-            let big = font(40, true);
-            let letter_w = p.width(&letter, big);
-            p.text_in(
-                &letter,
-                area.x + (icon - letter_w) / 2.0,
-                area.y,
-                icon,
-                big,
-                light,
-            );
+            match &card.icon {
+                Some(picture) => {
+                    let inset = (icon * 0.16).round();
+                    p.scene.shapes.push(Shape::Picture {
+                        rect: rect(
+                            area.x + inset,
+                            area.y + inset,
+                            icon - 2.0 * inset,
+                            icon - 2.0 * inset,
+                        ),
+                        picture: picture.clone(),
+                    });
+                }
+                None => {
+                    let letter = initial(&card.name);
+                    let big = font(40, true);
+                    let letter_w = p.width(&letter, big);
+                    p.text_in(
+                        &letter,
+                        area.x + (icon - letter_w) / 2.0,
+                        area.y,
+                        icon,
+                        big,
+                        light,
+                    );
+                }
+            }
             p.hit(rect(cell_x, cell_y, cell_w, cell_h), Action::Select(slot));
             let mut name = card.name.clone();
             while name.chars().count() > 1 && p.width(&name, f) > cell_w {
@@ -1136,6 +1203,7 @@ mod tests {
             name: name.into(),
             package: package.into(),
             status,
+            icon: None,
         }
     }
 

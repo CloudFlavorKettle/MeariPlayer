@@ -9,14 +9,16 @@ pub mod view;
 #[cfg(windows)]
 pub mod window;
 
+use std::cell::RefCell;
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 use std::process::{Child, Command};
+use std::rc::Rc;
 use std::time::SystemTime;
 
 use crate::journal::{self, Kind};
 use library::{Library, SIZES};
-use view::{Action, Card, Model, Panel, Status};
+use view::{Action, Card, Model, Panel, Picture, Status};
 
 /// 눌린 뒤에 창(윈도우 쪽)이 해 줘야 하는 일.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -31,6 +33,12 @@ pub enum Effect {
     OpenFolder(PathBuf),
     /// `.apk` 더블클릭 연결을 켜거나 끈다.
     ToggleAssociation,
+    /// 이 앱을 시작 메뉴에 넣거나 (들어 있으면) 뺀다.
+    TogglePin {
+        apk: PathBuf,
+        name: String,
+        package: String,
+    },
     /// 사용자에게 알릴 오류.
     Error(String),
 }
@@ -49,6 +57,8 @@ pub struct Manager {
     opener: PathBuf,
     pub associated: Option<bool>,
     pub copy_label: Option<String>,
+    /// 읽어 둔 앱 아이콘들 (APK 파일 → 그림. 아이콘이 없는 앱은 `None`).
+    icons: RefCell<HashMap<PathBuf, Option<Rc<Picture>>>>,
 }
 
 impl Manager {
@@ -66,7 +76,25 @@ impl Manager {
             opener,
             associated: None,
             copy_label: None,
+            icons: RefCell::new(HashMap::new()),
         }
+    }
+
+    /// 앱의 아이콘. 처음 물을 때 APK에서 읽어 두고 다음부터는 읽어 둔 것을 준다.
+    fn icon(&self, apk: &Path) -> Option<Rc<Picture>> {
+        let mut icons = self.icons.borrow_mut();
+        if let Some(known) = icons.get(apk) {
+            return known.clone();
+        }
+        let size = 96;
+        let picture = meari_runtime::icon::load(apk, size as i32).map(|icon| {
+            Rc::new(Picture {
+                size,
+                pixels: icon.pixels().to_vec(),
+            })
+        });
+        icons.insert(apk.to_path_buf(), picture.clone());
+        picture
     }
 
     pub fn is_small(&self) -> bool {
@@ -114,6 +142,7 @@ impl Manager {
                     name: app.name.clone(),
                     package: app.package.clone(),
                     status,
+                    icon: self.icon(&app.path),
                 }
             })
             .collect();
@@ -148,6 +177,9 @@ impl Manager {
             size_label: SIZES[self.library.size].0.to_string(),
             associated: self.associated,
             has_data,
+            pinned: self
+                .current()
+                .and_then(|app| crate::shortcut::is_pinned(&app.name, &app.package)),
             copy_label: self.copy_label.clone(),
         }
     }
@@ -248,6 +280,15 @@ impl Manager {
                 self.stamp = self.library.stamp();
             }
             Action::ToggleAssociation => return Effect::ToggleAssociation,
+            Action::TogglePin => {
+                if let Some(app) = self.current() {
+                    return Effect::TogglePin {
+                        apk: app.path.clone(),
+                        name: app.name.clone(),
+                        package: app.package.clone(),
+                    };
+                }
+            }
             Action::OpenFolder => {
                 if let (Some(root), Some(app)) = (&self.root, self.current()) {
                     return Effect::OpenFolder(root.join(&app.package));

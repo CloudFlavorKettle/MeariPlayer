@@ -446,6 +446,27 @@ unsafe fn apply(hwnd: HWND, state: &RefCell<State>, effect: Effect) {
                 SW_SHOWNORMAL,
             );
         }
+        Effect::TogglePin { apk, name, package } => {
+            let result = match crate::shortcut::is_pinned(&name, &package) {
+                Some(true) => crate::shortcut::unpin(&name, &package),
+                _ => std::env::current_exe()
+                    .map_err(|e| e.to_string())
+                    .and_then(|exe| {
+                        let root = meari_runtime::default_data_root();
+                        crate::shortcut::pin(&crate::shortcut::Pin {
+                            apk: &apk,
+                            name: &name,
+                            package: &package,
+                            opener: &exe.with_file_name("meariw.exe"),
+                            root: root.as_deref(),
+                        })
+                        .map(|_| ())
+                    }),
+            };
+            if let Err(message) = result {
+                show_error(&message);
+            }
+        }
         Effect::ToggleAssociation => {
             let result = toggle_association();
             let now = assoc::is_registered(assoc::USER_CLASSES);

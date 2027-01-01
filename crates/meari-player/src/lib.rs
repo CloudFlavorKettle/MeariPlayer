@@ -12,6 +12,7 @@ pub mod clipboard;
 pub mod input;
 pub mod journal;
 pub mod manager;
+pub mod shortcut;
 #[cfg(windows)]
 pub mod speaker;
 #[cfg(windows)]
