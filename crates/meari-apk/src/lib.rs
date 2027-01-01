@@ -1,0 +1,77 @@
+//! APK 파일을 열고 바이너리 `AndroidManifest.xml`을 읽는다.
+//!
+//! - [`Apk`]: zip으로서의 APK. 안에 든 파일을 꺼낸다.
+//! - [`axml`]: 안드로이드 바이너리 XML 파서.
+//! - [`Manifest`]: 매니페스트에서 실행에 필요한 정보만 뽑은 것.
+
+pub mod axml;
+mod error;
+mod manifest;
+
+use std::fs::File;
+use std::io::{Cursor, Read, Seek};
+use std::path::Path;
+
+pub use error::{Error, Result};
+pub use manifest::{Activity, Manifest};
+
+/// `read_file`이 한 번에 풀어 주는 최대 크기. 손상되었거나 악의적인 zip이
+/// 메모리를 다 쓰지 못하게 막는다.
+const MAX_ENTRY_SIZE: u64 = 1 << 30;
+
+/// 열려 있는 APK 파일.
+pub struct Apk<R: Read + Seek> {
+    zip: zip::ZipArchive<R>,
+}
+
+impl Apk<File> {
+    /// 디스크의 APK 파일을 연다.
+    pub fn open(path: impl AsRef<Path>) -> Result<Self> {
+        Self::from_reader(File::open(path)?)
+    }
+}
+
+impl Apk<Cursor<Vec<u8>>> {
+    /// 메모리에 있는 APK를 연다.
+    pub fn from_bytes(bytes: Vec<u8>) -> Result<Self> {
+        Self::from_reader(Cursor::new(bytes))
+    }
+}
+
+impl<R: Read + Seek> Apk<R> {
+    pub fn from_reader(reader: R) -> Result<Self> {
+        Ok(Self {
+            zip: zip::ZipArchive::new(reader)?,
+        })
+    }
+
+    /// APK 안의 파일 이름들.
+    pub fn file_names(&self) -> impl Iterator<Item = &str> {
+        self.zip.file_names()
+    }
+
+    /// APK 안의 파일 하나를 통째로 읽는다.
+    pub fn read_file(&mut self, name: &str) -> Result<Vec<u8>> {
+        let entry = match self.zip.by_name(name) {
+            Ok(entry) => entry,
+            Err(zip::result::ZipError::FileNotFound) => {
+                return Err(Error::MissingEntry(name.to_string()))
+            }
+            Err(e) => return Err(e.into()),
+        };
+        // 헤더의 크기는 믿지 않고, 실제로 읽는 양을 제한한다.
+        let mut data = Vec::new();
+        entry.take(MAX_ENTRY_SIZE + 1).read_to_end(&mut data)?;
+        if data.len() as u64 > MAX_ENTRY_SIZE {
+            return Err(Error::EntryTooLarge(name.to_string()));
+        }
+        Ok(data)
+    }
+
+    /// `AndroidManifest.xml`을 읽어 해석한다.
+    pub fn manifest(&mut self) -> Result<Manifest> {
+        let bytes = self.read_file("AndroidManifest.xml")?;
+        let document = axml::parse(&bytes)?;
+        Manifest::from_document(&document)
+    }
+}

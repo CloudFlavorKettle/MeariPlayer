@@ -1,0 +1,81 @@
+# 메아리 플레이어 (Meari Player)
+
+## 목표
+가상머신 없이 윈도우에서 안드로이드 앱을 실행하는 범용 오픈소스 프로그램.
+Wine처럼 앱의 요청을 가로채 윈도우 기능으로 대답한다.
+재미로 시작하는 장기 프로젝트. 완벽 호환은 방향이고, 작게 되는 것부터 늘린다.
+
+## 원리
+1. 앱 코드 실행: DEX 바이트코드를 해석한다.
+2. 앱의 요청에 응답: 화면, 입력, 파일, 소리 등 안드로이드 API를
+   윈도우 기능으로 구현한다.
+
+## 구성
+- 메아리 플레이어: 사용자가 쓰는 창
+- 메아리 런타임: APK 로딩, DEX 실행, 안드로이드 API 구현
+- 메아리 링크: 다른 프로그램과의 연결 (나중에)
+
+## 설계 원칙
+- 실행기는 인터페이스로 분리해 나중에 JIT/AOT로 교체할 수 있게 한다.
+- 미구현 API는 조용히 넘기지 말고 클래스·메서드 이름을 로그로 남긴다.
+- 지금은 최적화보다 정확성과 테스트를 우선한다.
+- AOSP 등 외부 코드를 가져올 때는 라이선스를 먼저 확인하고
+  `docs/THIRD-PARTY.md`에 기록한다.
+
+## 확정된 결정
+- 구현 언어: Rust (stable). 라이선스: Apache-2.0.
+- 화면: 윈도우 기본 컨트롤을 쓰지 않는다. 뷰가 `Canvas` 인터페이스에 직접 그리고,
+  Win32 구현과 테스트용 헤드리스 구현이 같은 인터페이스를 쓴다.
+- 객체 힙: 핸들(인덱스) 방식. 나중에 GC를 넣을 수 있게 한다.
+- 손상된 입력(APK, DEX, 바이너리 XML)에서 패닉하지 않고 오류를 돌려준다.
+- 사용자에게 보이는 메시지와 코드 주석은 한국어로 쓴다.
+
+## 폴더 구조
+```
+crates/
+  meari-apk/       zip 열기, 바이너리 XML, 매니페스트            (있음)
+  meari-dex/       DEX 파서, 명령어 디코더                       (2단계에서 추가)
+  meari-runtime/   메아리 런타임                                 (3단계에서 추가)
+    exec/            Executor 트레이트 + 해석기 (JIT 교체 지점)
+    heap/            객체, 문자열, 배열
+    java/            java.lang.* 최소 구현
+    android/         Activity, View, TextView, Button …
+    host/            창·그리기·입력 트레이트 + 헤드리스 구현
+  meari-player/    `meari` 실행 파일, Win32 구현                 (있음)
+  meari-link/      메아리 링크                                   (나중에)
+testapps/hello/    테스트 앱 자바 소스와 build.sh
+tests/fixtures/    빌드된 hello.apk (커밋됨)
+docs/THIRD-PARTY.md  외부 코드·도구 라이선스 기록
+```
+
+## 명령
+```
+cargo test                                   # 전체 테스트
+cargo clippy --all-targets -- -D warnings    # 린트 (CI에서 경고는 실패)
+cargo fmt                                    # 포맷
+cargo run -- manifest tests/fixtures/hello.apk
+```
+테스트 앱을 고쳤을 때만 `testapps/hello/build.sh`로 hello.apk를 다시 만든다
+(필요한 도구는 스크립트 머리말 참고).
+
+## 1단계 목표
+직접 만든 "안녕" 버튼 앱을 윈도우 창에 띄우고, 누르면 글자가 바뀌게 한다.
+테스트 앱: 순수 자바, AndroidX·XML 레이아웃 없이 코드로 화면 구성.
+
+| 단계 | 내용 | 완료 확인 | 상태 |
+|---|---|---|---|
+| 0 | 워크스페이스, CI, 테스트 앱과 hello.apk | CI 통과 | 완료 |
+| 1 | zip 열기, 바이너리 매니페스트에서 시작 Activity 찾기 | `meari manifest hello.apk` | 완료 |
+| 2 | classes.dex 파싱 | `meari dex hello.apk`가 클래스·메서드 목록 출력 | |
+| 3 | `Executor` 트레이트와 해석기 (hello.apk가 쓰는 명령어만) | 미지원 명령어는 이름을 찍고 중단 | |
+| 4 | `Object`, `String`, `StringBuilder` 등 자바 기본 클래스 | 미구현 메서드는 `클래스->메서드` 로그 | |
+| 5 | `Activity`, `TextView`, `Button`, `OnClickListener` | 헤드리스 테스트: onCreate → 클릭 → 글자 변경 | |
+| 6 | Win32 창, 그리기, 클릭을 onClick으로 전달 | `meari run hello.apk` | |
+
+완료 기준: `meari run hello.apk`로 창이 뜨고 버튼이 동작한다.
+
+개발 환경이 리눅스일 때 0~5단계는 직접 테스트할 수 있지만, 6단계의 실제 창은
+윈도우 CI 빌드까지만 확인되므로 윈도우에서 직접 실행해 확인해야 한다.
+
+## 1단계에서 하지 않는 것
+ARM 번역, .so 로딩, OpenGL ES, 구글 플레이 서비스, 게임 호환, 최적화

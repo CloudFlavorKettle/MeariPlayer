@@ -1,0 +1,138 @@
+use crate::axml::{Document, Element, Value};
+use crate::{Error, Result};
+
+// 프레임워크 속성 ID (android.R.attr). 이름이 지워진 매니페스트에서도 찾을 수 있다.
+const ATTR_LABEL: u32 = 0x0101_0001;
+const ATTR_NAME: u32 = 0x0101_0003;
+const ATTR_TARGET_ACTIVITY: u32 = 0x0101_0202;
+const ATTR_MIN_SDK_VERSION: u32 = 0x0101_020c;
+const ATTR_VERSION_CODE: u32 = 0x0101_021b;
+const ATTR_VERSION_NAME: u32 = 0x0101_021c;
+const ATTR_TARGET_SDK_VERSION: u32 = 0x0101_0270;
+
+const ACTION_MAIN: &str = "android.intent.action.MAIN";
+const CATEGORY_LAUNCHER: &str = "android.intent.category.LAUNCHER";
+
+/// `AndroidManifest.xml`에서 실행에 필요한 정보.
+#[derive(Debug, Clone, PartialEq)]
+pub struct Manifest {
+    pub package: String,
+    pub version_code: Option<i32>,
+    pub version_name: Option<String>,
+    pub min_sdk_version: Option<i32>,
+    pub target_sdk_version: Option<i32>,
+    /// 앱 이름. 보통 문자열이거나 리소스 참조다.
+    pub application_label: Option<Value>,
+    pub activities: Vec<Activity>,
+}
+
+#[derive(Debug, Clone, PartialEq)]
+pub struct Activity {
+    /// 패키지까지 포함한 클래스 이름 (예: `dev.meari.hello.HelloActivity`).
+    pub class_name: String,
+    /// 런처에서 시작할 수 있는 Activity인가 (MAIN + LAUNCHER 인텐트 필터).
+    pub is_launcher: bool,
+}
+
+impl Manifest {
+    pub fn from_document(document: &Document) -> Result<Manifest> {
+        let root = &document.root;
+        if root.name != "manifest" {
+            return Err(Error::Manifest(format!(
+                "루트 요소가 <manifest>가 아니라 <{}>입니다",
+                root.name
+            )));
+        }
+        let package = root
+            .attr("package")
+            .and_then(Value::as_str)
+            .ok_or_else(|| Error::Manifest("<manifest>에 package 속성이 없습니다".into()))?
+            .to_string();
+
+        let uses_sdk = root.children_named("uses-sdk").next();
+        let sdk = |id, name| {
+            uses_sdk
+                .and_then(|e| e.android_attr(id, name))
+                .and_then(Value::as_int)
+        };
+
+        let application = root.children_named("application").next();
+        let mut activities = Vec::new();
+        for element in application.iter().flat_map(|app| &app.children) {
+            // activity-alias는 다른 Activity를 가리키는 별명이라, 실제 클래스는 targetActivity다.
+            let class_attr = match element.name.as_str() {
+                "activity" => element.android_attr(ATTR_NAME, "name"),
+                "activity-alias" => element.android_attr(ATTR_TARGET_ACTIVITY, "targetActivity"),
+                _ => continue,
+            };
+            let Some(name) = class_attr.and_then(Value::as_str) else {
+                return Err(Error::Manifest(format!(
+                    "<{}>에 클래스 이름이 없습니다",
+                    element.name
+                )));
+            };
+            activities.push(Activity {
+                class_name: resolve_class_name(&package, name),
+                is_launcher: is_launcher(element),
+            });
+        }
+
+        Ok(Manifest {
+            version_code: root
+                .android_attr(ATTR_VERSION_CODE, "versionCode")
+                .and_then(Value::as_int),
+            version_name: root
+                .android_attr(ATTR_VERSION_NAME, "versionName")
+                .and_then(Value::as_str)
+                .map(str::to_string),
+            min_sdk_version: sdk(ATTR_MIN_SDK_VERSION, "minSdkVersion"),
+            target_sdk_version: sdk(ATTR_TARGET_SDK_VERSION, "targetSdkVersion"),
+            application_label: application
+                .and_then(|app| app.android_attr(ATTR_LABEL, "label"))
+                .cloned(),
+            activities,
+            package,
+        })
+    }
+
+    /// 앱을 실행하면 처음 띄울 Activity. 런처 Activity가 여럿이면 먼저 나온 것.
+    pub fn launcher_activity(&self) -> Option<&Activity> {
+        self.activities.iter().find(|a| a.is_launcher)
+    }
+}
+
+/// 매니페스트의 클래스 이름을 완전한 이름으로 바꾼다.
+/// `.Foo` → `패키지.Foo`, `Foo` → `패키지.Foo`, `a.b.Foo`는 그대로.
+fn resolve_class_name(package: &str, name: &str) -> String {
+    if name.starts_with('.') {
+        format!("{package}{name}")
+    } else if !name.contains('.') {
+        format!("{package}.{name}")
+    } else {
+        name.to_string()
+    }
+}
+
+fn is_launcher(activity: &Element) -> bool {
+    let has = |filter: &Element, tag: &str, wanted: &str| {
+        filter
+            .children_named(tag)
+            .any(|e| e.android_attr(ATTR_NAME, "name").and_then(Value::as_str) == Some(wanted))
+    };
+    activity
+        .children_named("intent-filter")
+        .any(|f| has(f, "action", ACTION_MAIN) && has(f, "category", CATEGORY_LAUNCHER))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn class_names_are_resolved_against_the_package() {
+        assert_eq!(resolve_class_name("a.b", ".Main"), "a.b.Main");
+        assert_eq!(resolve_class_name("a.b", "Main"), "a.b.Main");
+        assert_eq!(resolve_class_name("a.b", "c.d.Main"), "c.d.Main");
+        assert_eq!(resolve_class_name("a.b", ".ui.Main"), "a.b.ui.Main");
+    }
+}
