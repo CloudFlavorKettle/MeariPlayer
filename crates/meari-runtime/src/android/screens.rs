@@ -13,6 +13,7 @@ const KEY_EVENT: &str = "Landroid/view/KeyEvent;";
 
 /// `KeyEvent.KEYCODE_BACK`.
 pub const KEYCODE_BACK: i32 = 4;
+const KEYCODE_MENU: i32 = 82;
 
 /// 터치의 종류. 값은 `MotionEvent.ACTION_*`와 같다.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -524,7 +525,7 @@ fn find_touch_target(
         let data = super::view(runtime, object)?;
         let (handles, clickable) = (
             data.on_touch.is_some() || data.touch_hook,
-            data.clickable && (data.on_click.is_some() || data.click_method.is_some()),
+            data.takes_click(),
         );
         if !handles && !clickable {
             continue;
@@ -738,6 +739,14 @@ pub(crate) fn key(runtime: &mut Runtime, down: bool, code: i32, repeat: i32) -> 
         if let Some(target) = ui::key_target(runtime, root, runtime.focused_view())? {
             // 입력창은 지우기·커서 옮기기·Enter를 스스로 처리한다.
             handled = down && super::edit::key(runtime, target, code, event.into())?;
+            // 앱이 뷰에 달아 둔 키 처리기가 뷰보다 먼저 받는다.
+            if !handled {
+                if let Some(listener) = super::view(runtime, target)?.on_key {
+                    let key = "onKey(Landroid/view/View;ILandroid/view/KeyEvent;)Z";
+                    let args = [target.into(), Value::Int(code), event.into()];
+                    handled = truthy(runtime.call_virtual(listener, key, &args)?);
+                }
+            }
             if !handled {
                 handled = truthy(runtime.call_virtual(target, method, &args)?);
             }
@@ -745,6 +754,12 @@ pub(crate) fn key(runtime: &mut Runtime, down: bool, code: i32, repeat: i32) -> 
     }
     if !handled {
         handled = truthy(runtime.call_virtual(owner, method, &args)?);
+    }
+    // 메뉴 키: 앱이 따로 쓰지 않으면 화면의 옵션 메뉴를 연다.
+    if !handled && down && repeat == 0 && code == KEYCODE_MENU && owner == current {
+        let open = "open(Landroid/app/Activity;)V";
+        runtime.call("Ldev/meari/android/MenuImpl;", open, &[current.into()])?;
+        handled = true;
     }
     settle(runtime)?;
     Ok(handled)
@@ -760,20 +775,14 @@ fn request_start(runtime: &mut Runtime, intent: Option<ObjRef>, request: i32) ->
 
 /// `Context`에 다는 메서드: 화면 열기.
 pub(crate) fn context_methods(class: NativeClass) -> NativeClass {
-    class
-        .method(
-            "startActivity",
-            "(Landroid/content/Intent;)V",
-            |runtime, args| {
-                request_start(runtime, reference(args, 1), -1)?;
-                Ok(None)
-            },
-        )
-        .method(
-            "getApplicationContext",
-            "()Landroid/content/Context;",
-            |_, args| Ok(Some(args[0])),
-        )
+    class.method(
+        "startActivity",
+        "(Landroid/content/Intent;)V",
+        |runtime, args| {
+            request_start(runtime, reference(args, 1), -1)?;
+            Ok(None)
+        },
+    )
 }
 
 /// `Activity`에 다는 메서드: 다른 화면과 주고받기, 키 입력의 기본 동작.

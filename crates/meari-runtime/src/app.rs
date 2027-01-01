@@ -133,6 +133,10 @@ impl App {
         // 앱이 보는 `/data/data/<패키지>`를 이 컴퓨터의 폴더에 잇는다. 폴더는 앱이
         // 처음 파일을 쓸 때 생긴다. 패키지 이름이 폴더 이름으로 위험하면 잇지 않는다.
         runtime.set_package(&manifest.package);
+        runtime.set_app_version(
+            manifest.version_code.unwrap_or(0),
+            manifest.version_name.clone(),
+        );
         runtime.set_resources(resources);
         let virtual_dir = android::data_dir(&manifest.package);
         if let Some(root) = data_root.filter(|_| package_is_safe(&manifest.package)) {
@@ -165,6 +169,10 @@ impl App {
                 launcher.class_name
             ))
             .into());
+        }
+        if let Some(name) = &manifest.application_class {
+            let descriptor = format!("L{};", name.replace('.', "/"));
+            android::parts::start_application(&mut runtime, &descriptor)?;
         }
         screens::launch(&mut runtime, &descriptor)?;
         screens::settle(&mut runtime)?;

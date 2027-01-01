@@ -9,6 +9,7 @@
 pub(crate) mod edit;
 pub mod graphics;
 pub mod inflate;
+pub mod parts;
 pub mod screens;
 pub mod ui;
 mod views;
@@ -59,6 +60,8 @@ pub struct ActivityData {
     pub back_pressed: bool,
     /// `showDialog(번호)`로 만들어 둔 대화 상자들: (번호, Dialog).
     pub dialogs: Vec<(i32, ObjRef)>,
+    /// 옵션 메뉴 (`onCreateOptionsMenu`로 채운 것). 처음 열 때 만든다.
+    pub menu: Option<ObjRef>,
 }
 
 /// `android.view.View`의 상태.
@@ -100,6 +103,9 @@ pub struct ViewData {
     pub on_touch: Option<ObjRef>,
     /// 앱의 클래스가 `onTouchEvent`를 재정의했다.
     pub touch_hook: bool,
+    /// 클래스가 `performClick`을 재정의했다 (켜고 끄는 단추 등): 처리기가 없어도 누를 수
+    /// 있고, 누르면 그 메서드를 부른다.
+    pub click_hook: bool,
     /// ScrollView가 내용을 위로 밀어 올린 만큼 (픽셀).
     pub scroll: i32,
     /// RelativeLayout 안에서 측정 때 정해진 자리 (부모의 안쪽 왼쪽 위 기준).
@@ -108,6 +114,22 @@ pub struct ViewData {
     pub click_method: Option<String>,
     /// 눌릴 수 있는가 (`setClickable`). 꺼 두면 클릭 처리기가 있어도 부르지 않는다.
     pub clickable: bool,
+    /// 앱이 뷰에 달아 둔 꼬리표 (`setTag`).
+    pub tag: Option<ObjRef>,
+    /// 번호를 붙여 달아 둔 꼬리표들 (`setTag(int, Object)`).
+    pub keyed_tags: Vec<(i32, ObjRef)>,
+    /// 내용이 없어도 차지하는 크기 (`setMinimumWidth`·`setMinimumHeight`).
+    pub min_size: (i32, i32),
+    /// 바탕으로 그릴 것 (`Drawable`). 색 하나뿐인 바탕은 `background`에 둔다.
+    pub backdrop: Option<ObjRef>,
+    /// `backdrop`이 마지막으로 그린 그림.
+    pub backdrop_picture: Option<graphics::SharedPixmap>,
+    /// 길게 눌렸을 때 알릴 것 (`setOnLongClickListener`).
+    pub on_long_click: Option<ObjRef>,
+    /// 키가 눌렸을 때 먼저 알릴 것 (`setOnKeyListener`).
+    pub on_key: Option<ObjRef>,
+    /// 앱이 코드로 준 `LayoutParams` 객체. 있으면 `layout` 대신 이 객체의 값을 본다.
+    pub layout_object: Option<ObjRef>,
 }
 
 /// `View.VISIBLE`(0), `INVISIBLE`(4), `GONE`(8).
@@ -307,15 +329,32 @@ impl ViewData {
             focusable: false,
             on_touch: None,
             touch_hook: false,
+            click_hook: false,
             scroll: 0,
             slot: (0, 0),
             click_method: None,
             clickable: true,
+            tag: None,
+            keyed_tags: Vec::new(),
+            min_size: (0, 0),
+            backdrop: None,
+            backdrop_picture: None,
+            on_long_click: None,
+            on_key: None,
+            layout_object: None,
         })
     }
 }
 
 /// 객체의 뷰 상태. 뷰가 아니거나 생성자를 거치지 않았으면 오류.
+impl ViewData {
+    /// 눌렀을 때 할 일이 있는가.
+    pub fn takes_click(&self) -> bool {
+        self.clickable
+            && (self.on_click.is_some() || self.click_method.is_some() || self.click_hook)
+    }
+}
+
 pub fn view(runtime: &Runtime, object: ObjRef) -> Result<&ViewData> {
     match &runtime.object(object).native {
         Native::View(data) => Ok(data),
@@ -622,6 +661,7 @@ fn resource_string(runtime: &mut Runtime, args: &[Value]) -> Result<Option<Value
 pub fn register(runtime: &mut Runtime) -> Result<()> {
     register_host(runtime);
     screens::register_host(runtime);
+    parts::register_host(runtime);
     graphics::register(runtime);
     runtime.define_class(log_class())?;
     runtime.define_class(NativeClass::new(
@@ -630,6 +670,7 @@ pub fn register(runtime: &mut Runtime) -> Result<()> {
     ))?;
     runtime.define_class(
         NativeClass::new(RESOURCES, Some(OBJECT))
+            .with(parts::resources_methods)
             .method(
                 "getDisplayMetrics",
                 "()Landroid/util/DisplayMetrics;",
@@ -699,6 +740,7 @@ pub fn register(runtime: &mut Runtime) -> Result<()> {
     runtime.define_class(
         NativeClass::new(CONTEXT, Some(OBJECT))
             .with(screens::context_methods)
+            .with(parts::context_methods)
             .method("getString", "(I)Ljava/lang/String;", resource_string)
             .method("getText", "(I)Ljava/lang/CharSequence;", resource_string)
             .method(
@@ -772,11 +814,6 @@ pub fn register(runtime: &mut Runtime) -> Result<()> {
                 |_, args| Ok(Some(args[0])),
             )
             .method(
-                "getApplicationContext",
-                "()Landroid/content/Context;",
-                |_, args| Ok(Some(args[0])),
-            )
-            .method(
                 "getSharedPreferences",
                 "(Ljava/lang/String;I)Landroid/content/SharedPreferences;",
                 |runtime, args| {
@@ -797,10 +834,17 @@ pub fn register(runtime: &mut Runtime) -> Result<()> {
                         "input_method" => {
                             new_plain(runtime, "Landroid/view/inputmethod/InputMethodManager;")
                         }
-                        // 없는 서비스는 폰에서도 null이다. 어떤 것을 찾았는지는 적어 둔다.
                         _ => {
-                            runtime.notice(format!("Context.getSystemService(\"{name}\")"));
-                            Ok(Some(Value::NULL))
+                            let made = runtime.call(
+                                "Ldev/meari/android/Host;",
+                                "service(Landroid/content/Context;Ljava/lang/String;)Ljava/lang/Object;",
+                                &[args[0], args[1]],
+                            )?;
+                            // 없는 서비스는 폰에서도 null이다. 어떤 것을 찾았는지는 적어 둔다.
+                            if matches!(made, Some(Value::Ref(None))) {
+                                runtime.notice(format!("Context.getSystemService(\"{name}\")"));
+                            }
+                            Ok(made)
                         }
                     }
                 },
@@ -821,9 +865,24 @@ pub fn register(runtime: &mut Runtime) -> Result<()> {
             }),
     )?;
 
+    // 앱 전체에 하나 있는 객체. 앱이 물려받아 onCreate에서 준비할 것을 준비한다.
+    runtime.define_class(
+        NativeClass::new("Landroid/app/Application;", Some(CONTEXT))
+            .method("<init>", "()V", |_, _| Ok(None))
+            .method("onCreate", "()V", |_, _| Ok(None))
+            .method("onTerminate", "()V", |_, _| Ok(None))
+            .method("onLowMemory", "()V", |_, _| Ok(None))
+            .method("onTrimMemory", "(I)V", |_, _| Ok(None))
+            .method(
+                "onConfigurationChanged",
+                "(Landroid/content/res/Configuration;)V",
+                |_, _| Ok(None),
+            ),
+    )?;
     runtime.define_class(
         NativeClass::new(ACTIVITY, Some(CONTEXT))
             .with(screens::activity_methods)
+            .with(parts::activity_methods)
             .method("<init>", "()V", |runtime, args| {
                 runtime.object_mut(this(args)).native = Native::Activity(ActivityData {
                     request: -1,

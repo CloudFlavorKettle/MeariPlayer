@@ -14,8 +14,8 @@ use meari_apk::resources::{decode_value, Unit};
 use meari_apk::ResValue;
 
 use super::views::add_child;
-use super::{view_mut, Dim, GroupKind, LayoutParams, Visibility, Widget, VIEW};
-use crate::{ErrorKind, Native, ObjRef, Result, Runtime};
+use super::{view, view_mut, Dim, GroupKind, LayoutParams, Visibility, Widget, VIEW};
+use crate::{ErrorKind, Native, ObjRef, Result, Runtime, Value};
 
 /// 속성 묶음을 담아 생성자에 건네는 객체의 클래스.
 pub(crate) const ATTRIBUTES_IMPL: &str = "Lmeari/android/XmlAttributes;";
@@ -60,6 +60,31 @@ const ATTR_HEIGHT: u32 = 0x0101_0155;
 const ATTR_WIDTH: u32 = 0x0101_0159;
 const ATTR_KEEP_SCREEN_ON: u32 = 0x0101_0216;
 const ATTR_ON_CLICK: u32 = 0x0101_026f;
+const ATTR_FOCUSABLE: u32 = 0x0101_00da;
+const ATTR_CLICKABLE: u32 = 0x0101_00e5;
+const ATTR_MIN_WIDTH: u32 = 0x0101_013f;
+const ATTR_MIN_HEIGHT: u32 = 0x0101_0140;
+const ATTR_MAX_LINES: u32 = 0x0101_0153;
+const ATTR_TAG: u32 = 0x0101_00d1;
+
+/// 뷰 클래스가 스스로 읽는 속성들 (자바로 쓴 뷰가 생성자에서 읽는다). 여기서는 넘긴다.
+const READ_BY_VIEWS: &[&str] = &[
+    "src",
+    "checked",
+    "max",
+    "progress",
+    "entries",
+    "scaleType",
+    "choiceMode",
+    "prompt",
+    "textOn",
+    "textOff",
+    "indeterminate",
+    "dividerHeight",
+    "stackFromBottom",
+    "transcriptMode",
+    "style",
+];
 
 /// 이름만 있고 번호가 없는 속성(일부 도구가 만든 파일)을 위한 이름표.
 const NAMES: &[(&str, u32)] = &[
@@ -110,6 +135,12 @@ const NAMES: &[(&str, u32)] = &[
     ("width", ATTR_WIDTH),
     ("keepScreenOn", ATTR_KEEP_SCREEN_ON),
     ("onClick", ATTR_ON_CLICK),
+    ("focusable", ATTR_FOCUSABLE),
+    ("clickable", ATTR_CLICKABLE),
+    ("minWidth", ATTR_MIN_WIDTH),
+    ("minHeight", ATTR_MIN_HEIGHT),
+    ("maxLines", ATTR_MAX_LINES),
+    ("tag", ATTR_TAG),
 ];
 
 fn unsupported(what: String) -> crate::Error {
@@ -117,7 +148,7 @@ fn unsupported(what: String) -> crate::Error {
 }
 
 /// 리소스 번호가 가리키는 XML 파일을 읽는다. `what`은 오류에 적을 파일의 종류.
-fn read_xml(runtime: &mut Runtime, id: u32, what: &str) -> Result<axml::Document> {
+pub(crate) fn read_xml(runtime: &mut Runtime, id: u32, what: &str) -> Result<axml::Document> {
     let resources = runtime.resources();
     let path = match resources.resolve(id) {
         Some(ResValue::String(path)) => path.clone(),
@@ -321,7 +352,7 @@ pub(crate) fn find_view_class(runtime: &mut Runtime, tag: &str) -> Result<crate:
 }
 
 /// 속성 값을 리소스 값으로 바꾼다. 리소스를 가리키면 따라간다.
-fn value_of(runtime: &Runtime, value: &XmlValue) -> Option<ResValue> {
+pub(crate) fn value_of(runtime: &Runtime, value: &XmlValue) -> Option<ResValue> {
     match value {
         XmlValue::String(text) => Some(ResValue::String(text.clone())),
         XmlValue::Int(number) => Some(ResValue::Int(*number)),
@@ -346,6 +377,14 @@ fn pixels(value: &ResValue) -> Option<i32> {
         ResValue::Int(number) => Some(*number),
         _ => None,
     }
+}
+
+pub(crate) fn pixels_of(value: &ResValue) -> Option<i32> {
+    pixels(value)
+}
+
+pub(crate) fn color_of(value: &ResValue) -> Option<u32> {
+    color(value)
 }
 
 fn size(value: &ResValue) -> Option<Dim> {
@@ -409,6 +448,29 @@ pub(crate) fn apply_attributes(
         }
         // 화면이 꺼지지 않게 해 달라는 부탁: 창은 스스로 꺼지지 않는다.
         if id == Some(ATTR_KEEP_SCREEN_ON) {
+            continue;
+        }
+        if READ_BY_VIEWS.contains(&attribute.name.as_str()) {
+            continue;
+        }
+        // 바탕이 그림이나 XML로 된 도형이면 그릴 것을 만들어 단다.
+        if let (Some(ATTR_BACKGROUND), XmlValue::Reference(target)) = (id, &attribute.value) {
+            if super::parts::resource_file(runtime, *target).is_some() || *target >> 24 == 0x01 {
+                let context = view(runtime, object)?.context;
+                let made = runtime.call(
+                    "Ldev/meari/android/Host;",
+                    "drawable(Landroid/content/Context;I)Landroid/graphics/drawable/Drawable;",
+                    &[Value::Ref(context), Value::Int(*target as i32)],
+                )?;
+                if let Some(Value::Ref(Some(drawable))) = made {
+                    super::views::set_backdrop(runtime, object, Some(drawable))?;
+                }
+                continue;
+            }
+        }
+        if let (Some(ATTR_TAG), XmlValue::String(tag)) = (id, &attribute.value) {
+            let tag = runtime.new_string(tag)?;
+            view_mut(runtime, object)?.tag = Some(tag);
             continue;
         }
         let value = value_of(runtime, &attribute.value);
@@ -483,6 +545,16 @@ fn apply_view(data: &mut super::ViewData, id: u32, value: &ResValue) -> Option<(
             _ => return None,
         },
         ATTR_BACKGROUND => data.background = Some(color(value)?),
+        ATTR_FOCUSABLE => match value {
+            ResValue::Bool(focusable) => data.focusable = *focusable,
+            _ => return None,
+        },
+        ATTR_CLICKABLE => match value {
+            ResValue::Bool(clickable) => data.clickable = *clickable,
+            _ => return None,
+        },
+        ATTR_MIN_WIDTH => data.min_size.0 = pixels(value)?.max(0),
+        ATTR_MIN_HEIGHT => data.min_size.1 = pixels(value)?.max(0),
         ATTR_PADDING => data.padding = Some([pixels(value)?; 4]),
         ATTR_PADDING_LEFT..=ATTR_PADDING_BOTTOM => {
             let mut padding = data
@@ -512,6 +584,12 @@ fn apply_view(data: &mut super::ViewData, id: u32, value: &ResValue) -> Option<(
                 ATTR_TEXT_COLOR => *text_color = Some(color(value)?),
                 ATTR_GRAVITY => *gravity = int(value)?,
                 ATTR_LINES => *lines = Some(int(value)?.max(1)),
+                // 줄 수의 한도: 한 줄로 정한 것만 따른다 (글이 길어도 줄을 바꾸지 않는다).
+                ATTR_MAX_LINES => {
+                    if int(value)? == 1 {
+                        *lines = Some(1);
+                    }
+                }
                 // 입력창의 속성들. 입력창이 아닌 뷰에서는 모르는 속성이다.
                 _ => {
                     let edit = edit.as_mut()?;

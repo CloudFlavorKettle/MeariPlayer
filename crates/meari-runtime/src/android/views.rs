@@ -17,6 +17,7 @@ const ON_DRAW: &str = "onDraw(Landroid/graphics/Canvas;)V";
 /// `LinearLayout.VERTICAL`.
 const VERTICAL: i32 = 1;
 
+pub(crate) const PERFORM_CLICK: &str = "performClick()Z";
 pub(crate) const ON_TOUCH_EVENT: &str = "onTouchEvent(Landroid/view/MotionEvent;)Z";
 const ON_TOUCH_EVENT_NAME: &str = "onTouchEvent";
 
@@ -34,6 +35,7 @@ pub(crate) fn with_constructors(class: NativeClass, widget: fn() -> Widget) -> N
         data.custom_draw = overridden(runtime, ON_DRAW);
         data.size_hook = overridden(runtime, "onSizeChanged(IIII)V");
         data.touch_hook = overridden(runtime, ON_TOUCH_EVENT);
+        data.click_hook = overridden(runtime, PERFORM_CLICK);
         data.context = reference(args, 1);
         // 입력창은 따로 정하지 않아도 키 입력을 받는다.
         data.focusable = matches!(data.widget, Widget::Text { edit: Some(_), .. });
@@ -133,8 +135,181 @@ fn char_sequence(runtime: &mut Runtime, args: &[Value], index: usize) -> Result<
     })
 }
 
+/// 받아 주기만 하고 하는 일이 없는 메서드들을 단다. 불리면 이름을 적어 두고,
+/// 돌려줄 것이 있으면 0(거짓, null)을 돌려준다.
+pub(crate) fn ignored(
+    mut class: NativeClass,
+    owner: &'static str,
+    methods: &[(&'static str, &'static str)],
+) -> NativeClass {
+    for &(name, descriptor) in methods {
+        let result = match descriptor.rsplit(')').next().unwrap_or("V") {
+            "V" => None,
+            "J" => Some(Value::Long(0)),
+            "F" => Some(Value::Float(0.0)),
+            "D" => Some(Value::Double(0.0)),
+            "Z" | "B" | "S" | "C" | "I" => Some(Value::Int(0)),
+            _ => Some(Value::NULL),
+        };
+        class = class.method(name, descriptor, move |runtime, _| {
+            runtime.notice(format!("{owner}.{name}"));
+            Ok(result)
+        });
+    }
+    class
+}
+
+/// 뷰의 바탕을 정한다. 색 하나뿐인 것(`ColorDrawable`)은 색으로, 나머지는 그릴 것으로 둔다.
+pub(crate) fn set_backdrop(
+    runtime: &mut Runtime,
+    object: ObjRef,
+    drawable: Option<ObjRef>,
+) -> Result<()> {
+    let mut color = None;
+    let mut backdrop = None;
+    let mut minimum = (0, 0);
+    if let Some(drawable) = drawable {
+        let plain = runtime.find_class("Landroid/graphics/drawable/ColorDrawable;")?;
+        if runtime.is_subclass(runtime.class_of(drawable), plain) {
+            if let Some(Value::Int(argb)) = runtime.call_virtual(drawable, "getColor()I", &[])? {
+                color = Some(argb as u32);
+            }
+        } else {
+            backdrop = Some(drawable);
+            for (at, key) in ["getMinimumWidth()I", "getMinimumHeight()I"]
+                .into_iter()
+                .enumerate()
+            {
+                if let Some(Value::Int(size)) = runtime.call_virtual(drawable, key, &[])? {
+                    if at == 0 {
+                        minimum.0 = size.max(0);
+                    } else {
+                        minimum.1 = size.max(0);
+                    }
+                }
+            }
+        }
+    }
+    let data = view_mut(runtime, object)?;
+    data.background = color;
+    data.backdrop = backdrop;
+    data.backdrop_picture = None;
+    data.min_size = (
+        data.min_size.0.max(minimum.0),
+        data.min_size.1.max(minimum.1),
+    );
+    runtime.request_redraw();
+    Ok(())
+}
+
+/// 뷰가 부모에게 바라는 것을 담은 자바 객체(`LayoutParams`). 앱이 준 적이 없으면 지금
+/// 값으로 하나 만들어 뷰에 달아 둔다 (앱이 필드를 고치면 배치에 바로 반영된다).
+fn layout_object(runtime: &mut Runtime, object: ObjRef) -> Result<ObjRef> {
+    let data = view(runtime, object)?;
+    if let Some(params) = data.layout_object {
+        return Ok(params);
+    }
+    let kind = match data.parent {
+        Parent::View(parent) => match &view(runtime, parent)?.widget {
+            Widget::Group { kind, .. } => Some(*kind),
+            _ => None,
+        },
+        _ => None,
+    };
+    let layout = data
+        .layout
+        .unwrap_or_else(|| default_layout(kind.unwrap_or(GroupKind::Frame)));
+    let code = match kind {
+        Some(GroupKind::Linear { .. }) => 1,
+        Some(GroupKind::Relative) => 2,
+        _ => 0,
+    };
+    let dim = |dim: Dim| match dim {
+        Dim::Match => -1,
+        Dim::Wrap => -2,
+        Dim::Exact(size) => size,
+    };
+    let int_array = runtime.find_class("[I")?;
+    let numbers = |runtime: &mut Runtime, values: &[i32]| -> Result<ObjRef> {
+        let array = runtime.new_array(int_array, values.len() as i32)?;
+        if let Some(crate::ArrayData::Int(slots)) = runtime.array_mut(array) {
+            slots.copy_from_slice(values);
+        }
+        Ok(array)
+    };
+    let margins = numbers(runtime, &layout.margin)?;
+    let rules = numbers(runtime, &layout.rules)?;
+    let made = runtime.call(
+        "Ldev/meari/android/Host;",
+        "newLayoutParams(IIIFI[I[I)Landroid/view/ViewGroup$LayoutParams;",
+        &[
+            Value::Int(code),
+            Value::Int(dim(layout.width)),
+            Value::Int(dim(layout.height)),
+            Value::Float(layout.weight),
+            Value::Int(layout.gravity),
+            margins.into(),
+            rules.into(),
+        ],
+    )?;
+    let Some(Value::Ref(Some(params))) = made else {
+        return Err(ErrorKind::InvalidCode("LayoutParams를 만들지 못했습니다".into()).into());
+    };
+    view_mut(runtime, object)?.layout_object = Some(params);
+    Ok(params)
+}
+
+/// 뷰의 왼쪽 위가 창 안에서 어디인지를 `int[2]`에 적는다.
+fn location(runtime: &mut Runtime, args: &[Value]) -> Result<Option<Value>> {
+    let frame = view(runtime, this(args))?.frame;
+    if let Some(array) = reference(args, 1) {
+        if let Some(crate::ArrayData::Int(slots)) = runtime.array_mut(array) {
+            if slots.len() >= 2 {
+                slots[0] = frame.x;
+                slots[1] = frame.y;
+            }
+        }
+    }
+    Ok(None)
+}
+
+/// 부모 안에서의 자리 (왼쪽, 위).
+fn offset_in_parent(runtime: &Runtime, object: ObjRef) -> Result<(i32, i32)> {
+    let data = view(runtime, object)?;
+    Ok(match data.parent {
+        Parent::View(parent) => {
+            let outer = view(runtime, parent)?.frame;
+            (data.frame.x - outer.x, data.frame.y - outer.y)
+        }
+        _ => (data.frame.x, data.frame.y),
+    })
+}
+
+/// 자식을 부모의 `index`번째 자리에 붙인다. 음수면 맨 뒤.
+fn add_child_at(runtime: &mut Runtime, parent: ObjRef, child: ObjRef, index: i32) -> Result<()> {
+    add_child(runtime, parent, child)?;
+    if let Widget::Group { children, .. } = &mut view_mut(runtime, parent)?.widget {
+        if let Ok(index) = usize::try_from(index) {
+            if index < children.len() - 1 {
+                let last = children.pop();
+                children.insert(index, last.unwrap_or(child));
+            }
+        }
+    }
+    Ok(())
+}
+
+fn child_argument(runtime: &mut Runtime, args: &[Value]) -> Result<ObjRef> {
+    match reference(args, 1) {
+        Some(child) => Ok(child),
+        None => Err(runtime.throw(NULL_POINTER_EXCEPTION, "addView(null)")),
+    }
+}
+
 pub(crate) fn register(runtime: &mut Runtime) -> Result<()> {
     runtime.define_class(NativeClass::interface(ATTRIBUTE_SET))?;
+    runtime.define_class(NativeClass::interface("Landroid/view/ViewParent;"))?;
+    runtime.define_class(NativeClass::interface("Landroid/view/ViewManager;"))?;
     runtime.define_class(
         NativeClass::new(inflate::ATTRIBUTES_IMPL, Some(OBJECT)).implements(ATTRIBUTE_SET),
     )?;
@@ -149,258 +324,597 @@ pub(crate) fn register(runtime: &mut Runtime) -> Result<()> {
         ),
     )?;
     runtime.define_class(
-        with_constructors(NativeClass::new(VIEW, Some(OBJECT)), || Widget::Plain)
-            .method(
-                "setOnClickListener",
-                "(Landroid/view/View$OnClickListener;)V",
-                |runtime, args| {
-                    view_mut(runtime, this(args))?.on_click = reference(args, 1);
-                    Ok(None)
-                },
-            )
-            .method("findViewById", "(I)Landroid/view/View;", |runtime, args| {
-                let found = super::ui::find_by_id(runtime, this(args), int(args, 1))?;
-                Ok(Some(Value::Ref(found)))
-            })
-            .method("getId", "()I", |runtime, args| {
-                Ok(Some(Value::Int(view(runtime, this(args))?.id)))
-            })
-            .method("setId", "(I)V", |runtime, args| {
-                view_mut(runtime, this(args))?.id = int(args, 1);
+        ignored(
+            with_constructors(NativeClass::new(VIEW, Some(OBJECT)), || Widget::Plain),
+            "View",
+            &[
+                ("setSystemUiVisibility", "(I)V"),
+                ("getSystemUiVisibility", "()I"),
+                ("setAlpha", "(F)V"),
+                ("setWillNotDraw", "(Z)V"),
+                ("setContentDescription", "(Ljava/lang/CharSequence;)V"),
+                ("setLongClickable", "(Z)V"),
+                ("setScrollBarStyle", "(I)V"),
+                ("setVerticalScrollBarEnabled", "(Z)V"),
+                ("setHorizontalScrollBarEnabled", "(Z)V"),
+                ("setScrollbarFadingEnabled", "(Z)V"),
+                ("setVerticalFadingEdgeEnabled", "(Z)V"),
+                ("setHorizontalFadingEdgeEnabled", "(Z)V"),
+                ("setLayerType", "(ILandroid/graphics/Paint;)V"),
+                ("setDrawingCacheEnabled", "(Z)V"),
+                ("setSoundEffectsEnabled", "(Z)V"),
+                ("setOverScrollMode", "(I)V"),
+                ("setSaveEnabled", "(Z)V"),
+                ("setDuplicateParentStateEnabled", "(Z)V"),
+                (
+                    "setOnFocusChangeListener",
+                    "(Landroid/view/View$OnFocusChangeListener;)V",
+                ),
+                (
+                    "setOnCreateContextMenuListener",
+                    "(Landroid/view/View$OnCreateContextMenuListener;)V",
+                ),
+                ("setRotation", "(F)V"),
+                ("setScaleX", "(F)V"),
+                ("setScaleY", "(F)V"),
+                ("setTranslationX", "(F)V"),
+                ("setTranslationY", "(F)V"),
+                ("setElevation", "(F)V"),
+                ("startAnimation", "(Landroid/view/animation/Animation;)V"),
+                ("clearAnimation", "()V"),
+                ("setFitsSystemWindows", "(Z)V"),
+                ("setNextFocusDownId", "(I)V"),
+                ("setNextFocusUpId", "(I)V"),
+                ("setNextFocusLeftId", "(I)V"),
+                ("setNextFocusRightId", "(I)V"),
+            ],
+        )
+        .method("setTag", "(Ljava/lang/Object;)V", |runtime, args| {
+            view_mut(runtime, this(args))?.tag = reference(args, 1);
+            Ok(None)
+        })
+        .method("getTag", "()Ljava/lang/Object;", |runtime, args| {
+            Ok(Some(Value::Ref(view(runtime, this(args))?.tag)))
+        })
+        .method("setTag", "(ILjava/lang/Object;)V", |runtime, args| {
+            let (key, value) = (int(args, 1), reference(args, 2));
+            let tags = &mut view_mut(runtime, this(args))?.keyed_tags;
+            tags.retain(|(other, _)| *other != key);
+            if let Some(value) = value {
+                tags.push((key, value));
+            }
+            Ok(None)
+        })
+        .method("getTag", "(I)Ljava/lang/Object;", |runtime, args| {
+            let key = int(args, 1);
+            let found = view(runtime, this(args))?
+                .keyed_tags
+                .iter()
+                .find(|(other, _)| *other == key)
+                .map(|(_, value)| *value);
+            Ok(Some(Value::Ref(found)))
+        })
+        .method(
+            "setMinimumWidth",
+            "(I)V",
+            change(|data, args| data.min_size.0 = int(args, 1).max(0)),
+        )
+        .method(
+            "setMinimumHeight",
+            "(I)V",
+            change(|data, args| data.min_size.1 = int(args, 1).max(0)),
+        )
+        .method("getMinimumWidth", "()I", |runtime, args| {
+            Ok(Some(Value::Int(view(runtime, this(args))?.min_size.0)))
+        })
+        .method("getMinimumHeight", "()I", |runtime, args| {
+            Ok(Some(Value::Int(view(runtime, this(args))?.min_size.1)))
+        })
+        .method(
+            "setBackground",
+            "(Landroid/graphics/drawable/Drawable;)V",
+            |runtime, args| {
+                set_backdrop(runtime, this(args), reference(args, 1))?;
                 Ok(None)
-            })
-            .method(
-                "setVisibility",
-                "(I)V",
-                change(|data, args| data.visibility = visibility_of(int(args, 1))),
-            )
-            .method("getVisibility", "()I", |runtime, args| {
-                let value = match view(runtime, this(args))?.visibility {
-                    Visibility::Visible => 0,
-                    Visibility::Invisible => 4,
-                    Visibility::Gone => 8,
-                };
-                Ok(Some(Value::Int(value)))
-            })
-            .method(
-                "setEnabled",
-                "(Z)V",
-                change(|data, args| data.enabled = int(args, 1) != 0),
-            )
-            .method("isEnabled", "()Z", |runtime, args| {
-                Ok(Some(Value::Int(view(runtime, this(args))?.enabled as i32)))
-            })
-            .method(
-                "setPadding",
-                "(IIII)V",
-                change(|data, args| {
-                    data.padding = Some([int(args, 1), int(args, 2), int(args, 3), int(args, 4)])
-                }),
-            )
-            .method(
-                "setBackgroundColor",
-                "(I)V",
-                change(|data, args| data.background = Some(int(args, 1) as u32)),
-            )
-            .method("getWidth", "()I", |runtime, args| {
-                Ok(Some(Value::Int(view(runtime, this(args))?.frame.width)))
-            })
-            .method("getHeight", "()I", |runtime, args| {
-                Ok(Some(Value::Int(view(runtime, this(args))?.frame.height)))
-            })
-            // 화면은 바뀐 것이 있으면 통째로 다시 배치하고 그린다.
-            .method("requestLayout", "()V", change(|_, _| {}))
-            .method("forceLayout", "()V", change(|_, _| {}))
-            .method("invalidate", "()V", change(|_, _| {}))
-            .method("postInvalidate", "()V", change(|_, _| {}))
-            // 할 일을 main 스레드에 맡긴다.
-            .method("post", "(Ljava/lang/Runnable;)Z", |runtime, args| {
-                post_to_main(runtime, args[1], 0)
-            })
-            .method(
-                "postDelayed",
-                "(Ljava/lang/Runnable;J)Z",
-                |runtime, args| post_to_main(runtime, args[1], crate::native::long(args, 2)),
-            )
-            .method(
-                "removeCallbacks",
-                "(Ljava/lang/Runnable;)Z",
-                |runtime, args| {
-                    runtime.call(
-                        "Ldev/meari/android/Host;",
-                        "removeFromMain(Ljava/lang/Runnable;)Z",
-                        &[args[1]],
-                    )
-                },
-            )
-            .method(
-                "getContext",
-                "()Landroid/content/Context;",
-                |runtime, args| Ok(Some(Value::Ref(view(runtime, this(args))?.context))),
-            )
-            // 키보드 초점: 초점을 받을 수 있는 뷰가 달라고 하면 준다. 키 입력은 초점을
-            // 가진 뷰에게 먼저 간다. 방향키로 초점을 옮기는 것은 아직 없고, 버튼은
-            // (폰과 달리) 따로 정하지 않으면 초점을 받지 않는다.
-            .method("setFocusable", "(Z)V", |runtime, args| {
-                view_mut(runtime, this(args))?.focusable = int(args, 1) != 0;
+            },
+        )
+        .method(
+            "setBackgroundDrawable",
+            "(Landroid/graphics/drawable/Drawable;)V",
+            |runtime, args| {
+                set_backdrop(runtime, this(args), reference(args, 1))?;
                 Ok(None)
-            })
-            .method("setFocusableInTouchMode", "(Z)V", |runtime, args| {
-                view_mut(runtime, this(args))?.focusable = int(args, 1) != 0;
-                Ok(None)
-            })
-            .method("isFocusable", "()Z", |runtime, args| {
-                Ok(Some(Value::Int(
-                    view(runtime, this(args))?.focusable as i32,
-                )))
-            })
-            .method("requestFocus", "()Z", |runtime, args| {
-                let focusable = view(runtime, this(args))?.focusable;
-                if focusable {
-                    runtime.set_focused_view(Some(this(args)));
-                }
-                Ok(Some(Value::Int(focusable as i32)))
-            })
-            .method("hasFocus", "()Z", |runtime, args| {
-                Ok(Some(Value::Int(
-                    (runtime.focused_view() == Some(this(args))) as i32,
-                )))
-            })
-            .method("isFocused", "()Z", |runtime, args| {
-                Ok(Some(Value::Int(
-                    (runtime.focused_view() == Some(this(args))) as i32,
-                )))
-            })
-            .method("clearFocus", "()V", |runtime, args| {
-                if runtime.focused_view() == Some(this(args)) {
-                    runtime.set_focused_view(None);
-                }
-                Ok(None)
-            })
-            // 터치와 키 입력. 앱이 재정의해서 쓴다. 뷰 자체는 처리하지 않았다고 대답한다
-            // (누르면 onClick을 부르는 일은 런타임이 따로 한다).
-            .method(
-                ON_TOUCH_EVENT_NAME,
-                "(Landroid/view/MotionEvent;)Z",
-                |_, _| Ok(Some(Value::Int(0))),
-            )
-            .method(
-                "onTrackballEvent",
-                "(Landroid/view/MotionEvent;)Z",
-                |_, _| Ok(Some(Value::Int(0))),
-            )
-            .method("onKeyDown", "(ILandroid/view/KeyEvent;)Z", |_, _| {
-                Ok(Some(Value::Int(0)))
-            })
-            .method("onKeyUp", "(ILandroid/view/KeyEvent;)Z", |_, _| {
-                Ok(Some(Value::Int(0)))
-            })
-            .method(
-                "setOnTouchListener",
-                "(Landroid/view/View$OnTouchListener;)V",
-                |runtime, args| {
-                    view_mut(runtime, this(args))?.on_touch = reference(args, 1);
-                    Ok(None)
-                },
-            )
-            .method(
-                "setClickable",
-                "(Z)V",
-                change(|data, args| data.clickable = int(args, 1) != 0),
-            )
-            .method("isClickable", "()Z", |runtime, args| {
+            },
+        )
+        .method(
+            "getBackground",
+            "()Landroid/graphics/drawable/Drawable;",
+            |runtime, args| {
                 let data = view(runtime, this(args))?;
-                let handler = data.on_click.is_some() || data.click_method.is_some();
-                Ok(Some(Value::Int((data.clickable && handler) as i32)))
-            })
-            // 눌린 것처럼 클릭 처리기를 부른다. 처리기가 있었으면 참.
-            .method("performClick", "()Z", |runtime, args| {
-                let object = this(args);
-                let data = view(runtime, object)?;
-                let (listener, name, context) =
-                    (data.on_click, data.click_method.clone(), data.context);
-                if let Some(listener) = listener {
-                    let key = "onClick(Landroid/view/View;)V";
-                    runtime.call_virtual(listener, key, &[object.into()])?;
-                    return Ok(Some(Value::Int(1)));
+                if let Some(backdrop) = data.backdrop {
+                    return Ok(Some(backdrop.into()));
                 }
-                if let (Some(name), Some(context)) = (name, context) {
-                    let key = format!("{name}(Landroid/view/View;)V");
-                    runtime.call_virtual(context, &key, &[object.into()])?;
-                    return Ok(Some(Value::Int(1)));
-                }
-                Ok(Some(Value::Int(0)))
-            })
-            // 진동으로 알려 주는 것: 이 컴퓨터에는 진동이 없다. 안 했다고 대답한다.
-            .method("performHapticFeedback", "(I)Z", |_, _| {
-                Ok(Some(Value::Int(0)))
-            })
-            .method("performHapticFeedback", "(II)Z", |_, _| {
-                Ok(Some(Value::Int(0)))
-            })
-            .method("setHapticFeedbackEnabled", "(Z)V", |_, _| Ok(None))
-            // 화면 키보드를 다룰 때 넘기는 표. 메아리에는 화면 키보드가 없어서 비어 있다.
-            .method("getWindowToken", "()Landroid/os/IBinder;", |_, _| {
-                Ok(Some(Value::NULL))
-            })
-            // 화면이 꺼지지 않게 해 달라는 부탁: 창은 스스로 꺼지지 않는다.
-            .method("setKeepScreenOn", "(Z)V", |_, _| Ok(None))
-            .method("setBackgroundResource", "(I)V", |runtime, args| {
-                let id = int(args, 1);
-                let background = match id {
-                    0 => None,
-                    _ => match super::resource(runtime, id)? {
-                        meari_apk::ResValue::Color(color) => Some(color),
-                        _ => {
-                            runtime.notice("View.setBackgroundResource (그림 바탕은 아직 없음)");
-                            None
-                        }
-                    },
+                let Some(color) = data.background else {
+                    return Ok(Some(Value::NULL));
                 };
-                view_mut(runtime, this(args))?.background = background;
+                runtime.call(
+                    "Ldev/meari/android/Host;",
+                    "colorDrawable(I)Landroid/graphics/drawable/Drawable;",
+                    &[Value::Int(color as i32)],
+                )
+            },
+        )
+        .method(
+            "setLayoutParams",
+            "(Landroid/view/ViewGroup$LayoutParams;)V",
+            |runtime, args| {
+                let Some(params) = reference(args, 1) else {
+                    return Err(runtime.throw(NULL_POINTER_EXCEPTION, "setLayoutParams(null)"));
+                };
+                view_mut(runtime, this(args))?.layout_object = Some(params);
                 runtime.request_redraw();
                 Ok(None)
-            })
-            // 화면 XML을 다 읽은 뒤 불린다. 앱이 재정의해서 쓴다.
-            .method("onFinishInflate", "()V", |_, _| Ok(None))
-            // 아래 셋도 앱이 재정의해서 쓴다. 뷰 자체는 할 일이 없다.
-            .method("onDraw", "(Landroid/graphics/Canvas;)V", |_, _| Ok(None))
-            .method("onSizeChanged", "(IIII)V", |_, _| Ok(None))
-            .method("onMeasure", "(II)V", |_, _| Ok(None)),
+            },
+        )
+        .method(
+            "getLayoutParams",
+            "()Landroid/view/ViewGroup$LayoutParams;",
+            |runtime, args| Ok(Some(layout_object(runtime, this(args))?.into())),
+        )
+        .method(
+            "setOnLongClickListener",
+            "(Landroid/view/View$OnLongClickListener;)V",
+            |runtime, args| {
+                view_mut(runtime, this(args))?.on_long_click = reference(args, 1);
+                Ok(None)
+            },
+        )
+        .method(
+            "setOnKeyListener",
+            "(Landroid/view/View$OnKeyListener;)V",
+            |runtime, args| {
+                view_mut(runtime, this(args))?.on_key = reference(args, 1);
+                Ok(None)
+            },
+        )
+        .method("getLeft", "()I", |runtime, args| {
+            Ok(Some(Value::Int(offset_in_parent(runtime, this(args))?.0)))
+        })
+        .method("getTop", "()I", |runtime, args| {
+            Ok(Some(Value::Int(offset_in_parent(runtime, this(args))?.1)))
+        })
+        .method("getRight", "()I", |runtime, args| {
+            let left = offset_in_parent(runtime, this(args))?.0;
+            Ok(Some(Value::Int(
+                left + view(runtime, this(args))?.frame.width,
+            )))
+        })
+        .method("getBottom", "()I", |runtime, args| {
+            let top = offset_in_parent(runtime, this(args))?.1;
+            Ok(Some(Value::Int(
+                top + view(runtime, this(args))?.frame.height,
+            )))
+        })
+        .method("getMeasuredWidth", "()I", |runtime, args| {
+            Ok(Some(Value::Int(view(runtime, this(args))?.measured.width)))
+        })
+        .method("getMeasuredHeight", "()I", |runtime, args| {
+            Ok(Some(Value::Int(view(runtime, this(args))?.measured.height)))
+        })
+        .method("getLocationInWindow", "([I)V", location)
+        .method("getLocationOnScreen", "([I)V", location)
+        .method(
+            "getParent",
+            "()Landroid/view/ViewParent;",
+            |runtime, args| {
+                Ok(Some(match view(runtime, this(args))?.parent {
+                    Parent::View(parent) => parent.into(),
+                    _ => Value::NULL,
+                }))
+            },
+        )
+        .method("getRootView", "()Landroid/view/View;", |runtime, args| {
+            let mut top = this(args);
+            for _ in 0..super::ui::MAX_DEPTH {
+                match view(runtime, top)?.parent {
+                    Parent::View(parent) => top = parent,
+                    _ => break,
+                }
+            }
+            Ok(Some(top.into()))
+        })
+        .method("getPaddingLeft", "()I", |runtime, args| {
+            Ok(Some(Value::Int(
+                super::ui::padding_of(view(runtime, this(args))?)[0],
+            )))
+        })
+        .method("getPaddingTop", "()I", |runtime, args| {
+            Ok(Some(Value::Int(
+                super::ui::padding_of(view(runtime, this(args))?)[1],
+            )))
+        })
+        .method("getPaddingRight", "()I", |runtime, args| {
+            Ok(Some(Value::Int(
+                super::ui::padding_of(view(runtime, this(args))?)[2],
+            )))
+        })
+        .method("getPaddingBottom", "()I", |runtime, args| {
+            Ok(Some(Value::Int(
+                super::ui::padding_of(view(runtime, this(args))?)[3],
+            )))
+        })
+        .method(
+            "getResources",
+            "()Landroid/content/res/Resources;",
+            |runtime, _| {
+                let class = runtime.find_class(super::RESOURCES)?;
+                Ok(Some(runtime.new_object(class)?.into()))
+            },
+        )
+        .method("isShown", "()Z", |runtime, args| {
+            let mut at = this(args);
+            for _ in 0..super::ui::MAX_DEPTH {
+                let data = view(runtime, at)?;
+                if data.visibility != Visibility::Visible {
+                    return Ok(Some(Value::Int(0)));
+                }
+                match data.parent {
+                    Parent::View(parent) => at = parent,
+                    Parent::Window => return Ok(Some(Value::Int(1))),
+                    Parent::None => return Ok(Some(Value::Int(0))),
+                }
+            }
+            Ok(Some(Value::Int(0)))
+        })
+        // 눌린 모습·골라진 모습은 따로 그리지 않는다.
+        .method("setPressed", "(Z)V", |_, _| Ok(None))
+        .method("setSelected", "(Z)V", |_, _| Ok(None))
+        .method("isSelected", "()Z", |_, _| Ok(Some(Value::Int(0))))
+        .method("isPressed", "()Z", |_, _| Ok(Some(Value::Int(0))))
+        .method("invalidate", "(IIII)V", change(|_, _| {}))
+        .method(
+            "invalidate",
+            "(Landroid/graphics/Rect;)V",
+            change(|_, _| {}),
+        )
+        .method("postInvalidateOnAnimation", "()V", change(|_, _| {}))
+        .method("refreshDrawableState", "()V", change(|_, _| {}))
+        .method("bringToFront", "()V", |runtime, args| {
+            let object = this(args);
+            if let Parent::View(parent) = view(runtime, object)?.parent {
+                if let Widget::Group { children, .. } = &mut view_mut(runtime, parent)?.widget {
+                    children.retain(|other| *other != object);
+                    children.push(object);
+                }
+                runtime.request_redraw();
+            }
+            Ok(None)
+        })
+        .method(
+            "setOnClickListener",
+            "(Landroid/view/View$OnClickListener;)V",
+            |runtime, args| {
+                view_mut(runtime, this(args))?.on_click = reference(args, 1);
+                Ok(None)
+            },
+        )
+        .method("findViewById", "(I)Landroid/view/View;", |runtime, args| {
+            let found = super::ui::find_by_id(runtime, this(args), int(args, 1))?;
+            Ok(Some(Value::Ref(found)))
+        })
+        .method("getId", "()I", |runtime, args| {
+            Ok(Some(Value::Int(view(runtime, this(args))?.id)))
+        })
+        .method("setId", "(I)V", |runtime, args| {
+            view_mut(runtime, this(args))?.id = int(args, 1);
+            Ok(None)
+        })
+        .method(
+            "setVisibility",
+            "(I)V",
+            change(|data, args| data.visibility = visibility_of(int(args, 1))),
+        )
+        .method("getVisibility", "()I", |runtime, args| {
+            let value = match view(runtime, this(args))?.visibility {
+                Visibility::Visible => 0,
+                Visibility::Invisible => 4,
+                Visibility::Gone => 8,
+            };
+            Ok(Some(Value::Int(value)))
+        })
+        .method(
+            "setEnabled",
+            "(Z)V",
+            change(|data, args| data.enabled = int(args, 1) != 0),
+        )
+        .method("isEnabled", "()Z", |runtime, args| {
+            Ok(Some(Value::Int(view(runtime, this(args))?.enabled as i32)))
+        })
+        .method(
+            "setPadding",
+            "(IIII)V",
+            change(|data, args| {
+                data.padding = Some([int(args, 1), int(args, 2), int(args, 3), int(args, 4)])
+            }),
+        )
+        .method(
+            "setBackgroundColor",
+            "(I)V",
+            change(|data, args| {
+                data.background = Some(int(args, 1) as u32);
+                data.backdrop = None;
+                data.backdrop_picture = None;
+            }),
+        )
+        .method("getWidth", "()I", |runtime, args| {
+            Ok(Some(Value::Int(view(runtime, this(args))?.frame.width)))
+        })
+        .method("getHeight", "()I", |runtime, args| {
+            Ok(Some(Value::Int(view(runtime, this(args))?.frame.height)))
+        })
+        // 화면은 바뀐 것이 있으면 통째로 다시 배치하고 그린다.
+        .method("requestLayout", "()V", change(|_, _| {}))
+        .method("forceLayout", "()V", change(|_, _| {}))
+        .method("invalidate", "()V", change(|_, _| {}))
+        .method("postInvalidate", "()V", change(|_, _| {}))
+        // 할 일을 main 스레드에 맡긴다.
+        .method("post", "(Ljava/lang/Runnable;)Z", |runtime, args| {
+            post_to_main(runtime, args[1], 0)
+        })
+        .method(
+            "postDelayed",
+            "(Ljava/lang/Runnable;J)Z",
+            |runtime, args| post_to_main(runtime, args[1], crate::native::long(args, 2)),
+        )
+        .method(
+            "removeCallbacks",
+            "(Ljava/lang/Runnable;)Z",
+            |runtime, args| {
+                runtime.call(
+                    "Ldev/meari/android/Host;",
+                    "removeFromMain(Ljava/lang/Runnable;)Z",
+                    &[args[1]],
+                )
+            },
+        )
+        .method(
+            "getContext",
+            "()Landroid/content/Context;",
+            |runtime, args| Ok(Some(Value::Ref(view(runtime, this(args))?.context))),
+        )
+        // 키보드 초점: 초점을 받을 수 있는 뷰가 달라고 하면 준다. 키 입력은 초점을
+        // 가진 뷰에게 먼저 간다. 방향키로 초점을 옮기는 것은 아직 없고, 버튼은
+        // (폰과 달리) 따로 정하지 않으면 초점을 받지 않는다.
+        .method("setFocusable", "(Z)V", |runtime, args| {
+            view_mut(runtime, this(args))?.focusable = int(args, 1) != 0;
+            Ok(None)
+        })
+        .method("setFocusableInTouchMode", "(Z)V", |runtime, args| {
+            view_mut(runtime, this(args))?.focusable = int(args, 1) != 0;
+            Ok(None)
+        })
+        .method("isFocusable", "()Z", |runtime, args| {
+            Ok(Some(Value::Int(
+                view(runtime, this(args))?.focusable as i32,
+            )))
+        })
+        .method("requestFocus", "()Z", |runtime, args| {
+            let focusable = view(runtime, this(args))?.focusable;
+            if focusable {
+                runtime.set_focused_view(Some(this(args)));
+            }
+            Ok(Some(Value::Int(focusable as i32)))
+        })
+        .method("hasFocus", "()Z", |runtime, args| {
+            Ok(Some(Value::Int(
+                (runtime.focused_view() == Some(this(args))) as i32,
+            )))
+        })
+        .method("isFocused", "()Z", |runtime, args| {
+            Ok(Some(Value::Int(
+                (runtime.focused_view() == Some(this(args))) as i32,
+            )))
+        })
+        .method("clearFocus", "()V", |runtime, args| {
+            if runtime.focused_view() == Some(this(args)) {
+                runtime.set_focused_view(None);
+            }
+            Ok(None)
+        })
+        // 터치와 키 입력. 앱이 재정의해서 쓴다. 뷰 자체는 처리하지 않았다고 대답한다
+        // (누르면 onClick을 부르는 일은 런타임이 따로 한다).
+        .method(
+            ON_TOUCH_EVENT_NAME,
+            "(Landroid/view/MotionEvent;)Z",
+            |_, _| Ok(Some(Value::Int(0))),
+        )
+        .method(
+            "onTrackballEvent",
+            "(Landroid/view/MotionEvent;)Z",
+            |_, _| Ok(Some(Value::Int(0))),
+        )
+        .method("onKeyDown", "(ILandroid/view/KeyEvent;)Z", |_, _| {
+            Ok(Some(Value::Int(0)))
+        })
+        .method("onKeyUp", "(ILandroid/view/KeyEvent;)Z", |_, _| {
+            Ok(Some(Value::Int(0)))
+        })
+        .method(
+            "setOnTouchListener",
+            "(Landroid/view/View$OnTouchListener;)V",
+            |runtime, args| {
+                view_mut(runtime, this(args))?.on_touch = reference(args, 1);
+                Ok(None)
+            },
+        )
+        .method(
+            "setClickable",
+            "(Z)V",
+            change(|data, args| data.clickable = int(args, 1) != 0),
+        )
+        .method("isClickable", "()Z", |runtime, args| {
+            let data = view(runtime, this(args))?;
+            Ok(Some(Value::Int(data.takes_click() as i32)))
+        })
+        // 눌린 것처럼 클릭 처리기를 부른다. 처리기가 있었으면 참.
+        .method("performClick", "()Z", |runtime, args| {
+            let object = this(args);
+            let data = view(runtime, object)?;
+            let (listener, name, context) =
+                (data.on_click, data.click_method.clone(), data.context);
+            if let Some(listener) = listener {
+                let key = "onClick(Landroid/view/View;)V";
+                runtime.call_virtual(listener, key, &[object.into()])?;
+                return Ok(Some(Value::Int(1)));
+            }
+            if let (Some(name), Some(context)) = (name, context) {
+                let key = format!("{name}(Landroid/view/View;)V");
+                runtime.call_virtual(context, &key, &[object.into()])?;
+                return Ok(Some(Value::Int(1)));
+            }
+            Ok(Some(Value::Int(0)))
+        })
+        // 진동으로 알려 주는 것: 이 컴퓨터에는 진동이 없다. 안 했다고 대답한다.
+        .method("performHapticFeedback", "(I)Z", |_, _| {
+            Ok(Some(Value::Int(0)))
+        })
+        .method("performHapticFeedback", "(II)Z", |_, _| {
+            Ok(Some(Value::Int(0)))
+        })
+        .method("setHapticFeedbackEnabled", "(Z)V", |_, _| Ok(None))
+        // 화면 키보드를 다룰 때 넘기는 표. 메아리에는 화면 키보드가 없어서 비어 있다.
+        .method("getWindowToken", "()Landroid/os/IBinder;", |_, _| {
+            Ok(Some(Value::NULL))
+        })
+        // 화면이 꺼지지 않게 해 달라는 부탁: 창은 스스로 꺼지지 않는다.
+        .method("setKeepScreenOn", "(Z)V", |_, _| Ok(None))
+        .method("setBackgroundResource", "(I)V", |runtime, args| {
+            let id = int(args, 1);
+            let background = match id {
+                0 => None,
+                _ => match super::resource(runtime, id)? {
+                    meari_apk::ResValue::Color(color) => Some(color),
+                    _ => {
+                        runtime.notice("View.setBackgroundResource (그림 바탕은 아직 없음)");
+                        None
+                    }
+                },
+            };
+            view_mut(runtime, this(args))?.background = background;
+            runtime.request_redraw();
+            Ok(None)
+        })
+        // 화면 XML을 다 읽은 뒤 불린다. 앱이 재정의해서 쓴다.
+        .method("onFinishInflate", "()V", |_, _| Ok(None))
+        // 아래 셋도 앱이 재정의해서 쓴다. 뷰 자체는 할 일이 없다.
+        .method("onDraw", "(Landroid/graphics/Canvas;)V", |_, _| Ok(None))
+        .method("onSizeChanged", "(IIII)V", |_, _| Ok(None))
+        .method("onMeasure", "(II)V", |_, _| Ok(None)),
     )?;
 
     runtime.define_class(
-        NativeClass::new(VIEW_GROUP, Some(VIEW))
-            .method("addView", "(Landroid/view/View;)V", |runtime, args| {
-                let Some(child) = reference(args, 1) else {
-                    return Err(runtime.throw(NULL_POINTER_EXCEPTION, "addView(null)"));
-                };
+        ignored(
+            NativeClass::new(VIEW_GROUP, Some(VIEW))
+                .implements("Landroid/view/ViewParent;")
+                .implements("Landroid/view/ViewManager;"),
+            "ViewGroup",
+            &[
+                ("setClipChildren", "(Z)V"),
+                ("setClipToPadding", "(Z)V"),
+                ("setDescendantFocusability", "(I)V"),
+                (
+                    "setLayoutTransition",
+                    "(Landroid/animation/LayoutTransition;)V",
+                ),
+                ("requestDisallowInterceptTouchEvent", "(Z)V"),
+            ],
+        )
+        .method("addView", "(Landroid/view/View;I)V", |runtime, args| {
+            let child = child_argument(runtime, args)?;
+            add_child_at(runtime, this(args), child, int(args, 2))?;
+            Ok(None)
+        })
+        .method(
+            "addView",
+            "(Landroid/view/View;Landroid/view/ViewGroup$LayoutParams;)V",
+            |runtime, args| {
+                let child = child_argument(runtime, args)?;
+                view_mut(runtime, child)?.layout_object = reference(args, 2);
                 add_child(runtime, this(args), child)?;
                 Ok(None)
-            })
-            .method("removeAllViews", "()V", |runtime, args| {
-                for child in children_of(runtime, this(args))? {
-                    remove_child(runtime, this(args), child)?;
-                }
+            },
+        )
+        .method(
+            "addView",
+            "(Landroid/view/View;ILandroid/view/ViewGroup$LayoutParams;)V",
+            |runtime, args| {
+                let child = child_argument(runtime, args)?;
+                view_mut(runtime, child)?.layout_object = reference(args, 3);
+                add_child_at(runtime, this(args), child, int(args, 2))?;
                 Ok(None)
-            })
-            .method("removeView", "(Landroid/view/View;)V", |runtime, args| {
-                if let Some(child) = reference(args, 1) {
-                    remove_child(runtime, this(args), child)?;
-                }
-                Ok(None)
-            })
-            .method("getChildCount", "()I", |runtime, args| {
-                let count = children_of(runtime, this(args))?.len();
-                Ok(Some(Value::Int(count as i32)))
-            })
-            .method("getChildAt", "(I)Landroid/view/View;", |runtime, args| {
-                let children = children_of(runtime, this(args))?;
-                let child = usize::try_from(int(args, 1))
-                    .ok()
-                    .and_then(|index| children.get(index).copied());
-                Ok(Some(Value::Ref(child)))
-            }),
+            },
+        )
+        .method("addView", "(Landroid/view/View;II)V", |runtime, args| {
+            let child = child_argument(runtime, args)?;
+            let dim = |value: i32| match value {
+                -1 => Dim::Match,
+                -2 => Dim::Wrap,
+                size => Dim::Exact(size.max(0)),
+            };
+            let layout = LayoutParams::new(dim(int(args, 2)), dim(int(args, 3)));
+            let data = view_mut(runtime, child)?;
+            data.layout = Some(layout);
+            data.layout_object = None;
+            add_child(runtime, this(args), child)?;
+            Ok(None)
+        })
+        .method("removeViewAt", "(I)V", |runtime, args| {
+            let children = children_of(runtime, this(args))?;
+            if let Some(&child) = usize::try_from(int(args, 1))
+                .ok()
+                .and_then(|index| children.get(index))
+            {
+                remove_child(runtime, this(args), child)?;
+            }
+            Ok(None)
+        })
+        .method("indexOfChild", "(Landroid/view/View;)I", |runtime, args| {
+            let children = children_of(runtime, this(args))?;
+            let at = children
+                .iter()
+                .position(|child| Some(*child) == reference(args, 1));
+            Ok(Some(Value::Int(at.map_or(-1, |at| at as i32))))
+        })
+        .method("addView", "(Landroid/view/View;)V", |runtime, args| {
+            let Some(child) = reference(args, 1) else {
+                return Err(runtime.throw(NULL_POINTER_EXCEPTION, "addView(null)"));
+            };
+            add_child(runtime, this(args), child)?;
+            Ok(None)
+        })
+        .method("removeAllViews", "()V", |runtime, args| {
+            for child in children_of(runtime, this(args))? {
+                remove_child(runtime, this(args), child)?;
+            }
+            Ok(None)
+        })
+        .method("removeView", "(Landroid/view/View;)V", |runtime, args| {
+            if let Some(child) = reference(args, 1) {
+                remove_child(runtime, this(args), child)?;
+            }
+            Ok(None)
+        })
+        .method("getChildCount", "()I", |runtime, args| {
+            let count = children_of(runtime, this(args))?.len();
+            Ok(Some(Value::Int(count as i32)))
+        })
+        .method("getChildAt", "(I)Landroid/view/View;", |runtime, args| {
+            let children = children_of(runtime, this(args))?;
+            let child = usize::try_from(int(args, 1))
+                .ok()
+                .and_then(|index| children.get(index).copied());
+            Ok(Some(Value::Ref(child)))
+        }),
     )?;
     let set_group_gravity = change(|data, args| {
         if let Widget::Group { gravity, .. } = &mut data.widget {

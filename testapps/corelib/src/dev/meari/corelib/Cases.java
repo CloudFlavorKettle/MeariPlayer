@@ -33,15 +33,21 @@ import java.util.Arrays;
 import java.util.Collections;
 import java.util.Comparator;
 import java.util.HashMap;
+import java.util.Enumeration;
 import java.util.HashSet;
+import java.util.Hashtable;
 import java.util.Iterator;
 import java.util.LinkedHashMap;
 import java.util.LinkedList;
 import java.util.List;
 import java.util.Map;
 import java.util.NoSuchElementException;
+import java.util.Stack;
+import java.util.Timer;
+import java.util.TimerTask;
 import java.util.TreeMap;
 import java.util.TreeSet;
+import java.util.Vector;
 
 /**
  * 자바 기본 부품(숫자, 컬렉션, 문자열) 검사. 검사 하나는 인자 없는 public static
@@ -891,6 +897,111 @@ public class Cases {
         other.start();
         other.join();
         return seen[0] + " " + seen[1] + " " + local.get();
+    }
+
+    /** 옛 컬렉션: Hashtable과 Enumeration, Vector. */
+    public static String oldCollections() {
+        Hashtable<String, Integer> table = new Hashtable<String, Integer>();
+        table.put("one", 1);
+        table.put("two", 2);
+        table.put("three", 3);
+        int sum = 0;
+        int count = 0;
+        for (Enumeration<String> keys = table.keys(); keys.hasMoreElements();) {
+            sum += table.get(keys.nextElement());
+            count++;
+        }
+        String out = count + " " + sum + " " + table.get("two") + " " + table.get("none")
+                + " " + table.containsKey("one") + " " + table.size();
+        try {
+            table.put("bad", null);
+            out += " null-ok";
+        } catch (NullPointerException e) {
+            out += " npe";
+        }
+        table.remove("one");
+        table.clear();
+        out += " " + table.isEmpty();
+        Vector<String> vector = new Vector<String>();
+        vector.addElement("a");
+        vector.add("b");
+        vector.insertElementAt("z", 0);
+        out += " " + vector + " " + vector.elementAt(1) + " " + vector.indexOf("b")
+                + " " + vector.firstElement() + " " + vector.lastElement();
+        vector.removeElementAt(0);
+        StringBuilder all = new StringBuilder();
+        for (Enumeration<String> e = vector.elements(); e.hasMoreElements();) {
+            all.append(e.nextElement());
+        }
+        return out + " " + all + " " + vector.size();
+    }
+
+    /** Stack: 쌓고 꺼내기, 비었을 때의 예외. */
+    public static String stack() {
+        Stack<Integer> stack = new Stack<Integer>();
+        stack.push(1);
+        stack.push(2);
+        stack.push(3);
+        String out = stack.peek() + " " + stack.pop() + " " + stack.search(1) + " " + stack
+                + " " + stack.empty();
+        stack.pop();
+        stack.pop();
+        try {
+            stack.pop();
+            out += " popped";
+        } catch (java.util.EmptyStackException e) {
+            out += " empty";
+        }
+        return out + " " + stack.empty();
+    }
+
+    /** Timer: 늦게 맡긴 일이 먼저 끝날 수 있고, 취소한 일은 돌지 않는다. */
+    public static String timers() throws InterruptedException {
+        final StringBuffer out = new StringBuffer();
+        Timer timer = new Timer();
+        timer.schedule(new TimerTask() {
+            @Override
+            public void run() {
+                out.append("slow ");
+            }
+        }, 60);
+        timer.schedule(new TimerTask() {
+            @Override
+            public void run() {
+                out.append("fast ");
+            }
+        }, 20);
+        TimerTask never = new TimerTask() {
+            @Override
+            public void run() {
+                out.append("never ");
+            }
+        };
+        timer.schedule(never, 40);
+        out.append(never.cancel()).append(' ');
+        final int[] ticks = new int[1];
+        TimerTask repeat = new TimerTask() {
+            @Override
+            public void run() {
+                if (++ticks[0] == 3) {
+                    cancel();
+                }
+            }
+        };
+        timer.schedule(repeat, 5, 5);
+        Thread.sleep(300);
+        timer.cancel();
+        try {
+            timer.schedule(new TimerTask() {
+                @Override
+                public void run() {
+                }
+            }, 1);
+            out.append("scheduled");
+        } catch (IllegalStateException e) {
+            out.append("cancelled");
+        }
+        return out + " " + ticks[0];
     }
 
     /** 스레드의 이름과 상태, 두 번 시작하기. */

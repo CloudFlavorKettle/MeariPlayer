@@ -120,6 +120,279 @@ public final class Host {
     /** 글자 배열 리소스를 가리키는 XML 속성의 글자들. 없으면 null. */
     public static native String[] attrArray(android.util.AttributeSet attributes, String name);
 
+    /** XML 속성이 가리키는 리소스의 번호. 리소스를 가리키지 않으면 0. */
+    public static native int attrResource(android.util.AttributeSet attributes, String name);
+
+    /** 뷰에 부모에게 바라는 크기가 정해져 있는가 (XML이나 코드로). */
+    public static native boolean hasLayout(android.view.View view);
+
+    /** 파일로 된 리소스(그림, XML)의 APK 안 경로. 파일이 아니면 null. */
+    public static native String resourcePath(int id);
+
+    /** APK 안의 파일 내용. 없으면 null. */
+    public static native byte[] apkFile(String path);
+
+    /** APK 안 폴더에 든 이름들. */
+    public static native String[] apkList(String folder);
+
+    /** 그 파일이 맞춰진 화면 밀도 (dpi). 상관없으면 0. */
+    public static native int resourceDensity(int id);
+
+    /**
+     * 그림 파일(PNG)의 내용을 Bitmap으로. density가 기준(160)보다 높으면 그만큼 줄인다.
+     * 읽을 수 없으면 null.
+     */
+    public static native android.graphics.Bitmap decodeScaled(byte[] data, int density);
+
+    public static android.graphics.Bitmap decodeImage(byte[] data) {
+        return decodeScaled(data, 0);
+    }
+
+    public static native String packageName();
+
+    /** 매니페스트에 적힌 앱의 판 이름과 번호. */
+    public static native String versionName();
+
+    public static native int versionCode();
+
+    /** 색 리소스의 값. 색이 아니면 null. */
+    public static native Integer resourceColor(int id);
+
+    /** 리소스 번호가 가리키는 그림 파일을 읽는다 (같은 그림은 한 번만). 없으면 null. */
+    public static android.graphics.Bitmap bitmap(int id) {
+        android.graphics.Bitmap bitmap = BITMAPS.get(id);
+        if (bitmap == null) {
+            String path = resourcePath(id);
+            byte[] bytes = path == null ? null : apkFile(path);
+            bitmap = bytes == null ? null : decodeScaled(bytes, resourceDensity(id));
+            if (bitmap != null) {
+                BITMAPS.put(id, bitmap);
+            }
+        }
+        return bitmap;
+    }
+
+    /** res/raw 등 파일로 된 리소스의 내용. */
+    public static java.io.InputStream openRaw(int id) {
+        String path = resourcePath(id);
+        byte[] bytes = path == null ? null : apkFile(path);
+        if (bytes == null) {
+            throw new android.content.res.Resources.NotFoundException(
+                    "Resource ID #0x" + Integer.toHexString(id));
+        }
+        return new java.io.ByteArrayInputStream(bytes);
+    }
+
+    public static String format(String format, Object[] args) {
+        return String.format(format, args);
+    }
+
+    public static Object service(android.content.Context context, String name) {
+        if ("layout_inflater".equals(name)) {
+            return android.view.LayoutInflater.from(context);
+        }
+        if ("clipboard".equals(name)) {
+            return new android.content.ClipboardManager();
+        }
+        if ("vibrator".equals(name)) {
+            return new android.os.Vibrator();
+        }
+        return null;
+    }
+
+    public static android.content.res.ColorStateList colors(int color) {
+        return android.content.res.ColorStateList.valueOf(color);
+    }
+
+    /** 이 컴퓨터의 클립보드에 든 글자. 없으면 null. */
+    public static native String clipboard();
+
+    public static native void setClipboard(String text);
+
+    /** 화면(Activity)에 달아 둔 옵션 메뉴. */
+    public static native Object activityMenu(android.app.Activity activity);
+
+    public static native void setActivityMenu(android.app.Activity activity, Object menu);
+
+    /** 메뉴 XML(R.menu.*)의 항목들을 메뉴에 넣는다. */
+    public static native void inflateMenu(
+            android.content.Context context, int menu, android.view.Menu into);
+
+    /** XML로 된 그릴 것(도형, 상태별 묶음, 겹친 장들)을 만든다. 모르는 종류면 null. */
+    public static native android.graphics.drawable.Drawable drawableXml(
+            android.content.Context context, int id);
+
+    private static final java.util.HashMap<Integer, android.graphics.Bitmap> BITMAPS =
+            new java.util.HashMap<Integer, android.graphics.Bitmap>();
+
+    /** 리소스 번호로 그릴 것을 만든다: 그림 파일, XML, 색. 만들 수 없으면 null. */
+    public static android.graphics.drawable.Drawable drawable(
+            android.content.Context context, int id) {
+        if ((id >>> 24) == 0x01) {
+            notice("안드로이드 자체의 그림 (번호 0x" + Integer.toHexString(id) + ")");
+            return null;
+        }
+        String path = resourcePath(id);
+        if (path == null) {
+            Integer color = resourceColor(id);
+            return color == null ? null : new android.graphics.drawable.ColorDrawable(color);
+        }
+        if (path.endsWith(".xml")) {
+            return drawableXml(context, id);
+        }
+        android.graphics.Bitmap bitmap = bitmap(id);
+        if (bitmap == null) {
+            notice("읽을 수 없는 그림 " + path);
+            return null;
+        }
+        return new android.graphics.drawable.BitmapDrawable(bitmap);
+    }
+
+    public static android.graphics.drawable.Drawable colorDrawable(int color) {
+        return new android.graphics.drawable.ColorDrawable(color);
+    }
+
+    /** XML의 <shape>로 도형을 만든다. gradient가 null이 아니면 색의 흐름으로 칠한다. */
+    public static android.graphics.drawable.Drawable makeShape(int shape, boolean solid,
+            int color, int[] gradient, int angle, float radius, int strokeWidth,
+            int strokeColor, int width, int height) {
+        android.graphics.drawable.GradientDrawable made =
+                new android.graphics.drawable.GradientDrawable();
+        made.setShape(shape);
+        if (gradient != null) {
+            made.setColors(gradient);
+            int turn = ((angle % 360) + 360) % 360;
+            made.setOrientation(turn < 45 || turn >= 315
+                    ? android.graphics.drawable.GradientDrawable.Orientation.LEFT_RIGHT
+                    : turn < 135
+                            ? android.graphics.drawable.GradientDrawable.Orientation.BOTTOM_TOP
+                            : turn < 225
+                                    ? android.graphics.drawable.GradientDrawable.Orientation.RIGHT_LEFT
+                                    : android.graphics.drawable.GradientDrawable.Orientation.TOP_BOTTOM);
+        } else if (solid) {
+            made.setColor(color);
+        }
+        made.setCornerRadius(radius);
+        if (strokeWidth > 0) {
+            made.setStroke(strokeWidth, strokeColor);
+        }
+        made.setSize(width, height);
+        return made;
+    }
+
+    /** 뷰의 바탕을 뷰 크기의 그림에 그린다 (런타임이 그리기 전에 부른다). */
+    public static void drawBackdrop(android.graphics.drawable.Drawable drawable,
+            android.graphics.Canvas canvas, int width, int height) {
+        drawable.setBounds(0, 0, width, height);
+        drawable.draw(canvas);
+    }
+
+    /** 뷰가 부모에게 바라는 것을 담은 객체를 만든다. kind 1: LinearLayout, 2: RelativeLayout. */
+    public static android.view.ViewGroup.LayoutParams newLayoutParams(int kind, int width,
+            int height, float weight, int gravity, int[] margins, int[] rules) {
+        android.view.ViewGroup.MarginLayoutParams made;
+        if (kind == 1) {
+            android.widget.LinearLayout.LayoutParams linear =
+                    new android.widget.LinearLayout.LayoutParams(width, height, weight);
+            linear.gravity = gravity == 0 ? -1 : gravity;
+            made = linear;
+        } else if (kind == 2) {
+            android.widget.RelativeLayout.LayoutParams relative =
+                    new android.widget.RelativeLayout.LayoutParams(width, height);
+            for (int i = 0; i < rules.length; i++) {
+                if (rules[i] != 0) {
+                    relative.addRule(i, rules[i]);
+                }
+            }
+            made = relative;
+        } else {
+            made = new android.widget.FrameLayout.LayoutParams(width, height,
+                    gravity == 0 ? -1 : gravity);
+        }
+        made.setMargins(margins[0], margins[1], margins[2], margins[3]);
+        return made;
+    }
+
+    /**
+     * 목록의 항목 하나를 만든다. 안드로이드 자체의 화면(android.R.layout.simple_list_item_1
+     * 등)은 메아리에 없어서 비슷한 모습으로 직접 만든다.
+     */
+    public static android.view.View inflateRow(android.content.Context context, int layout) {
+        if ((layout >>> 24) != 0x01) {
+            return inflate(context, layout);
+        }
+        boolean choice = layout == 0x0109000f || layout == 0x01090010 || layout == 0x01090005
+                || layout == 0x01090012 || layout == 0x01090013;
+        if (layout == 0x01090004) {
+            android.widget.LinearLayout two = new android.widget.LinearLayout(context);
+            two.setOrientation(android.widget.LinearLayout.VERTICAL);
+            two.setPadding(12, 8, 12, 8);
+            android.widget.TextView first = new android.widget.TextView(context);
+            first.setId(0x01020014);
+            android.widget.TextView second = new android.widget.TextView(context);
+            second.setId(0x01020015);
+            second.setTextSize(14);
+            second.setTextColor(dimTextColor());
+            two.addView(first);
+            two.addView(second);
+            return two;
+        }
+        android.widget.TextView row;
+        if (choice) {
+            android.widget.CheckedTextView checked = new android.widget.CheckedTextView(context);
+            checked.setRound(layout == 0x0109000f || layout == 0x01090012);
+            row = checked;
+        } else {
+            row = new android.widget.TextView(context);
+        }
+        row.setId(0x01020014);
+        boolean small = layout == 0x01090008;
+        row.setPadding(small ? 6 : 12, small ? 8 : 12, choice ? 40 : 12, small ? 8 : 12);
+        row.setGravity(0x13);
+        return row;
+    }
+
+    /** 켜짐·꺼짐 표시를 그린다: 네모(체크박스)나 동그라미(라디오 버튼). */
+    public static void drawMark(android.graphics.Canvas canvas, float left, float top,
+            float size, boolean checked, boolean round, boolean enabled) {
+        android.graphics.Paint paint =
+                new android.graphics.Paint(android.graphics.Paint.ANTI_ALIAS_FLAG);
+        int on = enabled ? accentColor() : dimTextColor();
+        paint.setColor(checked ? on : dimTextColor());
+        float middleX = left + size / 2;
+        float middleY = top + size / 2;
+        if (round) {
+            paint.setStyle(android.graphics.Paint.Style.STROKE);
+            paint.setStrokeWidth(2);
+            canvas.drawCircle(middleX, middleY, size / 2 - 1, paint);
+            if (checked) {
+                paint.setStyle(android.graphics.Paint.Style.FILL);
+                canvas.drawCircle(middleX, middleY, size / 4, paint);
+            }
+            return;
+        }
+        if (!checked) {
+            paint.setStyle(android.graphics.Paint.Style.STROKE);
+            paint.setStrokeWidth(2);
+            canvas.drawRect(left + 1, top + 1, left + size - 1, top + size - 1, paint);
+            return;
+        }
+        paint.setStyle(android.graphics.Paint.Style.FILL);
+        canvas.drawRect(left, top, left + size, top + size, paint);
+        paint.setColor(panelColor());
+        paint.setStyle(android.graphics.Paint.Style.STROKE);
+        paint.setStrokeWidth(2.5f);
+        canvas.drawLine(left + size * 0.22f, top + size * 0.52f,
+                left + size * 0.42f, top + size * 0.72f, paint);
+        canvas.drawLine(left + size * 0.42f, top + size * 0.72f,
+                left + size * 0.80f, top + size * 0.30f, paint);
+    }
+
+    /** 버튼 바탕의 색. */
+    public static int buttonColor() {
+        return darkTheme() ? 0xFF5A5A5A : 0xFFE0E0E0;
+    }
+
     /** 대화 상자와 설정 화면의 판 색. */
     public static int panelColor() {
         return darkTheme() ? 0xFF424242 : 0xFFFFFFFF;

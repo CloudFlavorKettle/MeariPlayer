@@ -195,7 +195,24 @@ impl Native {
                     slot: _,
                     click_method: _,
                     clickable: _,
+                    tag,
+                    keyed_tags,
+                    min_size: _,
+                    backdrop,
+                    backdrop_picture: _,
+                    on_long_click,
+                    on_key,
+                    layout_object,
+                    click_hook: _,
                 } = &**view;
+                maybe(tag);
+                maybe(backdrop);
+                maybe(on_long_click);
+                maybe(on_key);
+                maybe(layout_object);
+                for (_, tagged) in keyed_tags {
+                    maybe(&Some(*tagged));
+                }
                 maybe(on_click);
                 maybe(context);
                 maybe(on_touch);
@@ -249,11 +266,13 @@ impl Native {
                     result_data,
                     saved_focus,
                     back_pressed: _,
+                    menu,
                     dialogs,
                 } = activity;
                 for (_id, dialog) in dialogs {
                     maybe(&Some(*dialog));
                 }
+                maybe(menu);
                 maybe(content);
                 maybe(window);
                 maybe(intent);

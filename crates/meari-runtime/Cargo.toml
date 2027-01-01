@@ -9,3 +9,4 @@ repository.workspace = true
 [dependencies]
 meari-apk.workspace = true
 meari-dex.workspace = true
+png = "0.17"

@@ -26,6 +26,8 @@ pub struct Manifest {
     pub application_label: Option<Value>,
     /// `<application android:theme>`. 보통 스타일 리소스를 가리킨다.
     pub application_theme: Option<Value>,
+    /// 앱 전체에 하나 있는 객체의 클래스 (`<application android:name>`). 완전한 이름.
+    pub application_class: Option<String>,
     pub activities: Vec<Activity>,
 }
 
@@ -99,6 +101,10 @@ impl Manifest {
             application_theme: application
                 .and_then(|app| app.android_attr(ATTR_THEME, "theme"))
                 .cloned(),
+            application_class: application
+                .and_then(|app| app.android_attr(ATTR_NAME, "name"))
+                .and_then(Value::as_str)
+                .map(|name| resolve_class_name(&package, name)),
             activities,
             package,
         })

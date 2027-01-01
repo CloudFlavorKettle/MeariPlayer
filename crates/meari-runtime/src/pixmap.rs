@@ -167,6 +167,23 @@ impl Pixmap {
         })
     }
 
+    /// 이미 만들어진 점들로 그림을 만든다. 점은 비치는 정도가 미리 곱해진 것이어야 한다.
+    /// 크기와 점의 수가 맞지 않으면 `None`.
+    pub fn from_pixels(width: i32, height: i32, pixels: Vec<u32>) -> Option<Pixmap> {
+        let count = usize::try_from(width)
+            .ok()?
+            .checked_mul(usize::try_from(height).ok()?)?;
+        if width <= 0 || height <= 0 || pixels.len() != count {
+            return None;
+        }
+        Some(Pixmap {
+            width,
+            height,
+            pixels,
+            texts: Vec::new(),
+        })
+    }
+
     pub fn width(&self) -> i32 {
         self.width
     }

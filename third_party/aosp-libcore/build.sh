@@ -9,6 +9,9 @@
 # 직접 쓴 부품에는 안드로이드 부품(android.*)도 있다. 이들은 런타임이 Rust로 구현한
 # 클래스(View 등)를 참조하므로, 컴파일할 때만 android.jar에서 그 모양을 읽는다.
 #
+# crates/meari-runtime/core/nested/에는 Rust로 구현한 클래스의 안쪽 클래스들이 있다
+# (ViewGroup.LayoutParams 등). 바깥 클래스는 껍데기라서 core.dex에 들어가지 않는다.
+#
 # 필요한 것: JDK, R8/D8 jar, libcore 소스 (README.md 참고), android.jar (API 23)
 # 사용법: R8_JAR=/path/r8lib.jar LIBCORE_SRC=/path/libcore [ANDROID_JAR=/path/android.jar] ./build.sh
 set -euo pipefail
@@ -55,6 +58,19 @@ while read -r file; do
     find "$(dirname "$base")" -maxdepth 1 \( -name "$(basename "$base").class" \
         -o -name "$(basename "$base")\$*.class" \) >> "$work/classes.txt"
 done < "$work/files.txt"
+
+# 런타임이 Rust로 구현한 클래스(View 등)의 안쪽 클래스들(LayoutParams, 리스너 인터페이스).
+# 바깥 클래스는 컴파일을 위한 껍데기라서 넣지 않고, 이름에 $가 든 클래스만 넣는다.
+nested="$here/../../crates/meari-runtime/core/nested"
+mkdir -p "$work/nested"
+if ! javac -nowarn -Xlint:none -encoding UTF-8 -source 8 -target 8 \
+    -bootclasspath "$work/empty" -cp "$work/classes:$android_jar" \
+    -sourcepath "$nested" -Xprefer:source -implicit:none -d "$work/nested" \
+    $(find "$nested" -name '*.java' | sort) > "$work/javac.log" 2>&1; then
+    grep -v -e '^warning:' -e '^Note:' "$work/javac.log" >&2
+    exit 1
+fi
+find "$work/nested" -name '*$*.class' | sort >> "$work/classes.txt"
 
 java -cp "$R8_JAR" com.android.tools.r8.D8 --release --min-api 23 --no-desugaring \
     --output "$work/dex" @"$work/classes.txt"

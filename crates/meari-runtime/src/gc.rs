@@ -81,6 +81,9 @@ impl Runtime {
         if let Some(view) = self.focused_view {
             visit(view);
         }
+        if let Some(application) = self.application {
+            visit(application);
+        }
         self.activities.iter().for_each(|object| visit(*object));
         for (intent, _) in &self.activity_requests {
             visit(*intent);

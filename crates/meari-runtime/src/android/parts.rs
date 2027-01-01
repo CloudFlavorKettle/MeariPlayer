@@ -1,0 +1,1514 @@
+//! 자바로 쓴 안드로이드 부품이 런타임에 묻는 것들: 앱 안의 파일과 그림, XML로 된 그릴 것
+//! (도형, 상태별 묶음, 겹친 장들), 메뉴 XML, 값 묶음(`TypedArray`), 클립보드.
+
+use std::cell::RefCell;
+use std::rc::Rc;
+
+use meari_apk::axml::{Attribute, Element, Value as XmlValue};
+use meari_apk::ResValue;
+
+use super::inflate::{color_of, pixels_of, read_xml, value_of};
+use crate::java::NULL_POINTER_EXCEPTION;
+use crate::native::{int, reference};
+use crate::pixmap::Pixmap;
+use crate::{ArrayData, ErrorKind, Native, NativeClass, ObjRef, Result, Runtime, Value};
+
+const HOST: &str = "Ldev/meari/android/Host;";
+const DRAWABLE: &str = "Landroid/graphics/drawable/Drawable;";
+
+/// XML이 이보다 깊게 중첩되면 오류로 멈춘다 (Rust 스택 보호).
+const MAX_DEPTH: usize = 32;
+
+/// 화면 밀도의 기준 (mdpi). 메아리는 1dp를 1픽셀로 본다.
+const BASE_DENSITY: u32 = 160;
+/// 밀도와 상관없는 그림(`drawable-nodpi`)의 밀도 값.
+const DENSITY_NONE: u16 = 0xFFFF;
+/// 어느 밀도에나 쓰는 것(`drawable-anydpi`. 보통 벡터 XML)의 밀도 값.
+const DENSITY_ANY: u16 = 0xFFFE;
+
+// `android.R.attr`의 번호들. 이름이 없는 파일에서만 쓴다.
+const ATTR_ICON: u32 = 0x0101_0002;
+const ATTR_ENABLED: u32 = 0x0101_000e;
+const ATTR_ID: u32 = 0x0101_00d0;
+const ATTR_CHECKED: u32 = 0x0101_0106;
+const ATTR_SRC: u32 = 0x0101_0119;
+const ATTR_HEIGHT: u32 = 0x0101_0155;
+const ATTR_WIDTH: u32 = 0x0101_0159;
+const ATTR_VISIBLE: u32 = 0x0101_0194;
+const ATTR_DRAWABLE: u32 = 0x0101_0199;
+const ATTR_SHAPE: u32 = 0x0101_019b;
+const ATTR_START_COLOR: u32 = 0x0101_019d;
+const ATTR_END_COLOR: u32 = 0x0101_019e;
+const ATTR_ANGLE: u32 = 0x0101_01a0;
+const ATTR_COLOR: u32 = 0x0101_01a5;
+const ATTR_RADIUS: u32 = 0x0101_01a8;
+const ATTR_LEFT: u32 = 0x0101_01ad;
+const ATTR_CHECKABLE_BEHAVIOR: u32 = 0x0101_01e0;
+const ATTR_TITLE: u32 = 0x0101_01e1;
+const ATTR_CHECKABLE: u32 = 0x0101_01e5;
+const ATTR_ORDER_IN_CATEGORY: u32 = 0x0101_01ea;
+
+/// 클립보드. 창을 가진 쪽(플레이어)이 이 컴퓨터의 클립보드와 잇는다.
+pub trait Clipboard {
+    /// 클립보드에 든 글자. 글자가 없으면 `None`.
+    fn text(&mut self) -> Option<String>;
+    fn set_text(&mut self, text: &str);
+}
+
+/// 이 프로그램 안에서만 기억하는 클립보드 (창 없이 돌 때와 테스트에서 쓴다).
+#[derive(Default)]
+pub struct MemoryClipboard(Option<String>);
+
+impl Clipboard for MemoryClipboard {
+    fn text(&mut self) -> Option<String> {
+        self.0.clone()
+    }
+
+    fn set_text(&mut self, text: &str) {
+        self.0 = Some(text.to_string());
+    }
+}
+
+fn text_argument(runtime: &Runtime, args: &[Value], index: usize) -> Option<String> {
+    reference(args, index).and_then(|text| runtime.string_value(text))
+}
+
+fn string_or_null(runtime: &mut Runtime, text: Option<String>) -> Result<Option<Value>> {
+    Ok(Some(match text {
+        Some(text) => runtime.new_string(&text)?.into(),
+        None => Value::NULL,
+    }))
+}
+
+/// 요소의 속성을 이름으로 찾는다. 이름이 비어 있는 파일이면 번호로 찾는다.
+fn attribute<'a>(element: &'a Element, name: &str, id: u32) -> Option<&'a Attribute> {
+    element.attributes.iter().find(|attribute| {
+        attribute.name == name || (attribute.name.is_empty() && attribute.resource_id == Some(id))
+    })
+}
+
+fn attribute_value(runtime: &Runtime, element: &Element, name: &str, id: u32) -> Option<ResValue> {
+    value_of(runtime, &attribute(element, name, id)?.value)
+}
+
+fn attribute_int(runtime: &Runtime, element: &Element, name: &str, id: u32) -> Option<i32> {
+    match attribute_value(runtime, element, name, id)? {
+        ResValue::Int(number) => Some(number),
+        ResValue::Float(number) => Some(number as i32),
+        _ => None,
+    }
+}
+
+fn attribute_bool(runtime: &Runtime, element: &Element, name: &str, id: u32) -> Option<bool> {
+    match attribute_value(runtime, element, name, id)? {
+        ResValue::Bool(flag) => Some(flag),
+        _ => None,
+    }
+}
+
+fn attribute_color(runtime: &Runtime, element: &Element, name: &str, id: u32) -> Option<u32> {
+    color_of(&attribute_value(runtime, element, name, id)?)
+}
+
+fn attribute_pixels(runtime: &Runtime, element: &Element, name: &str, id: u32) -> Option<i32> {
+    pixels_of(&attribute_value(runtime, element, name, id)?)
+}
+
+/// 파일로 된 리소스(그림, XML)의 APK 안 경로와 그 파일이 맞춰진 화면 밀도.
+///
+/// 밀도별로 여러 장이 있으면 기준 밀도(160) 이상에서 가장 가까운 것을 고른다: 큰 그림을
+/// 줄이는 편이 작은 그림을 늘이는 것보다 낫다. 벡터 XML(anydpi)은 그릴 수 없어서 맨 뒤다.
+pub(crate) fn resource_file(runtime: &Runtime, id: u32) -> Option<(String, u16)> {
+    let resources = runtime.resources();
+    let mut id = id;
+    for _ in 0..8 {
+        if resources.name(id)?.0 == "string" {
+            return None;
+        }
+        let variants = resources.variants(id);
+        let plain = || {
+            variants
+                .iter()
+                .filter(|(config, _)| config.language.is_empty())
+        };
+        let (config, value) = variants
+            .iter()
+            .find(|(config, _)| config.is_default)
+            .or_else(|| {
+                plain()
+                    .filter(|(config, _)| {
+                        u32::from(config.density) >= BASE_DENSITY && config.density < DENSITY_ANY
+                    })
+                    .min_by_key(|(config, _)| config.density)
+            })
+            .or_else(|| plain().find(|(config, _)| config.density == DENSITY_NONE))
+            .or_else(|| {
+                plain()
+                    .filter(|(config, _)| config.density < DENSITY_ANY)
+                    .max_by_key(|(config, _)| config.density)
+            })
+            .or(variants.first())?;
+        match value {
+            ResValue::String(path) => return Some((path.clone(), config.density)),
+            ResValue::Reference(next) => id = *next,
+            _ => return None,
+        }
+    }
+    None
+}
+
+/// PNG 파일의 내용을 그림으로. `density`가 기준보다 높으면 그만큼 줄인다.
+/// 읽을 수 없으면 `None`.
+pub(crate) fn decode_image(data: &[u8], density: u16) -> Option<Pixmap> {
+    let mut decoder = png::Decoder::new(data);
+    decoder.set_transformations(png::Transformations::EXPAND | png::Transformations::STRIP_16);
+    let mut reader = decoder.read_info().ok()?;
+    let mut buffer = vec![0; reader.output_buffer_size()];
+    let info = reader.next_frame(&mut buffer).ok()?;
+    let (width, height) = (info.width as usize, info.height as usize);
+    if width == 0 || height == 0 || width > 16_384 || height > 16_384 {
+        return None;
+    }
+    let channels = info.color_type.samples();
+    let bytes = buffer.get(..width * height * channels)?;
+    let pixels: Vec<u32> = bytes
+        .chunks_exact(channels)
+        .map(|pixel| {
+            let (r, g, b, a) = match *pixel {
+                [gray] => (gray, gray, gray, 255),
+                [gray, alpha] => (gray, gray, gray, alpha),
+                [r, g, b] => (r, g, b, 255),
+                [r, g, b, a] => (r, g, b, a),
+                _ => (0, 0, 0, 0),
+            };
+            crate::pixmap::premultiply(
+                u32::from(a) << 24 | u32::from(r) << 16 | u32::from(g) << 8 | u32::from(b),
+            )
+        })
+        .collect();
+    let density = u32::from(density);
+    if density <= BASE_DENSITY || density >= u32::from(DENSITY_ANY) {
+        return Pixmap::from_pixels(width as i32, height as i32, pixels);
+    }
+    // 줄인다: 줄어든 그림의 점 하나는 원래 그림에서 그 자리에 해당하는 점들의 평균이다.
+    let scale =
+        |size: usize| ((size as u32 * BASE_DENSITY + density / 2) / density).max(1) as usize;
+    let (small_w, small_h) = (scale(width), scale(height));
+    let mut small = Vec::with_capacity(small_w * small_h);
+    for y in 0..small_h {
+        let (top, bottom) = (
+            y * height / small_h,
+            ((y + 1) * height / small_h).max(y * height / small_h + 1),
+        );
+        for x in 0..small_w {
+            let (left, right) = (
+                x * width / small_w,
+                ((x + 1) * width / small_w).max(x * width / small_w + 1),
+            );
+            let mut sum = [0u32; 4];
+            for row in top..bottom.min(height) {
+                for pixel in &pixels[row * width + left..row * width + right.min(width)] {
+                    for (at, total) in sum.iter_mut().enumerate() {
+                        *total += (pixel >> (at * 8)) & 0xFF;
+                    }
+                }
+            }
+            let count = ((bottom.min(height) - top) * (right.min(width) - left)).max(1) as u32;
+            small.push(
+                sum.iter()
+                    .enumerate()
+                    .map(|(at, total)| ((total + count / 2) / count) << (at * 8))
+                    .sum(),
+            );
+        }
+    }
+    Pixmap::from_pixels(small_w as i32, small_h as i32, small)
+}
+
+/// 그림을 쥔 `Bitmap` 객체를 만든다.
+fn new_bitmap(runtime: &mut Runtime, pixmap: Pixmap) -> Result<ObjRef> {
+    let class = runtime.find_class("Landroid/graphics/Bitmap;")?;
+    let bitmap = runtime.new_object(class)?;
+    runtime.object_mut(bitmap).native = Native::Pixmap(Rc::new(RefCell::new(pixmap)));
+    Ok(bitmap)
+}
+
+/// 값을 자바 객체로: 글자는 String, 정수·색·참거짓은 Integer, 실수와 크기(픽셀)는 Float.
+fn boxed(runtime: &mut Runtime, value: &ResValue) -> Result<Option<ObjRef>> {
+    let integer = |runtime: &mut Runtime, number: i32| {
+        runtime.call(
+            "Ljava/lang/Integer;",
+            "valueOf(I)Ljava/lang/Integer;",
+            &[Value::Int(number)],
+        )
+    };
+    let real = |runtime: &mut Runtime, number: f32| {
+        runtime.call(
+            "Ljava/lang/Float;",
+            "valueOf(F)Ljava/lang/Float;",
+            &[Value::Float(number)],
+        )
+    };
+    let made = match value {
+        ResValue::String(text) => return Ok(Some(runtime.new_string(text)?)),
+        ResValue::Int(number) => integer(runtime, *number)?,
+        ResValue::Bool(flag) => integer(runtime, *flag as i32)?,
+        ResValue::Color(color) => integer(runtime, *color as i32)?,
+        ResValue::Float(number) => real(runtime, *number)?,
+        ResValue::Dimension { .. } => match pixels_of(value) {
+            Some(px) => real(runtime, px as f32)?,
+            None => None,
+        },
+        _ => None,
+    };
+    Ok(match made {
+        Some(Value::Ref(object)) => object,
+        _ => None,
+    })
+}
+
+/// 값들과, 값이 가리키던 리소스 번호들로 `TypedArray`를 만든다.
+fn typed_array(
+    runtime: &mut Runtime,
+    context: Option<ObjRef>,
+    items: &[(Option<ResValue>, u32)],
+) -> Result<Option<Value>> {
+    let objects = runtime.find_class("[Ljava/lang/Object;")?;
+    let values = runtime.new_array(objects, items.len() as i32)?;
+    let ints = runtime.find_class("[I")?;
+    let references = runtime.new_array(ints, items.len() as i32)?;
+    for (at, (value, id)) in items.iter().enumerate() {
+        let object = match value {
+            Some(value) => boxed(runtime, value)?,
+            None => None,
+        };
+        if let Some(ArrayData::Ref(slots)) = runtime.array_mut(values) {
+            slots[at] = object;
+        }
+        if let Some(ArrayData::Int(slots)) = runtime.array_mut(references) {
+            slots[at] = *id as i32;
+        }
+    }
+    let class = "Landroid/content/res/TypedArray;";
+    let id = runtime.find_class(class)?;
+    let array = runtime.new_object(id)?;
+    runtime.call(
+        class,
+        "<init>(Landroid/content/Context;[Ljava/lang/Object;[I)V",
+        &[
+            array.into(),
+            Value::Ref(context),
+            values.into(),
+            references.into(),
+        ],
+    )?;
+    Ok(Some(array.into()))
+}
+
+/// XML이나 묶음에 적힌 값 하나를 (값, 가리키던 리소스 번호)로.
+fn entry(runtime: &Runtime, value: &ResValue) -> (Option<ResValue>, u32) {
+    match value {
+        ResValue::Reference(id) => (runtime.resources().resolve(*id).cloned(), *id),
+        other => (Some(other.clone()), 0),
+    }
+}
+
+/// `Resources.obtainTypedArray`: 배열 리소스의 값들.
+pub(crate) fn resource_array(runtime: &mut Runtime, id: i32) -> Result<Option<Value>> {
+    let resources = runtime.resources();
+    let items: Vec<_> = match resources.get(id as u32) {
+        Some(ResValue::Bag { items, .. }) => items
+            .iter()
+            .map(|(_, value)| entry(runtime, value))
+            .collect(),
+        Some(_) => return Err(super::wrong_resource(runtime, id, "배열")),
+        None => {
+            let message = format!("Resource ID #0x{:x}", id as u32);
+            return Err(runtime.throw(super::RESOURCES_NOT_FOUND, &message));
+        }
+    };
+    typed_array(runtime, None, &items)
+}
+
+/// `Context.obtainStyledAttributes`: 화면 XML의 속성들(없으면 스타일 리소스) 가운데
+/// `wanted`(속성 번호들)에 해당하는 값들을 그 순서대로.
+pub(crate) fn styled_attributes(
+    runtime: &mut Runtime,
+    context: Option<ObjRef>,
+    attributes: Option<ObjRef>,
+    style: u32,
+    wanted: Option<ObjRef>,
+) -> Result<Option<Value>> {
+    let wanted: Vec<u32> = match wanted.and_then(|wanted| runtime.array(wanted)) {
+        Some(ArrayData::Int(ids)) => ids.iter().map(|id| *id as u32).collect(),
+        _ => Vec::new(),
+    };
+    let from_xml: Option<Rc<Vec<Attribute>>> = match attributes {
+        Some(attributes) => match &runtime.object(attributes).native {
+            Native::Attributes(list) => Some(list.clone()),
+            _ => None,
+        },
+        None => None,
+    };
+    let resources = runtime.resources();
+    let from_style = match resources.get(style) {
+        Some(ResValue::Bag { items, .. }) => Some(items),
+        _ => None,
+    };
+    let items: Vec<_> = wanted
+        .iter()
+        .map(|id| {
+            let in_xml = from_xml
+                .iter()
+                .flat_map(|list| list.iter())
+                .find(|attribute| attribute.resource_id == Some(*id));
+            if let Some(attribute) = in_xml {
+                return match &attribute.value {
+                    XmlValue::Reference(target) => {
+                        (runtime.resources().resolve(*target).cloned(), *target)
+                    }
+                    value => (value_of(runtime, value), 0),
+                };
+            }
+            match from_style.and_then(|items| items.iter().find(|(key, _)| key == id)) {
+                Some((_, value)) => entry(runtime, value),
+                None => (None, 0),
+            }
+        })
+        .collect();
+    typed_array(runtime, context, &items)
+}
+
+/// 리소스 번호로 그릴 것을 만든다 (자바의 `Host.drawable`).
+fn drawable(runtime: &mut Runtime, context: Option<ObjRef>, id: u32) -> Result<Option<ObjRef>> {
+    let made = runtime.call(
+        HOST,
+        "drawable(Landroid/content/Context;I)Landroid/graphics/drawable/Drawable;",
+        &[Value::Ref(context), Value::Int(id as i32)],
+    )?;
+    Ok(match made {
+        Some(Value::Ref(object)) => object,
+        _ => None,
+    })
+}
+
+/// 속성이나 자식 요소로 적힌 "그릴 것" 하나: `android:drawable`이 가리키는 리소스나 색,
+/// 없으면 첫 자식 요소.
+fn item_drawable(
+    runtime: &mut Runtime,
+    context: Option<ObjRef>,
+    item: &Element,
+    depth: usize,
+) -> Result<Option<ObjRef>> {
+    if let Some(attribute) = attribute(item, "drawable", ATTR_DRAWABLE) {
+        if let XmlValue::Reference(id) = attribute.value {
+            return drawable(runtime, context, id);
+        }
+        if let Some(color) = value_of(runtime, &attribute.value)
+            .as_ref()
+            .and_then(color_of)
+        {
+            return color_drawable(runtime, color);
+        }
+    }
+    match item.children.first() {
+        Some(child) => drawable_element(runtime, context, child, depth + 1),
+        None => Ok(None),
+    }
+}
+
+fn color_drawable(runtime: &mut Runtime, color: u32) -> Result<Option<ObjRef>> {
+    let made = runtime.call(
+        HOST,
+        "colorDrawable(I)Landroid/graphics/drawable/Drawable;",
+        &[Value::Int(color as i32)],
+    )?;
+    Ok(match made {
+        Some(Value::Ref(object)) => object,
+        _ => None,
+    })
+}
+
+fn new_object(
+    runtime: &mut Runtime,
+    class: &str,
+    constructor: &str,
+    args: &[Value],
+) -> Result<ObjRef> {
+    let id = runtime.find_class(class)?;
+    let object = runtime.new_object(id)?;
+    let mut all = vec![Value::from(object)];
+    all.extend_from_slice(args);
+    runtime.call(class, &format!("<init>{constructor}"), &all)?;
+    Ok(object)
+}
+
+fn int_array(runtime: &mut Runtime, values: &[i32]) -> Result<ObjRef> {
+    let class = runtime.find_class("[I")?;
+    let array = runtime.new_array(class, values.len() as i32)?;
+    if let Some(ArrayData::Int(slots)) = runtime.array_mut(array) {
+        slots.copy_from_slice(values);
+    }
+    Ok(array)
+}
+
+/// XML 요소 하나로 그릴 것을 만든다. 모르는 종류면 이름을 적어 두고 `None`.
+fn drawable_element(
+    runtime: &mut Runtime,
+    context: Option<ObjRef>,
+    element: &Element,
+    depth: usize,
+) -> Result<Option<ObjRef>> {
+    if depth > MAX_DEPTH {
+        return Err(
+            ErrorKind::Unsupported("XML 그림의 요소가 너무 깊게 중첩되어 있습니다".into()).into(),
+        );
+    }
+    match element.name.as_str() {
+        "shape" => {
+            let shape = attribute_int(runtime, element, "shape", ATTR_SHAPE).unwrap_or(0);
+            let child = |name: &str| element.children.iter().find(|child| child.name == name);
+            let solid = child("solid")
+                .and_then(|solid| attribute_color(runtime, solid, "color", ATTR_COLOR));
+            let gradient = child("gradient").and_then(|gradient| {
+                let start = attribute_color(runtime, gradient, "startColor", ATTR_START_COLOR)?;
+                let end = attribute_color(runtime, gradient, "endColor", ATTR_END_COLOR)?;
+                let mut colors = vec![start as i32];
+                if let Some(center) = attribute_color(runtime, gradient, "centerColor", 0) {
+                    colors.push(center as i32);
+                }
+                colors.push(end as i32);
+                let angle = attribute_int(runtime, gradient, "angle", ATTR_ANGLE).unwrap_or(0);
+                Some((colors, angle))
+            });
+            let radius = child("corners")
+                .and_then(|corners| attribute_pixels(runtime, corners, "radius", ATTR_RADIUS))
+                .unwrap_or(0);
+            let stroke = child("stroke").map(|stroke| {
+                (
+                    attribute_pixels(runtime, stroke, "width", ATTR_WIDTH).unwrap_or(0),
+                    attribute_color(runtime, stroke, "color", ATTR_COLOR).unwrap_or(0),
+                )
+            });
+            let size = child("size").map(|size| {
+                (
+                    attribute_pixels(runtime, size, "width", ATTR_WIDTH).unwrap_or(-1),
+                    attribute_pixels(runtime, size, "height", ATTR_HEIGHT).unwrap_or(-1),
+                )
+            });
+            let (colors, angle) = match gradient {
+                Some((colors, angle)) => (Value::from(int_array(runtime, &colors)?), angle),
+                None => (Value::NULL, 0),
+            };
+            let (stroke_width, stroke_color) = stroke.unwrap_or((0, 0));
+            let (width, height) = size.unwrap_or((-1, -1));
+            let made = runtime.call(
+                HOST,
+                "makeShape(IZI[IIFIIII)Landroid/graphics/drawable/Drawable;",
+                &[
+                    Value::Int(shape),
+                    Value::Int(solid.is_some() as i32),
+                    Value::Int(solid.unwrap_or(0) as i32),
+                    colors,
+                    Value::Int(angle),
+                    Value::Float(radius as f32),
+                    Value::Int(stroke_width),
+                    Value::Int(stroke_color as i32),
+                    Value::Int(width),
+                    Value::Int(height),
+                ],
+            )?;
+            Ok(match made {
+                Some(Value::Ref(object)) => object,
+                _ => None,
+            })
+        }
+        "selector" => {
+            let list = new_object(
+                runtime,
+                "Landroid/graphics/drawable/StateListDrawable;",
+                "()V",
+                &[],
+            )?;
+            for item in element.children.iter().filter(|child| child.name == "item") {
+                // 조건: 이름이 state_로 시작하는 속성들. 거짓이면 번호에 음수를 붙인다.
+                let states: Vec<i32> = item
+                    .attributes
+                    .iter()
+                    .filter(|attribute| attribute.name.starts_with("state_"))
+                    .map(|attribute| {
+                        let id = attribute.resource_id.unwrap_or(1) as i32;
+                        match attribute.value {
+                            XmlValue::Bool(false) => -id,
+                            _ => id,
+                        }
+                    })
+                    .collect();
+                let Some(shown) = item_drawable(runtime, context, item, depth)? else {
+                    continue;
+                };
+                let states = int_array(runtime, &states)?;
+                runtime.call_virtual(
+                    list,
+                    "addState([ILandroid/graphics/drawable/Drawable;)V",
+                    &[states.into(), shown.into()],
+                )?;
+            }
+            Ok(Some(list))
+        }
+        "layer-list" | "inset" | "transition" => {
+            // <inset>은 장 하나짜리 겹침과 같다: 자신의 속성이 그 장의 들여 그리기다.
+            let items: Vec<&Element> = match element.name.as_str() {
+                "inset" => vec![element],
+                _ => element
+                    .children
+                    .iter()
+                    .filter(|child| child.name == "item")
+                    .collect(),
+            };
+            let mut layers = Vec::new();
+            for item in items {
+                if let Some(layer) = item_drawable(runtime, context, item, depth)? {
+                    let inset = |name: &str, at: u32| {
+                        attribute_pixels(runtime, item, name, ATTR_LEFT + at)
+                            .or_else(|| {
+                                let name =
+                                    format!("inset{}{}", name[..1].to_uppercase(), &name[1..]);
+                                attribute_pixels(runtime, item, &name, 0)
+                            })
+                            .unwrap_or(0)
+                    };
+                    let insets = [
+                        inset("left", 0),
+                        inset("top", 1),
+                        inset("right", 2),
+                        inset("bottom", 3),
+                    ];
+                    layers.push((layer, insets));
+                }
+            }
+            let class = runtime.find_class(&format!("[{DRAWABLE}"))?;
+            let array = runtime.new_array(class, layers.len() as i32)?;
+            if let Some(ArrayData::Ref(slots)) = runtime.array_mut(array) {
+                for (at, (layer, _)) in layers.iter().enumerate() {
+                    slots[at] = Some(*layer);
+                }
+            }
+            let made = new_object(
+                runtime,
+                "Landroid/graphics/drawable/LayerDrawable;",
+                "([Landroid/graphics/drawable/Drawable;)V",
+                &[array.into()],
+            )?;
+            for (at, (_, insets)) in layers.iter().enumerate() {
+                let mut args = vec![Value::Int(at as i32)];
+                args.extend(insets.iter().map(|inset| Value::Int(*inset)));
+                runtime.call_virtual(made, "setLayerInset(IIIII)V", &args)?;
+            }
+            Ok(Some(made))
+        }
+        "bitmap" | "nine-patch" => match attribute(element, "src", ATTR_SRC).map(|a| &a.value) {
+            Some(XmlValue::Reference(id)) => drawable(runtime, context, *id),
+            _ => Ok(None),
+        },
+        "color" => match attribute_color(runtime, element, "color", ATTR_COLOR) {
+            Some(color) => color_drawable(runtime, color),
+            None => Ok(None),
+        },
+        // 눌렀을 때 퍼지는 물결: 물결은 그리지 않고 바탕에 깔린 것만 그린다.
+        "ripple" => match element.children.iter().find(|child| child.name == "item") {
+            Some(item) => item_drawable(runtime, context, item, depth),
+            None => Ok(None),
+        },
+        other => {
+            runtime.notice(format!("XML 그림의 <{other}>"));
+            Ok(None)
+        }
+    }
+}
+
+/// 메뉴 XML의 항목들을 `menu`에 넣는다.
+fn menu_items(
+    runtime: &mut Runtime,
+    element: &Element,
+    menu: ObjRef,
+    group: i32,
+    depth: usize,
+) -> Result<()> {
+    if depth > MAX_DEPTH {
+        return Err(ErrorKind::Unsupported("메뉴 XML이 너무 깊게 중첩되어 있습니다".into()).into());
+    }
+    for child in &element.children {
+        let id = match attribute(child, "id", ATTR_ID).map(|a| &a.value) {
+            Some(XmlValue::Reference(id)) => *id as i32,
+            _ => 0,
+        };
+        match child.name.as_str() {
+            "group" => {
+                menu_items(runtime, child, menu, id, depth + 1)?;
+                let behavior =
+                    attribute_int(runtime, child, "checkableBehavior", ATTR_CHECKABLE_BEHAVIOR);
+                if let Some(behavior @ 1..=2) = behavior {
+                    runtime.call_virtual(
+                        menu,
+                        "setGroupCheckable(IZZ)V",
+                        &[
+                            Value::Int(id),
+                            Value::Int(1),
+                            Value::Int((behavior == 2) as i32),
+                        ],
+                    )?;
+                }
+            }
+            "item" => {
+                let title = match attribute_value(runtime, child, "title", ATTR_TITLE) {
+                    Some(ResValue::String(title)) => title,
+                    _ => String::new(),
+                };
+                let order =
+                    attribute_int(runtime, child, "orderInCategory", ATTR_ORDER_IN_CATEGORY)
+                        .unwrap_or(0);
+                let title = runtime.new_string(&title)?;
+                let args = [
+                    Value::Int(group),
+                    Value::Int(id),
+                    Value::Int(order),
+                    title.into(),
+                ];
+                if let Some(inner) = child.children.iter().find(|inner| inner.name == "menu") {
+                    let key = "addSubMenu(IIILjava/lang/CharSequence;)Landroid/view/SubMenu;";
+                    if let Some(Value::Ref(Some(sub))) = runtime.call_virtual(menu, key, &args)? {
+                        menu_items(runtime, inner, sub, 0, depth + 1)?;
+                    }
+                    continue;
+                }
+                let key = "add(IIILjava/lang/CharSequence;)Landroid/view/MenuItem;";
+                let Some(Value::Ref(Some(item))) = runtime.call_virtual(menu, key, &args)? else {
+                    continue;
+                };
+                for (name, attr, setter) in [
+                    (
+                        "visible",
+                        ATTR_VISIBLE,
+                        "setVisible(Z)Landroid/view/MenuItem;",
+                    ),
+                    (
+                        "enabled",
+                        ATTR_ENABLED,
+                        "setEnabled(Z)Landroid/view/MenuItem;",
+                    ),
+                    (
+                        "checkable",
+                        ATTR_CHECKABLE,
+                        "setCheckable(Z)Landroid/view/MenuItem;",
+                    ),
+                    (
+                        "checked",
+                        ATTR_CHECKED,
+                        "setChecked(Z)Landroid/view/MenuItem;",
+                    ),
+                ] {
+                    if let Some(flag) = attribute_bool(runtime, child, name, attr) {
+                        runtime.call_virtual(item, setter, &[Value::Int(flag as i32)])?;
+                    }
+                }
+                // 항목의 그림은 보여 주지 않는다.
+                let _ = ATTR_ICON;
+            }
+            other => runtime.notice(format!("메뉴 XML의 <{other}>")),
+        }
+    }
+    Ok(())
+}
+
+/// `Host`의 정적 메서드를 인자 그대로 부른다.
+fn host(runtime: &mut Runtime, key: &str, args: &[Value]) -> Result<Option<Value>> {
+    runtime.call(HOST, key, args)
+}
+
+fn not_found(runtime: &mut Runtime, id: i32) -> crate::Error {
+    let message = format!("Resource ID #0x{:x}", id as u32);
+    runtime.throw(super::RESOURCES_NOT_FOUND, &message)
+}
+
+/// 크기 리소스를 픽셀로.
+fn dimension(runtime: &mut Runtime, id: i32) -> Result<i32> {
+    let value = super::resource(runtime, id)?;
+    match pixels_of(&value) {
+        Some(px) => Ok(px),
+        None => Err(super::wrong_resource(runtime, id, "크기")),
+    }
+}
+
+/// 서식이 든 글자 리소스에 값을 채운다 (`getString(id, 값들)`).
+fn formatted(runtime: &mut Runtime, args: &[Value]) -> Result<Option<Value>> {
+    let id = int(args, 1);
+    let text = match super::resource(runtime, id)? {
+        ResValue::String(text) => text,
+        _ => return Err(super::wrong_resource(runtime, id, "글자")),
+    };
+    let text = runtime.new_string(&text)?;
+    host(
+        runtime,
+        "format(Ljava/lang/String;[Ljava/lang/Object;)Ljava/lang/String;",
+        &[text.into(), args[2]],
+    )
+}
+
+/// 묶음(배열) 리소스의 항목들.
+fn bag(runtime: &mut Runtime, id: i32, what: &str) -> Result<Vec<(u32, ResValue)>> {
+    let resources = runtime.resources();
+    match resources.get(id as u32) {
+        Some(ResValue::Bag { items, .. }) => Ok(items.clone()),
+        Some(_) => Err(super::wrong_resource(runtime, id, what)),
+        None => Err(not_found(runtime, id)),
+    }
+}
+
+fn drawable_method(runtime: &mut Runtime, args: &[Value]) -> Result<Option<Value>> {
+    let made = drawable(runtime, None, int(args, 1) as u32)?;
+    Ok(Some(Value::Ref(made)))
+}
+
+fn text_array(runtime: &mut Runtime, args: &[Value]) -> Result<Option<Value>> {
+    let items = bag(runtime, int(args, 1), "글자 배열")?;
+    let texts = super::inflate::bag_texts(runtime, &items);
+    Ok(Some(super::string_array(runtime, &texts)?.into()))
+}
+
+/// 수에 따라 달라지는 글자(복수형)를 고른다. 언어별 규칙은 보지 않고, 하나일 때와
+/// 그 밖으로만 나눈다.
+fn quantity_text(runtime: &mut Runtime, args: &[Value]) -> Result<String> {
+    const OTHER: u32 = 0x0100_0004;
+    const ONE: u32 = 0x0100_0006;
+    let items = bag(runtime, int(args, 1), "복수형 글자")?;
+    let pick = |key: u32| items.iter().find(|(item, _)| *item == key);
+    let wanted = if int(args, 2) == 1 { ONE } else { OTHER };
+    let chosen = pick(wanted).or_else(|| pick(OTHER)).or(items.first());
+    Ok(match chosen {
+        Some((_, value)) => super::inflate::bag_texts(runtime, &[(0, value.clone())])
+            .pop()
+            .unwrap_or_default(),
+        None => String::new(),
+    })
+}
+
+/// `Resources`에 더 다는 메서드들.
+pub(crate) fn resources_methods(class: NativeClass) -> NativeClass {
+    class
+        .static_method(
+            "getSystem",
+            "()Landroid/content/res/Resources;",
+            |runtime, _| {
+                let class = runtime.find_class(super::RESOURCES)?;
+                Ok(Some(runtime.new_object(class)?.into()))
+            },
+        )
+        .method(
+            "getString",
+            "(I[Ljava/lang/Object;)Ljava/lang/String;",
+            formatted,
+        )
+        .method(
+            "getDrawable",
+            "(I)Landroid/graphics/drawable/Drawable;",
+            drawable_method,
+        )
+        .method(
+            "getDrawable",
+            "(ILandroid/content/res/Resources$Theme;)Landroid/graphics/drawable/Drawable;",
+            drawable_method,
+        )
+        .method(
+            "obtainTypedArray",
+            "(I)Landroid/content/res/TypedArray;",
+            |runtime, args| resource_array(runtime, int(args, 1)),
+        )
+        .method(
+            "getConfiguration",
+            "()Landroid/content/res/Configuration;",
+            |runtime, _| {
+                let made = new_object(runtime, "Landroid/content/res/Configuration;", "()V", &[])?;
+                Ok(Some(made.into()))
+            },
+        )
+        .method("getDimension", "(I)F", |runtime, args| {
+            Ok(Some(Value::Float(dimension(runtime, int(args, 1))? as f32)))
+        })
+        .method("getDimensionPixelSize", "(I)I", |runtime, args| {
+            Ok(Some(Value::Int(dimension(runtime, int(args, 1))?)))
+        })
+        .method("getDimensionPixelOffset", "(I)I", |runtime, args| {
+            Ok(Some(Value::Int(dimension(runtime, int(args, 1))?)))
+        })
+        .method("getIntArray", "(I)[I", |runtime, args| {
+            let items = bag(runtime, int(args, 1), "정수 배열")?;
+            let numbers: Vec<i32> = items
+                .iter()
+                .map(|(_, value)| match entry(runtime, value).0 {
+                    Some(ResValue::Int(number)) => number,
+                    Some(ResValue::Color(color)) => color as i32,
+                    _ => 0,
+                })
+                .collect();
+            Ok(Some(int_array(runtime, &numbers)?.into()))
+        })
+        .method("getTextArray", "(I)[Ljava/lang/CharSequence;", text_array)
+        .method(
+            "getQuantityString",
+            "(II)Ljava/lang/String;",
+            |runtime, args| {
+                let text = quantity_text(runtime, args)?;
+                Ok(Some(runtime.new_string(&text)?.into()))
+            },
+        )
+        .method(
+            "getQuantityString",
+            "(II[Ljava/lang/Object;)Ljava/lang/String;",
+            |runtime, args| {
+                let text = quantity_text(runtime, args)?;
+                let text = runtime.new_string(&text)?;
+                host(
+                    runtime,
+                    "format(Ljava/lang/String;[Ljava/lang/Object;)Ljava/lang/String;",
+                    &[text.into(), args[3]],
+                )
+            },
+        )
+        .method(
+            "openRawResource",
+            "(I)Ljava/io/InputStream;",
+            |runtime, args| host(runtime, "openRaw(I)Ljava/io/InputStream;", &[args[1]]),
+        )
+        .method(
+            "getAssets",
+            "()Landroid/content/res/AssetManager;",
+            |runtime, _| {
+                let made = new_object(runtime, "Landroid/content/res/AssetManager;", "()V", &[])?;
+                Ok(Some(made.into()))
+            },
+        )
+        .method(
+            "getColorStateList",
+            "(I)Landroid/content/res/ColorStateList;",
+            |runtime, args| {
+                let id = int(args, 1);
+                match super::resource(runtime, id)? {
+                    ResValue::Color(color) => host(
+                        runtime,
+                        "colors(I)Landroid/content/res/ColorStateList;",
+                        &[Value::Int(color as i32)],
+                    ),
+                    _ => Err(super::wrong_resource(runtime, id, "색")),
+                }
+            },
+        )
+        .method(
+            "getIdentifier",
+            "(Ljava/lang/String;Ljava/lang/String;Ljava/lang/String;)I",
+            |runtime, args| {
+                let name = text_argument(runtime, args, 1).unwrap_or_default();
+                let kind = text_argument(runtime, args, 2);
+                // 이름은 "종류/이름"이나 "패키지:종류/이름"으로도 올 수 있다.
+                let name = name.rsplit(':').next().unwrap_or_default().to_string();
+                let (kind, name) = match name.split_once('/') {
+                    Some((kind, name)) => (kind.to_string(), name.to_string()),
+                    None => (kind.unwrap_or_default(), name),
+                };
+                let id = runtime.resources().find(&kind, &name).unwrap_or(0);
+                Ok(Some(Value::Int(id as i32)))
+            },
+        )
+        .method(
+            "getResourceEntryName",
+            "(I)Ljava/lang/String;",
+            |runtime, args| {
+                let id = int(args, 1);
+                match runtime
+                    .resources()
+                    .name(id as u32)
+                    .map(|(_, name)| name.to_string())
+                {
+                    Some(name) => Ok(Some(runtime.new_string(&name)?.into())),
+                    None => Err(not_found(runtime, id)),
+                }
+            },
+        )
+        .method(
+            "getResourceName",
+            "(I)Ljava/lang/String;",
+            |runtime, args| {
+                let id = int(args, 1);
+                let package = runtime.package().unwrap_or("app").to_string();
+                let name = runtime
+                    .resources()
+                    .name(id as u32)
+                    .map(|(kind, name)| format!("{package}:{kind}/{name}"));
+                match name {
+                    Some(name) => Ok(Some(runtime.new_string(&name)?.into())),
+                    None => Err(not_found(runtime, id)),
+                }
+            },
+        )
+}
+
+/// 앱 전체에 하나 있는 객체. 매니페스트에 클래스가 없으면 빈 `Application`을 만든다.
+pub(crate) fn application(runtime: &mut Runtime) -> Result<ObjRef> {
+    if let Some(application) = runtime.application {
+        return Ok(application);
+    }
+    let made = new_object(runtime, "Landroid/app/Application;", "()V", &[])?;
+    runtime.application = Some(made);
+    Ok(made)
+}
+
+/// 매니페스트에 적힌 앱 클래스를 만들고 `onCreate`를 부른다 (첫 화면보다 먼저).
+pub(crate) fn start_application(runtime: &mut Runtime, descriptor: &str) -> Result<()> {
+    let class = runtime.find_class(descriptor)?;
+    let base = runtime.find_class("Landroid/app/Application;")?;
+    if !runtime.is_subclass(class, base) {
+        return Err(ErrorKind::Apk(format!(
+            "매니페스트의 앱 클래스 {descriptor}가 android.app.Application을 상속하지 않습니다"
+        ))
+        .into());
+    }
+    let made = new_object(runtime, descriptor, "()V", &[])?;
+    runtime.application = Some(made);
+    runtime.call_virtual(made, "onCreate()V", &[])?;
+    Ok(())
+}
+
+fn styled(
+    runtime: &mut Runtime,
+    args: &[Value],
+    attributes: Option<usize>,
+    wanted: usize,
+    style: Option<usize>,
+) -> Result<Option<Value>> {
+    styled_attributes(
+        runtime,
+        reference(args, 0),
+        attributes.and_then(|at| reference(args, at)),
+        style.map_or(0, |at| int(args, at) as u32),
+        reference(args, wanted),
+    )
+}
+
+/// `Context`에 더 다는 메서드들.
+pub(crate) fn context_methods(class: NativeClass) -> NativeClass {
+    let class = class
+        .method("<init>", "()V", |_, _| Ok(None))
+        .method(
+            "getString",
+            "(I[Ljava/lang/Object;)Ljava/lang/String;",
+            formatted,
+        )
+        .method(
+            "getApplicationContext",
+            "()Landroid/content/Context;",
+            |runtime, _| Ok(Some(application(runtime)?.into())),
+        )
+        .method(
+            "getAssets",
+            "()Landroid/content/res/AssetManager;",
+            |runtime, _| {
+                let made = new_object(runtime, "Landroid/content/res/AssetManager;", "()V", &[])?;
+                Ok(Some(made.into()))
+            },
+        )
+        .method("getColor", "(I)I", |runtime, args| {
+            let id = int(args, 1);
+            match super::resource(runtime, id)? {
+                ResValue::Color(color) => Ok(Some(Value::Int(color as i32))),
+                _ => Err(super::wrong_resource(runtime, id, "색")),
+            }
+        })
+        .method(
+            "getDrawable",
+            "(I)Landroid/graphics/drawable/Drawable;",
+            |runtime, args| {
+                let made = drawable(runtime, reference(args, 0), int(args, 1) as u32)?;
+                Ok(Some(Value::Ref(made)))
+            },
+        )
+        .method(
+            "obtainStyledAttributes",
+            "([I)Landroid/content/res/TypedArray;",
+            |runtime, args| styled(runtime, args, None, 1, None),
+        )
+        .method(
+            "obtainStyledAttributes",
+            "(I[I)Landroid/content/res/TypedArray;",
+            |runtime, args| styled(runtime, args, None, 2, Some(1)),
+        )
+        .method(
+            "obtainStyledAttributes",
+            "(Landroid/util/AttributeSet;[I)Landroid/content/res/TypedArray;",
+            |runtime, args| styled(runtime, args, Some(1), 2, None),
+        )
+        .method(
+            "obtainStyledAttributes",
+            "(Landroid/util/AttributeSet;[III)Landroid/content/res/TypedArray;",
+            |runtime, args| styled(runtime, args, Some(1), 2, Some(4)),
+        )
+        .method(
+            "getPackageManager",
+            "()Landroid/content/pm/PackageManager;",
+            |runtime, _| {
+                let made = new_object(runtime, "Landroid/content/pm/PackageManager;", "()V", &[])?;
+                Ok(Some(made.into()))
+            },
+        )
+        .method("getMainLooper", "()Landroid/os/Looper;", |runtime, _| {
+            runtime.call(
+                "Landroid/os/Looper;",
+                "getMainLooper()Landroid/os/Looper;",
+                &[],
+            )
+        })
+        // 공유 저장소(SD 카드)는 잇지 않았다: 폰에 저장소가 없을 때처럼 null이다.
+        .method(
+            "getExternalFilesDir",
+            "(Ljava/lang/String;)Ljava/io/File;",
+            |runtime, _| {
+                runtime.notice("Context.getExternalFilesDir (공유 저장소 없음)");
+                Ok(Some(Value::NULL))
+            },
+        )
+        .method("getExternalCacheDir", "()Ljava/io/File;", |runtime, _| {
+            runtime.notice("Context.getExternalCacheDir (공유 저장소 없음)");
+            Ok(Some(Value::NULL))
+        })
+        // 권한을 묻는 것: 메아리는 앱을 앱 폴더 안에 가둬 두고, 권한이 지키는 것들(연락처,
+        // 위치 등)은 아예 없다. 허락됐다고 대답한다.
+        .method("checkSelfPermission", "(Ljava/lang/String;)I", |_, _| {
+            Ok(Some(Value::Int(0)))
+        })
+        .method(
+            "checkCallingOrSelfPermission",
+            "(Ljava/lang/String;)I",
+            |_, _| Ok(Some(Value::Int(0))),
+        );
+    super::views::ignored(
+        class,
+        "Context",
+        &[
+            ("setTheme", "(I)V"),
+            ("sendBroadcast", "(Landroid/content/Intent;)V"),
+            (
+                "registerReceiver",
+                "(Landroid/content/BroadcastReceiver;Landroid/content/IntentFilter;)Landroid/content/Intent;",
+            ),
+            ("unregisterReceiver", "(Landroid/content/BroadcastReceiver;)V"),
+            (
+                "startService",
+                "(Landroid/content/Intent;)Landroid/content/ComponentName;",
+            ),
+            ("stopService", "(Landroid/content/Intent;)Z"),
+            ("getContentResolver", "()Landroid/content/ContentResolver;"),
+            ("getTheme", "()Landroid/content/res/Resources$Theme;"),
+        ],
+    )
+}
+
+/// `Activity`에 더 다는 메서드들.
+pub(crate) fn activity_methods(class: NativeClass) -> NativeClass {
+    const MENU: &str = "Ldev/meari/android/MenuImpl;";
+    let class = class
+        .method(
+            "getLayoutInflater",
+            "()Landroid/view/LayoutInflater;",
+            |runtime, args| {
+                runtime.call(
+                    "Landroid/view/LayoutInflater;",
+                    "from(Landroid/content/Context;)Landroid/view/LayoutInflater;",
+                    &[args[0]],
+                )
+            },
+        )
+        .method(
+            "getMenuInflater",
+            "()Landroid/view/MenuInflater;",
+            |runtime, args| {
+                let made = new_object(
+                    runtime,
+                    "Landroid/view/MenuInflater;",
+                    "(Landroid/content/Context;)V",
+                    &[args[0]],
+                )?;
+                Ok(Some(made.into()))
+            },
+        )
+        .method(
+            "getWindowManager",
+            "()Landroid/view/WindowManager;",
+            |runtime, _| {
+                let made =
+                    new_object(runtime, "Ldev/meari/android/WindowManagerImpl;", "()V", &[])?;
+                Ok(Some(made.into()))
+            },
+        )
+        .method(
+            "getApplication",
+            "()Landroid/app/Application;",
+            |runtime, _| Ok(Some(application(runtime)?.into())),
+        )
+        // 옵션 메뉴: 메뉴 키(윈도우의 메뉴 키나 F10)를 누르면 항목들이 대화 상자로 뜬다.
+        .method("onCreateOptionsMenu", "(Landroid/view/Menu;)Z", |_, _| {
+            Ok(Some(Value::Int(1)))
+        })
+        .method("onPrepareOptionsMenu", "(Landroid/view/Menu;)Z", |_, _| {
+            Ok(Some(Value::Int(1)))
+        })
+        .method(
+            "onOptionsItemSelected",
+            "(Landroid/view/MenuItem;)Z",
+            |_, _| Ok(Some(Value::Int(0))),
+        )
+        .method(
+            "onContextItemSelected",
+            "(Landroid/view/MenuItem;)Z",
+            |_, _| Ok(Some(Value::Int(0))),
+        )
+        .method("onOptionsMenuClosed", "(Landroid/view/Menu;)V", |_, _| {
+            Ok(None)
+        })
+        .method("openOptionsMenu", "()V", |runtime, args| {
+            runtime.call(MENU, "open(Landroid/app/Activity;)V", &[args[0]])
+        })
+        .method("closeOptionsMenu", "()V", |_, _| Ok(None))
+        .method("invalidateOptionsMenu", "()V", |runtime, args| {
+            runtime.call(MENU, "forget(Landroid/app/Activity;)V", &[args[0]])
+        })
+        // 쌓인 화면을 모두 닫는다.
+        .method("finishAffinity", "()V", |runtime, _| {
+            for screen in runtime.activities.clone() {
+                runtime.call_virtual(screen, "finish()V", &[])?;
+            }
+            Ok(None)
+        })
+        .method(
+            "onConfigurationChanged",
+            "(Landroid/content/res/Configuration;)V",
+            |_, _| Ok(None),
+        )
+        .method("onUserInteraction", "()V", |_, _| Ok(None))
+        .method("onLowMemory", "()V", |_, _| Ok(None))
+        .method("onAttachedToWindow", "()V", |_, _| Ok(None))
+        .method("onDetachedFromWindow", "()V", |_, _| Ok(None))
+        .method("onNewIntent", "(Landroid/content/Intent;)V", |_, _| {
+            Ok(None)
+        })
+        .method(
+            "onRetainNonConfigurationInstance",
+            "()Ljava/lang/Object;",
+            |_, _| Ok(Some(Value::NULL)),
+        )
+        .method(
+            "getLastNonConfigurationInstance",
+            "()Ljava/lang/Object;",
+            |_, _| Ok(Some(Value::NULL)),
+        )
+        .method("hasWindowFocus", "()Z", |_, _| Ok(Some(Value::Int(1))))
+        .method("isTaskRoot", "()Z", |runtime, args| {
+            let first = runtime.activities.first().copied();
+            Ok(Some(Value::Int((first == reference(args, 0)) as i32)))
+        })
+        .method("isDestroyed", "()Z", |runtime, args| {
+            let alive = runtime.activities.contains(&super::this(args));
+            Ok(Some(Value::Int(!alive as i32)))
+        })
+        .method("getCurrentFocus", "()Landroid/view/View;", |runtime, _| {
+            Ok(Some(Value::Ref(runtime.focused_view())))
+        })
+        // 창 제목은 앱 이름으로 정해져 있다. 화면마다 바꾸는 것은 받아 주기만 한다.
+        .method("setTitle", "(Ljava/lang/CharSequence;)V", |_, _| Ok(None))
+        .method("setTitle", "(I)V", |_, _| Ok(None))
+        // 화면 방향: 창은 돌아가지 않는다.
+        .method("setRequestedOrientation", "(I)V", |_, _| Ok(None))
+        .method("getRequestedOrientation", "()I", |_, _| {
+            Ok(Some(Value::Int(-1)))
+        })
+        // 화면이 바뀔 때의 움직임 효과와 소리 크기 단추의 대상: 해당하는 것이 없다.
+        .method("overridePendingTransition", "(II)V", |_, _| Ok(None))
+        .method("setVolumeControlStream", "(I)V", |_, _| Ok(None))
+        .method("setTheme", "(I)V", |_, _| Ok(None));
+    super::views::ignored(
+        class,
+        "Activity",
+        &[
+            ("getActionBar", "()Landroid/app/ActionBar;"),
+            ("registerForContextMenu", "(Landroid/view/View;)V"),
+            ("unregisterForContextMenu", "(Landroid/view/View;)V"),
+            ("openContextMenu", "(Landroid/view/View;)V"),
+            ("moveTaskToBack", "(Z)Z"),
+            ("setProgressBarVisibility", "(Z)V"),
+            ("setProgressBarIndeterminateVisibility", "(Z)V"),
+            ("recreate", "()V"),
+        ],
+    )
+}
+
+/// `Host`의 네이티브 메서드 가운데 앱 자체에 대해 묻는 것들.
+pub(crate) fn register_app_info(runtime: &mut Runtime) {
+    runtime.register_intrinsic(HOST, "packageName", "()Ljava/lang/String;", |runtime, _| {
+        let package = runtime.package().unwrap_or_default().to_string();
+        Ok(Some(runtime.new_string(&package)?.into()))
+    });
+    runtime.register_intrinsic(HOST, "versionName", "()Ljava/lang/String;", |runtime, _| {
+        let name = runtime.app_version.1.clone();
+        string_or_null(runtime, name)
+    });
+    runtime.register_intrinsic(HOST, "versionCode", "()I", |runtime, _| {
+        Ok(Some(Value::Int(runtime.app_version.0)))
+    });
+    runtime.register_intrinsic(
+        HOST,
+        "resourceColor",
+        "(I)Ljava/lang/Integer;",
+        |runtime, args| {
+            let color = match runtime.resources().resolve(int(args, 0) as u32) {
+                Some(ResValue::Color(color)) => *color,
+                _ => return Ok(Some(Value::NULL)),
+            };
+            runtime.call(
+                "Ljava/lang/Integer;",
+                "valueOf(I)Ljava/lang/Integer;",
+                &[Value::Int(color as i32)],
+            )
+        },
+    );
+}
+
+/// 자바 쪽 창구(`Host`)의 네이티브 메서드들을 등록한다.
+pub(crate) fn register_host(runtime: &mut Runtime) {
+    register_app_info(runtime);
+    runtime.register_intrinsic(
+        HOST,
+        "attrResource",
+        "(Landroid/util/AttributeSet;Ljava/lang/String;)I",
+        |runtime, args| {
+            let (Some(attributes), Some(name)) =
+                (reference(args, 0), text_argument(runtime, args, 1))
+            else {
+                return Ok(Some(Value::Int(0)));
+            };
+            let id = match &runtime.object(attributes).native {
+                Native::Attributes(list) => list
+                    .iter()
+                    .find(|attribute| attribute.name == name)
+                    .and_then(|attribute| match attribute.value {
+                        XmlValue::Reference(id) => Some(id),
+                        _ => None,
+                    }),
+                _ => None,
+            };
+            Ok(Some(Value::Int(id.unwrap_or(0) as i32)))
+        },
+    );
+    runtime.register_intrinsic(
+        HOST,
+        "hasLayout",
+        "(Landroid/view/View;)Z",
+        |runtime, args| {
+            let Some(object) = reference(args, 0) else {
+                return Ok(Some(Value::Int(0)));
+            };
+            let data = super::view(runtime, object)?;
+            let has = data.layout.is_some() || data.layout_object.is_some();
+            Ok(Some(Value::Int(has as i32)))
+        },
+    );
+    runtime.register_intrinsic(
+        HOST,
+        "resourcePath",
+        "(I)Ljava/lang/String;",
+        |runtime, args| {
+            let path = resource_file(runtime, int(args, 0) as u32).map(|(path, _)| path);
+            string_or_null(runtime, path)
+        },
+    );
+    runtime.register_intrinsic(HOST, "resourceDensity", "(I)I", |runtime, args| {
+        let density = resource_file(runtime, int(args, 0) as u32).map_or(0, |(_, density)| density);
+        Ok(Some(Value::Int(i32::from(density))))
+    });
+    runtime.register_intrinsic(
+        HOST,
+        "apkFile",
+        "(Ljava/lang/String;)[B",
+        |runtime, args| {
+            let Some(path) = text_argument(runtime, args, 0) else {
+                return Ok(Some(Value::NULL));
+            };
+            // 없는 파일은 오류가 아니라 null이다.
+            let Ok(bytes) = runtime.read_app_file(&path) else {
+                return Ok(Some(Value::NULL));
+            };
+            let class = runtime.find_class("[B")?;
+            let array = runtime.new_array(class, bytes.len() as i32)?;
+            if let Some(ArrayData::Byte(slots)) = runtime.array_mut(array) {
+                for (slot, byte) in slots.iter_mut().zip(&bytes) {
+                    *slot = *byte as i8;
+                }
+            }
+            Ok(Some(array.into()))
+        },
+    );
+    runtime.register_intrinsic(
+        HOST,
+        "apkList",
+        "(Ljava/lang/String;)[Ljava/lang/String;",
+        |runtime, args| {
+            let folder = text_argument(runtime, args, 0).unwrap_or_default();
+            let prefix = format!("{}/", folder.trim_end_matches('/'));
+            let mut names: Vec<String> = runtime
+                .app_file_names()
+                .iter()
+                .filter_map(|name| name.strip_prefix(&prefix))
+                .map(|rest| rest.split('/').next().unwrap_or(rest).to_string())
+                .collect();
+            names.sort();
+            names.dedup();
+            Ok(Some(super::string_array(runtime, &names)?.into()))
+        },
+    );
+    runtime.register_intrinsic(
+        HOST,
+        "decodeScaled",
+        "([BI)Landroid/graphics/Bitmap;",
+        |runtime, args| {
+            let bytes: Vec<u8> = match reference(args, 0).and_then(|data| runtime.array(data)) {
+                Some(ArrayData::Byte(bytes)) => bytes.iter().map(|byte| *byte as u8).collect(),
+                _ => return Ok(Some(Value::NULL)),
+            };
+            match decode_image(&bytes, int(args, 1).clamp(0, 0xFFFF) as u16) {
+                Some(pixmap) => Ok(Some(new_bitmap(runtime, pixmap)?.into())),
+                None => {
+                    if bytes.starts_with(&[0xFF, 0xD8]) {
+                        runtime.notice("JPEG 그림 읽기");
+                    }
+                    Ok(Some(Value::NULL))
+                }
+            }
+        },
+    );
+    runtime.register_intrinsic(HOST, "clipboard", "()Ljava/lang/String;", |runtime, _| {
+        let text = runtime.clipboard.text();
+        string_or_null(runtime, text)
+    });
+    runtime.register_intrinsic(
+        HOST,
+        "setClipboard",
+        "(Ljava/lang/String;)V",
+        |runtime, args| {
+            let text = text_argument(runtime, args, 0).unwrap_or_default();
+            runtime.clipboard.set_text(&text);
+            Ok(None)
+        },
+    );
+    runtime.register_intrinsic(
+        HOST,
+        "activityMenu",
+        "(Landroid/app/Activity;)Ljava/lang/Object;",
+        |runtime, args| {
+            let Some(activity) = reference(args, 0) else {
+                return Err(runtime.throw(NULL_POINTER_EXCEPTION, "activity == null"));
+            };
+            Ok(Some(Value::Ref(super::activity(runtime, activity)?.menu)))
+        },
+    );
+    runtime.register_intrinsic(
+        HOST,
+        "setActivityMenu",
+        "(Landroid/app/Activity;Ljava/lang/Object;)V",
+        |runtime, args| {
+            if let Some(activity) = reference(args, 0) {
+                if let Native::Activity(data) = &mut runtime.object_mut(activity).native {
+                    data.menu = reference(args, 1);
+                }
+            }
+            Ok(None)
+        },
+    );
+    runtime.register_intrinsic(
+        HOST,
+        "inflateMenu",
+        "(Landroid/content/Context;ILandroid/view/Menu;)V",
+        |runtime, args| {
+            let Some(menu) = reference(args, 2) else {
+                return Err(runtime.throw(NULL_POINTER_EXCEPTION, "menu == null"));
+            };
+            let document = read_xml(runtime, int(args, 1) as u32, "메뉴 파일")?;
+            menu_items(runtime, &document.root, menu, 0, 0)?;
+            Ok(None)
+        },
+    );
+    runtime.register_intrinsic(
+        HOST,
+        "drawableXml",
+        "(Landroid/content/Context;I)Landroid/graphics/drawable/Drawable;",
+        |runtime, args| {
+            let document = read_xml(runtime, int(args, 1) as u32, "그림 파일")?;
+            let made = drawable_element(runtime, reference(args, 0), &document.root, 0)?;
+            Ok(Some(Value::Ref(made)))
+        },
+    );
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// 1x1짜리와 2x2짜리 PNG를 손으로 만든다 (압축하지 않은 덩어리).
+    fn png(width: u32, height: u32, rgba: &[[u8; 4]]) -> Vec<u8> {
+        let mut out = Vec::new();
+        {
+            let mut encoder = png::Encoder::new(&mut out, width, height);
+            encoder.set_color(png::ColorType::Rgba);
+            encoder.set_depth(png::BitDepth::Eight);
+            let mut writer = encoder.write_header().unwrap();
+            let data: Vec<u8> = rgba.iter().flatten().copied().collect();
+            writer.write_image_data(&data).unwrap();
+        }
+        out
+    }
+
+    #[test]
+    fn png_pixels_come_out_as_argb() {
+        let data = png(2, 1, &[[255, 0, 0, 255], [0, 0, 255, 128]]);
+        let pixmap = decode_image(&data, 0).unwrap();
+        assert_eq!((pixmap.width(), pixmap.height()), (2, 1));
+        assert_eq!(pixmap.pixel(0, 0), Some(0xFFFF_0000));
+        // 비치는 점은 비치는 정도가 그대로이고 색도 (곱했다 나눈 오차 안에서) 그대로다.
+        let blue = pixmap.pixel(1, 0).unwrap();
+        assert_eq!(blue >> 24, 128);
+        assert!((blue & 0xFF) >= 0xFD);
+    }
+
+    #[test]
+    fn dense_pictures_are_averaged_down() {
+        // 밀도 320의 2x2 그림은 1x1이 되고, 네 점의 평균 색이다.
+        let data = png(
+            2,
+            2,
+            &[
+                [255, 255, 255, 255],
+                [0, 0, 0, 255],
+                [0, 0, 0, 255],
+                [255, 255, 255, 255],
+            ],
+        );
+        let pixmap = decode_image(&data, 320).unwrap();
+        assert_eq!((pixmap.width(), pixmap.height()), (1, 1));
+        assert_eq!(pixmap.pixel(0, 0), Some(0xFF80_8080));
+    }
+
+    #[test]
+    fn broken_pictures_are_not_a_panic() {
+        assert!(decode_image(b"not a png", 0).is_none());
+        let mut data = png(2, 2, &[[1, 2, 3, 4]; 4]);
+        data.truncate(data.len() / 2);
+        assert!(decode_image(&data, 0).is_none());
+        assert!(decode_image(&[], 0).is_none());
+    }
+}

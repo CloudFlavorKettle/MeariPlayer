@@ -1226,6 +1226,24 @@ pub(crate) fn prepare(runtime: &mut Runtime, object: ObjRef, depth: usize) -> Re
             )?;
         }
     }
+    // 바탕(Drawable)은 뷰 크기의 그림에 그려 두었다가, 뷰의 내용보다 먼저 올린다.
+    if let Some(backdrop) = view(runtime, object)?.backdrop {
+        let picture = Pixmap::new(size.0, size.1, 0).map(|pixmap| Rc::new(RefCell::new(pixmap)));
+        if let Some(picture) = &picture {
+            let canvas = new_canvas(runtime, picture.clone())?;
+            runtime.call(
+                "Ldev/meari/android/Host;",
+                "drawBackdrop(Landroid/graphics/drawable/Drawable;Landroid/graphics/Canvas;II)V",
+                &[
+                    backdrop.into(),
+                    canvas.into(),
+                    Value::Int(size.0),
+                    Value::Int(size.1),
+                ],
+            )?;
+        }
+        view_mut(runtime, object)?.backdrop_picture = picture;
+    }
     if custom_draw {
         let picture = Pixmap::new(size.0, size.1, 0).map(|pixmap| Rc::new(RefCell::new(pixmap)));
         if let Some(picture) = &picture {

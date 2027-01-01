@@ -1,0 +1,47 @@
+/*
+ * 메아리 플레이어의 안드로이드 부품. 메아리 프로젝트가 직접 쓴 파일이다 (Apache-2.0).
+ * 공개된 API 설명에 맞춰 새로 썼다.
+ */
+package android.content.pm;
+
+import dev.meari.android.Host;
+
+/** 설치된 앱들에 대해 묻는 곳. 메아리에서는 지금 실행 중인 앱 하나만 안다. */
+public class PackageManager {
+    public static final int PERMISSION_GRANTED = 0;
+    public static final int PERMISSION_DENIED = -1;
+    public static final int GET_ACTIVITIES = 1;
+    public static final int GET_META_DATA = 128;
+
+    public static class NameNotFoundException extends android.util.AndroidException {
+        public NameNotFoundException() {
+        }
+
+        public NameNotFoundException(String name) {
+            super(name);
+        }
+    }
+
+    public PackageInfo getPackageInfo(String packageName, int flags)
+            throws NameNotFoundException {
+        if (!Host.packageName().equals(packageName)) {
+            throw new NameNotFoundException(packageName);
+        }
+        PackageInfo info = new PackageInfo();
+        info.packageName = packageName;
+        info.versionName = Host.versionName();
+        info.versionCode = Host.versionCode();
+        info.applicationInfo = new ApplicationInfo();
+        info.applicationInfo.packageName = packageName;
+        return info;
+    }
+
+    /** 다른 앱은 없다: 어떤 기능도 갖추지 않았다고 대답한다. */
+    public boolean hasSystemFeature(String name) {
+        return false;
+    }
+
+    public int checkPermission(String permName, String pkgName) {
+        return PERMISSION_GRANTED;
+    }
+}

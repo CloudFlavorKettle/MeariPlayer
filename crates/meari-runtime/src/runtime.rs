@@ -81,6 +81,13 @@ pub struct Runtime {
     resources: Rc<meari_apk::Resources>,
     /// 앱 안의 파일(화면 XML, 그림)을 꺼내 주는 것. 앱 없이 쓰면 `None`.
     app_files: Option<Box<dyn AppFiles>>,
+    /// 클립보드. 따로 정하지 않으면 이 프로그램 안에서만 기억한다.
+    pub(crate) clipboard: Box<dyn crate::android::parts::Clipboard>,
+    /// 앱 전체에 하나 있는 객체 (`android.app.Application`). 매니페스트에 클래스가 적혀
+    /// 있을 때만 있다.
+    pub(crate) application: Option<ObjRef>,
+    /// 매니페스트에 적힌 앱의 판 번호와 이름.
+    pub(crate) app_version: (i32, Option<String>),
     /// 앱의 테마가 어두운 바탕인가.
     dark_theme: bool,
     /// 앱 창 안쪽의 크기. 앱이 화면 크기를 물으면 이것으로 대답한다.
@@ -109,11 +116,20 @@ pub struct Runtime {
 /// 앱 꾸러미(APK) 안의 파일을 이름으로 꺼내 준다.
 pub trait AppFiles {
     fn read(&mut self, name: &str) -> Result<Vec<u8>>;
+
+    /// 꾸러미 안의 모든 파일 이름.
+    fn names(&self) -> Vec<String> {
+        Vec::new()
+    }
 }
 
 impl<R: std::io::Read + std::io::Seek> AppFiles for meari_apk::Apk<R> {
     fn read(&mut self, name: &str) -> Result<Vec<u8>> {
         Ok(self.read_file(name)?)
+    }
+
+    fn names(&self) -> Vec<String> {
+        self.file_names().map(str::to_string).collect()
     }
 }
 
@@ -192,6 +208,9 @@ impl Runtime {
             package: None,
             resources: Rc::new(meari_apk::Resources::empty()),
             app_files: None,
+            clipboard: Box::new(crate::android::parts::MemoryClipboard::default()),
+            application: None,
+            app_version: (0, None),
             dark_theme: false,
             window_size: (480, 360),
             notices: Vec::new(),
@@ -748,6 +767,23 @@ impl Runtime {
     /// 앱 안의 파일을 꺼낼 곳을 정한다.
     pub fn set_app_files(&mut self, files: Box<dyn AppFiles>) {
         self.app_files = Some(files);
+    }
+
+    /// 앱의 판 번호와 이름을 정한다 (매니페스트의 versionCode, versionName).
+    pub fn set_app_version(&mut self, code: i32, name: Option<String>) {
+        self.app_version = (code, name);
+    }
+
+    /// 클립보드를 이 컴퓨터의 것과 잇는다 (창을 가진 쪽이 부른다).
+    pub fn set_clipboard(&mut self, clipboard: Box<dyn crate::android::parts::Clipboard>) {
+        self.clipboard = clipboard;
+    }
+
+    /// 앱 안의 모든 파일 이름. 앱 없이 쓰면 비어 있다.
+    pub fn app_file_names(&self) -> Vec<String> {
+        self.app_files
+            .as_ref()
+            .map_or(Vec::new(), |files| files.names())
     }
 
     /// 앱 안의 파일 하나를 읽는다 (`res/layout/main.xml` 등).

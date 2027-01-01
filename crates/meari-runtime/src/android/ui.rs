@@ -121,10 +121,51 @@ pub(crate) fn padding_of(data: &super::ViewData) -> [i32; 4] {
 }
 
 /// 자식이 부모에게 바라는 것. 정하지 않았으면 부모 종류의 기본값.
-fn layout_of(runtime: &Runtime, child: ObjRef, kind: GroupKind) -> Result<LayoutParams> {
-    Ok(view(runtime, child)?
-        .layout
-        .unwrap_or_else(|| default_layout(kind)))
+pub(crate) fn layout_of(runtime: &Runtime, child: ObjRef, kind: GroupKind) -> Result<LayoutParams> {
+    let data = view(runtime, child)?;
+    if let Some(object) = data.layout_object {
+        return Ok(layout_from_object(runtime, object));
+    }
+    Ok(data.layout.unwrap_or_else(|| default_layout(kind)))
+}
+
+/// 앱이 코드로 준 `LayoutParams` 객체의 값을 읽는다. 앱이 객체의 필드를 바로 고치기도
+/// 하므로 배치할 때마다 다시 읽는다. 그 종류에 없는 필드(여백, 몫 등)는 기본값이다.
+fn layout_from_object(runtime: &Runtime, object: ObjRef) -> LayoutParams {
+    let int = |key: &str| match runtime.get_field(object, key) {
+        Ok(crate::Value::Int(value)) => Some(value),
+        _ => None,
+    };
+    let dim = |value: Option<i32>| match value {
+        Some(-1) => Dim::Match,
+        Some(-2) | None => Dim::Wrap,
+        Some(size) => Dim::Exact(size.max(0)),
+    };
+    let mut layout = LayoutParams::new(dim(int("width:I")), dim(int("height:I")));
+    for (at, key) in [
+        "leftMargin:I",
+        "topMargin:I",
+        "rightMargin:I",
+        "bottomMargin:I",
+    ]
+    .into_iter()
+    .enumerate()
+    {
+        layout.margin[at] = int(key).unwrap_or(0);
+    }
+    if let Ok(crate::Value::Float(weight)) = runtime.get_field(object, "weight:F") {
+        layout.weight = weight;
+    }
+    // 정하지 않은 정렬은 -1로 적혀 있다.
+    layout.gravity = int("gravity:I").unwrap_or(0).max(0);
+    if let Ok(crate::Value::Ref(Some(rules))) = runtime.get_field(object, "rules:[I") {
+        if let Some(crate::ArrayData::Int(values)) = runtime.array(rules) {
+            for (at, value) in values.iter().take(super::RULE_COUNT).enumerate() {
+                layout.rules[at] = *value;
+            }
+        }
+    }
+    layout
 }
 
 /// 자리를 차지하는 자식들 (GONE이 아닌 것).
@@ -332,8 +373,8 @@ fn measure(
     let (pad_w, pad_h) = (padding[0] + padding[2], padding[1] + padding[3]);
     let size = match &data.widget {
         Widget::Plain => Size {
-            width: width.resolve(pad_w),
-            height: height.resolve(pad_h),
+            width: width.resolve(pad_w.max(data.min_size.0)),
+            height: height.resolve(pad_h.max(data.min_size.1)),
         },
         Widget::Text {
             text,
@@ -367,10 +408,12 @@ fn measure(
             let count = lines.unwrap_or(text_lines.len() as i32);
             let minimum = if *button { BUTTON_MIN_HEIGHT } else { 0 };
             // 너비·높이를 정해 두었으면 내용 대신 그 크기다.
-            let content_width = fixed.0.unwrap_or(text_width + pad_w);
-            let content_height = fixed
-                .1
-                .unwrap_or((count * line_height + pad_h).max(minimum));
+            let content_width = fixed.0.unwrap_or((text_width + pad_w).max(data.min_size.0));
+            let content_height = fixed.1.unwrap_or(
+                (count * line_height + pad_h)
+                    .max(minimum)
+                    .max(data.min_size.1),
+            );
             Size {
                 width: width.resolve(content_width),
                 height: height.resolve(content_height),
@@ -397,9 +440,10 @@ fn measure(
                     measure_frame(runtime, canvas, &children, inner_w, tall, depth)?
                 }
             };
+            let min_size = view(runtime, object)?.min_size;
             Size {
-                width: width.resolve(content.width + pad_w),
-                height: height.resolve(content.height + pad_h),
+                width: width.resolve((content.width + pad_w).max(min_size.0)),
+                height: height.resolve((content.height + pad_h).max(min_size.1)),
             }
         }
     };
@@ -1037,6 +1081,11 @@ fn draw(
             _ => canvas.blend_rect(frame, color, alpha),
         }
     }
+    // 바탕으로 그려 둔 그림 (Drawable).
+    if let Some(backdrop) = &data.backdrop_picture {
+        canvas.draw_image(frame.x, frame.y, &backdrop.borrow());
+    }
+    let plain_background = data.background.is_none() && data.backdrop.is_none();
     match &data.widget {
         Widget::Plain => {}
         Widget::Text {
@@ -1064,7 +1113,7 @@ fn draw(
             };
             let focused = data.enabled && runtime.focused_view() == Some(object);
             let font = size.unwrap_or(FONT_PX);
-            let underline = data.background.is_none();
+            let underline = plain_background;
             super::edit::draw(
                 canvas, text, edit, frame, inner, font, look, focused, underline, clip,
             );
@@ -1078,7 +1127,7 @@ fn draw(
             ..
         } => {
             // 바탕을 따로 정한 버튼은 그 바탕만 갖는다.
-            if *button && data.background.is_none() {
+            if *button && plain_background {
                 let background = Rect::new(
                     frame.x + BUTTON_INSET,
                     frame.y + BUTTON_INSET,
@@ -1224,11 +1273,16 @@ pub fn click(runtime: &mut Runtime, root: ObjRef, x: i32, y: i32) -> Result<bool
     for object in views_at(runtime, root, x, y)? {
         let data = view(runtime, object)?;
         let (listener, name) = (data.on_click, data.click_method.clone());
-        if !data.clickable || (listener.is_none() && name.is_none()) {
+        if !data.takes_click() {
             continue;
         }
         if !data.enabled {
             return Ok(false);
+        }
+        // 클릭을 스스로 다루는 뷰(켜고 끄는 단추 등)는 자기 메서드가 처리기까지 부른다.
+        if data.click_hook {
+            runtime.call_virtual(object, super::views::PERFORM_CLICK, &[])?;
+            return Ok(true);
         }
         if let Some(listener) = listener {
             let key = "onClick(Landroid/view/View;)V";

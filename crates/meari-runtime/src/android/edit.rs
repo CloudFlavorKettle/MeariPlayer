@@ -296,7 +296,7 @@ pub(crate) fn tap(runtime: &mut Runtime, root: ObjRef, x: i32, y: i32) -> Result
             return Ok(true);
         }
         // 위에 놓인 누를 수 있는 뷰가 먼저다.
-        if data.clickable && (data.on_click.is_some() || data.click_method.is_some()) {
+        if data.takes_click() {
             return Ok(false);
         }
     }

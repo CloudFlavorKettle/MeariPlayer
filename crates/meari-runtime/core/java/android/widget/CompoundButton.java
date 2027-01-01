@@ -1,0 +1,107 @@
+/*
+ * 메아리 플레이어의 안드로이드 부품. 메아리 프로젝트가 직접 쓴 파일이다 (Apache-2.0).
+ * 공개된 API 설명에 맞춰 새로 썼다.
+ */
+package android.widget;
+
+import android.content.Context;
+import android.graphics.Canvas;
+import android.util.AttributeSet;
+import dev.meari.android.Host;
+
+/** 켜짐·꺼짐 두 상태를 갖는 버튼 (체크박스, 라디오 버튼, 스위치 등). */
+public abstract class CompoundButton extends Button implements Checkable {
+    public interface OnCheckedChangeListener {
+        void onCheckedChanged(CompoundButton buttonView, boolean isChecked);
+    }
+
+    private boolean checked;
+    private boolean broadcasting;
+    private OnCheckedChangeListener listener;
+    /** 라디오 묶음이 쓰는 알림. */
+    OnCheckedChangeListener groupListener;
+
+    public CompoundButton(Context context) {
+        super(context);
+        plain();
+    }
+
+    public CompoundButton(Context context, AttributeSet attrs) {
+        super(context, attrs);
+        plain();
+        checked = "true".equals(Host.attr(attrs, "checked"));
+    }
+
+    public CompoundButton(Context context, AttributeSet attrs, int defStyle) {
+        this(context, attrs);
+    }
+
+    /** 버튼의 회색 바탕 없이, 표시를 그릴 자리를 왼쪽에 비워 둔다. */
+    void plain() {
+        if (getBackground() == null) {
+            setBackgroundColor(0);
+        }
+        setGravity(0x13);
+        setPadding(markWidth() + 14, 8, 8, 8);
+    }
+
+    /** 표시(네모, 동그라미, 스위치)의 너비. */
+    int markWidth() {
+        return 20;
+    }
+
+    public void toggle() {
+        setChecked(!checked);
+    }
+
+    @Override
+    public boolean performClick() {
+        toggle();
+        return super.performClick() || true;
+    }
+
+    public boolean isChecked() {
+        return checked;
+    }
+
+    public void setChecked(boolean checked) {
+        if (this.checked == checked) {
+            return;
+        }
+        this.checked = checked;
+        invalidate();
+        // 알림을 받은 쪽이 다시 setChecked를 불러도 끝없이 돌지 않게 한다.
+        if (broadcasting) {
+            return;
+        }
+        broadcasting = true;
+        if (listener != null) {
+            listener.onCheckedChanged(this, checked);
+        }
+        if (groupListener != null) {
+            groupListener.onCheckedChanged(this, checked);
+        }
+        broadcasting = false;
+    }
+
+    public void setOnCheckedChangeListener(OnCheckedChangeListener listener) {
+        this.listener = listener;
+    }
+
+    public void setButtonDrawable(int resource) {
+    }
+
+    public void setButtonDrawable(android.graphics.drawable.Drawable drawable) {
+    }
+
+    /** 표시를 그린다. */
+    void drawMark(Canvas canvas, float left, float top, float size) {
+        Host.drawMark(canvas, left, top, size, checked, false, isEnabled());
+    }
+
+    @Override
+    protected void onDraw(Canvas canvas) {
+        float size = 20;
+        drawMark(canvas, 6, (getHeight() - size) / 2f, size);
+    }
+}
