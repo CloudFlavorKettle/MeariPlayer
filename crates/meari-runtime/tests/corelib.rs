@@ -167,3 +167,52 @@ fn files_stay_inside_the_mounted_folder() {
     assert!(!outside.exists());
     assert!(!storage.0.parent().unwrap().join("escaped.txt").exists());
 }
+
+/// 검사 하나(void 메서드)를 부른 결과.
+fn run_void(name: &str) -> (Runtime, meari_runtime::Result<Option<Value>>) {
+    let storage = TempDir::new(name);
+    let mut runtime = runtime(&storage);
+    let result = runtime.call(CASES, &format!("{name}()V"), &[]);
+    (runtime, result)
+}
+
+#[test]
+fn an_uncaught_exception_in_a_thread_stops_the_program() {
+    // 스레드를 시작하는 것까지는 된다. 스레드가 차례를 받아 돌다가 예외가 난다.
+    let (mut runtime, started) = run_void("threadCrash");
+    started.unwrap();
+    let error = runtime.run_pending().unwrap_err().to_string();
+    assert!(error.contains("IllegalStateException"), "{error}");
+    assert!(error.contains("스레드에서 난 오류"), "{error}");
+    // 죽은 스레드는 다시 돌지 않는다.
+    assert!(!runtime.run_pending().unwrap());
+    assert_eq!(runtime.next_event(), None);
+}
+
+#[test]
+fn waiting_that_can_never_end_is_an_error_not_a_hang() {
+    for case in ["waitForever", "deadlock"] {
+        let (_runtime, result) = run_void(case);
+        let error = result.unwrap_err().to_string();
+        assert!(error.contains("서로를 기다리며"), "{case}: {error}");
+    }
+}
+
+#[test]
+fn time_is_the_runtimes_own_clock() {
+    let storage = TempDir::new("clock");
+    let mut runtime = runtime(&storage);
+    runtime.use_manual_clock();
+    let before = runtime.now_nanos();
+    let wall = runtime.wall_millis();
+    // 손으로 돌리는 시계에서는 잠드는 만큼만 시간이 흐른다 (진짜로 기다리지 않는다).
+    let started = std::time::Instant::now();
+    runtime
+        .call("Ljava/lang/Thread;", "sleep(J)V", &[Value::Long(60_000)])
+        .unwrap();
+    assert!(started.elapsed() < std::time::Duration::from_secs(10));
+    assert_eq!(runtime.now_nanos() - before, 60_000_000_000);
+    assert_eq!(runtime.wall_millis() - wall, 60_000);
+    runtime.advance(250).unwrap();
+    assert_eq!(runtime.now_nanos() - before, 60_250_000_000);
+}

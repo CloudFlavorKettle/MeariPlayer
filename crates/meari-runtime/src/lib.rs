@@ -22,11 +22,14 @@ mod intrinsics;
 pub mod java;
 mod native;
 pub mod pixmap;
+mod reflect;
 mod runtime;
 mod strings;
+mod threads;
 mod value;
 
-pub use app::{default_data_root, App};
+pub use android::screens::Touch;
+pub use app::{default_data_root, keys, App};
 pub use class::{Body, Class, ClassId, Element, Kind, Method, MethodId, NativeClass, NativeFn};
 pub use error::{Error, ErrorKind, Result};
 pub use heap::{ArrayData, Native, Object};

@@ -39,4 +39,11 @@ stringBytes	16 [-21, -87, -108, -20] 메아리 abc é ??? abc é abc 9 Hi UEE 65
 stringKeys	joined joined 3105 true 47452732
 stringMethods	Meari World|Hello|7|4|14|-1|true|true|true|HELLO, MEARI WORLD|hello, meari world|HeLLo, Meari WorLd|Hello, 메아리 World|13|-1|true|Hello, Meari World!|Hell|22|true|1.5ctrue99
 textEncoding	28 메아리 😀 é|둘째 줄|8 [-23, 63] 61,fffd,62,fffd, UEE null
+threadBasics	worker false 7 worker false once true true
+threadInterrupt	interrupted false true refused false
+threadJoin	false [500500, 2001000, 4501500] false
+threadLocals	없음 other main
+threadSleepOrder	[a, b, c] true true
+threadSynchronized	12000 false
+threadWaitNotify	1 4 9 16 25 36 needs lock
 treeMap	{apple=5, banana=6, kiwi=4, pear=4} apple 4 {apple=5, banana=6} banana [4, 3, 2, 1, 0] {pear=4, kiwi=4, banana=6, apple=5}

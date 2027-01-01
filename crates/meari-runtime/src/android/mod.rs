@@ -8,6 +8,7 @@
 
 pub mod graphics;
 pub mod inflate;
+pub mod screens;
 pub mod ui;
 mod views;
 
@@ -37,6 +38,21 @@ pub const BUTTON: &str = "Landroid/widget/Button;";
 pub struct ActivityData {
     /// `setContentView`로 지정한 화면의 뿌리 뷰.
     pub content: Option<ObjRef>,
+    /// 앱이 `finish()`를 불렀다.
+    pub finishing: bool,
+    /// `getWindow()`가 내준 객체.
+    pub window: Option<ObjRef>,
+    /// 이 화면을 열 때 쓴 Intent (`getIntent`). 첫 화면은 없다.
+    pub intent: Option<ObjRef>,
+    /// `startActivityForResult`의 요청 번호. 결과를 바라지 않고 열었으면 음수.
+    pub request: i32,
+    /// `setResult`로 정한 결과.
+    pub result_code: i32,
+    pub result_data: Option<ObjRef>,
+    /// 다른 화면에 가려지는 동안 기억해 두는 키보드 초점.
+    pub saved_focus: Option<ObjRef>,
+    /// 뒤로 가기 키를 이 화면의 기본 동작이 받아 두었다 (뗄 때 닫는다).
+    pub back_pressed: bool,
 }
 
 /// `android.view.View`의 상태.
@@ -70,6 +86,14 @@ pub struct ViewData {
     pub surface: Option<graphics::Surface>,
     /// `onDraw`가 마지막으로 그린 그림.
     pub picture: Option<graphics::SharedPixmap>,
+    /// 뷰를 만들 때 받은 Context (보통 Activity).
+    pub context: Option<ObjRef>,
+    /// 키보드 입력을 받을 수 있는가 (`setFocusable`).
+    pub focusable: bool,
+    /// `setOnTouchListener`로 받은 것.
+    pub on_touch: Option<ObjRef>,
+    /// 앱의 클래스가 `onTouchEvent`를 재정의했다.
+    pub touch_hook: bool,
 }
 
 /// `View.VISIBLE`(0), `INVISIBLE`(4), `GONE`(8).
@@ -201,6 +225,10 @@ impl ViewData {
             known_size: (0, 0),
             surface: None,
             picture: None,
+            context: None,
+            focusable: false,
+            on_touch: None,
+            touch_hook: false,
         })
     }
 }
@@ -369,6 +397,72 @@ fn register_host(runtime: &mut Runtime) {
     runtime.register_intrinsic(HOST, "windowHeight", "()I", |runtime, _| {
         Ok(Some(Value::Int(runtime.window_size().1)))
     });
+    runtime.register_intrinsic(HOST, "notice", "(Ljava/lang/String;)V", |runtime, args| {
+        if let Some(what) = reference(args, 0).and_then(|what| runtime.string_value(what)) {
+            runtime.notice(what);
+        }
+        Ok(None)
+    });
+    runtime.register_intrinsic(HOST, "uptimeMillis", "()J", |runtime, _| {
+        Ok(Some(Value::Long((runtime.now_nanos() / 1_000_000) as i64)))
+    });
+    runtime.register_intrinsic(HOST, "onMainThread", "()Z", |runtime, _| {
+        Ok(Some(Value::Int(runtime.on_main_thread() as i32)))
+    });
+    runtime.register_intrinsic(
+        HOST,
+        "enqueue",
+        "(Landroid/os/Message;J)V",
+        |runtime, args| {
+            let Some(message) = reference(args, 0) else {
+                return Err(runtime.throw(NULL_POINTER_EXCEPTION, "message == null"));
+            };
+            runtime.enqueue_message(message, crate::native::long(args, 1));
+            Ok(None)
+        },
+    );
+    runtime.register_intrinsic(
+        HOST,
+        "removeMessages",
+        "(Landroid/os/Handler;ILjava/lang/Object;Ljava/lang/Runnable;I)V",
+        |runtime, args| {
+            let (handler, what) = (reference(args, 0), int(args, 1));
+            let (token, callback, how) = (reference(args, 2), reference(args, 3), int(args, 4));
+            runtime.retain_messages(|runtime, message| {
+                let field = |key: &str| runtime.get_field(message, key);
+                if field("target:Landroid/os/Handler;")? != Value::Ref(handler) {
+                    return Ok(true);
+                }
+                let posted = field("callback:Ljava/lang/Runnable;")?;
+                let matches = match how {
+                    0 => posted == Value::NULL && field("what:I")? == Value::Int(what),
+                    1 => posted == Value::Ref(callback),
+                    _ => true,
+                };
+                let token_matches =
+                    token.is_none() || field("obj:Ljava/lang/Object;")? == Value::Ref(token);
+                Ok(!(matches && token_matches))
+            })?;
+            Ok(None)
+        },
+    );
+    runtime.register_intrinsic(
+        HOST,
+        "hasMessages",
+        "(Landroid/os/Handler;I)Z",
+        |runtime, args| {
+            let (handler, what) = (reference(args, 0), int(args, 1));
+            for message in runtime.queued_messages() {
+                if runtime.get_field(message, "target:Landroid/os/Handler;")? == Value::Ref(handler)
+                    && runtime.get_field(message, "callback:Ljava/lang/Runnable;")? == Value::NULL
+                    && runtime.get_field(message, "what:I")? == Value::Int(what)
+                {
+                    return Ok(Some(Value::Int(1)));
+                }
+            }
+            Ok(Some(Value::Int(0)))
+        },
+    );
     runtime.register_intrinsic(HOST, "dataDir", "()Ljava/lang/String;", |runtime, _| {
         let dir = data_dir(&package(runtime)?);
         Ok(Some(runtime.new_string(&dir)?.into()))
@@ -453,6 +547,17 @@ pub fn register(runtime: &mut Runtime) -> Result<()> {
     ))?;
     runtime.define_class(
         NativeClass::new(RESOURCES, Some(OBJECT))
+            .method(
+                "getDisplayMetrics",
+                "()Landroid/util/DisplayMetrics;",
+                |runtime, _| {
+                    runtime.call(
+                        "Ldev/meari/android/Host;",
+                        "displayMetrics()Landroid/util/DisplayMetrics;",
+                        &[],
+                    )
+                },
+            )
             .method("getString", "(I)Ljava/lang/String;", resource_string)
             .method("getText", "(I)Ljava/lang/CharSequence;", resource_string)
             .method("getColor", "(I)I", |runtime, args| {
@@ -479,6 +584,7 @@ pub fn register(runtime: &mut Runtime) -> Result<()> {
     )?;
     runtime.define_class(
         NativeClass::new(CONTEXT, Some(OBJECT))
+            .with(screens::context_methods)
             .method("getString", "(I)Ljava/lang/String;", resource_string)
             .method("getText", "(I)Ljava/lang/CharSequence;", resource_string)
             .method(
@@ -572,13 +678,8 @@ pub fn register(runtime: &mut Runtime) -> Result<()> {
                         .and_then(|name| runtime.string_value(name))
                         .unwrap_or_default();
                     match name.as_str() {
-                        "window" => {
-                            let class = "Ldev/meari/android/WindowManagerImpl;";
-                            let id = runtime.find_class(class)?;
-                            let object = runtime.new_object(id)?;
-                            runtime.call(class, "<init>()V", &[object.into()])?;
-                            Ok(Some(object.into()))
-                        }
+                        "window" => new_plain(runtime, "Ldev/meari/android/WindowManagerImpl;"),
+                        "sensor" => new_plain(runtime, "Landroid/hardware/SensorManager;"),
                         // 없는 서비스는 폰에서도 null이다. 어떤 것을 찾았는지는 적어 둔다.
                         _ => {
                             runtime.notice(format!("Context.getSystemService(\"{name}\")"));
@@ -605,11 +706,69 @@ pub fn register(runtime: &mut Runtime) -> Result<()> {
 
     runtime.define_class(
         NativeClass::new(ACTIVITY, Some(CONTEXT))
+            .with(screens::activity_methods)
             .method("<init>", "()V", |runtime, args| {
-                runtime.object_mut(this(args)).native = Native::Activity(ActivityData::default());
+                runtime.object_mut(this(args)).native = Native::Activity(ActivityData {
+                    request: -1,
+                    ..ActivityData::default()
+                });
                 Ok(None)
             })
             .method("onCreate", "(Landroid/os/Bundle;)V", |_, _| Ok(None))
+            // 생명주기: 켜질 때 onCreate → onStart → onResume, 닫힐 때 onPause → onStop →
+            // onDestroy 순서로 불린다. 앱이 재정의한다.
+            .method("onStart", "()V", |_, _| Ok(None))
+            .method("onRestart", "()V", |_, _| Ok(None))
+            .method("onResume", "()V", |_, _| Ok(None))
+            .method("onPostCreate", "(Landroid/os/Bundle;)V", |_, _| Ok(None))
+            .method("onPostResume", "()V", |_, _| Ok(None))
+            .method("onPause", "()V", |_, _| Ok(None))
+            .method("onStop", "()V", |_, _| Ok(None))
+            .method("onDestroy", "()V", |_, _| Ok(None))
+            .method("onSaveInstanceState", "(Landroid/os/Bundle;)V", |_, _| {
+                Ok(None)
+            })
+            .method(
+                "onRestoreInstanceState",
+                "(Landroid/os/Bundle;)V",
+                |_, _| Ok(None),
+            )
+            .method("onWindowFocusChanged", "(Z)V", |_, _| Ok(None))
+            .method(
+                "runOnUiThread",
+                "(Ljava/lang/Runnable;)V",
+                |runtime, args| {
+                    runtime.call(
+                        "Ldev/meari/android/Host;",
+                        "runOnMain(Ljava/lang/Runnable;)V",
+                        &[args[1]],
+                    )
+                },
+            )
+            .method("getWindow", "()Landroid/view/Window;", |runtime, args| {
+                if let Some(window) = activity(runtime, this(args))?.window {
+                    return Ok(Some(window.into()));
+                }
+                let window = new_plain(runtime, "Landroid/view/Window;")?;
+                if let (Native::Activity(data), Some(Value::Ref(window))) =
+                    (&mut runtime.object_mut(this(args)).native, window)
+                {
+                    data.window = window;
+                }
+                Ok(window)
+            })
+            // 앱이 스스로 끝내 달라고 한다. 창을 가진 쪽이 보고 닫는다.
+            .method("finish", "()V", |runtime, args| {
+                if let Native::Activity(data) = &mut runtime.object_mut(this(args)).native {
+                    data.finishing = true;
+                }
+                Ok(None)
+            })
+            .method("isFinishing", "()Z", |runtime, args| {
+                Ok(Some(Value::Int(
+                    activity(runtime, this(args))?.finishing as i32,
+                )))
+            })
             // 이 Activity만의 설정 저장소. 이름은 Activity 클래스의 짧은 이름이다.
             .method(
                 "getPreferences",
@@ -648,6 +807,14 @@ pub fn register(runtime: &mut Runtime) -> Result<()> {
             }),
     )?;
     views::register(runtime)
+}
+
+/// 인자 없는 생성자로 객체를 만든다.
+fn new_plain(runtime: &mut Runtime, class: &str) -> Result<Option<Value>> {
+    let id = runtime.find_class(class)?;
+    let object = runtime.new_object(id)?;
+    runtime.call(class, "<init>()V", &[object.into()])?;
+    Ok(Some(object.into()))
 }
 
 /// Activity의 화면을 이 뷰로 바꾼다.

@@ -62,5 +62,6 @@ jobs:
             tests/fixtures/label.apk
             tests/fixtures/menu.apk
             tests/fixtures/draw.apk
+            tests/fixtures/motion.apk
             LICENSE
             third_party/aosp-libcore/NOTICE

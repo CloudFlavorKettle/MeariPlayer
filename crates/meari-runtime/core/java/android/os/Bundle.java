@@ -14,6 +14,14 @@ public final class Bundle {
     public Bundle() {
     }
 
+    public Bundle(Bundle other) {
+        map.putAll(other.map);
+    }
+
+    public void putAll(Bundle other) {
+        map.putAll(other.map);
+    }
+
     public int size() {
         return map.size();
     }

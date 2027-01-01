@@ -130,6 +130,47 @@ fn drawn_pictures_are_shown_and_replaced() {
     assert!(output.contains("\"공 1, 생김 1, 바뀜 1\""), "{output}");
 }
 
+/// 앱의 스레드와 예약된 일이 시간에 맞춰 돌고, 키보드와 다른 화면이 이어진다.
+/// 윈도우에서는 진짜 창이 키 메시지를 받아 앱에 전하는 길을 거친다.
+#[test]
+fn time_keys_and_screens_reach_the_app() {
+    let apk = concat!(
+        env!("CARGO_MANIFEST_DIR"),
+        "/../../tests/fixtures/motion.apk"
+    );
+    let output = stdout(&[
+        "run",
+        apk,
+        "--wait",
+        "5000",
+        "--keydown",
+        "up",
+        "--keyup",
+        "up",
+        "--click",
+        "240,340",
+        "--keydown",
+        "back",
+        "--keyup",
+        "back",
+    ]);
+    // 5초 동안: 1초마다 하는 일이 다섯 번, 공은 벽에서 한 번 튕겼다.
+    assert!(output.contains("\"0초 / 만듦 보임\""), "{output}");
+    assert!(output.contains("5000밀리초 지남."), "{output}");
+    assert!(output.contains("\"5초 / 만듦 보임\""), "{output}");
+    assert!(output.contains("\"튕김 1번\""), "{output}");
+    // 위쪽 방향키는 공이 받지 않아 화면(Activity)으로 간다.
+    assert!(output.contains("키 누름 → 앱이 처리했습니다."), "{output}");
+    assert!(output.contains("\"다른 키 1번 (번호 19)\""), "{output}");
+    // 버튼으로 두 번째 화면을 열고, 뒤로 가기(Esc)로 닫는다.
+    assert!(output.contains("\"닫기\""), "{output}");
+    assert!(output.contains("키 뗌 → 앱이 처리했습니다."), "{output}");
+    assert!(
+        output.contains("\"설명 닫힘: 요청 5, 결과 0, 말 없음\""),
+        "{output}"
+    );
+}
+
 #[test]
 fn dex_lists_classes_and_code() {
     let output = stdout(&["dex", HELLO_APK, "--code"]);

@@ -65,6 +65,9 @@ crates/
     heap.rs          객체 저장소 (핸들 방식)
     java.rs          런타임이 직접 구현하는 자바 클래스 (Object, Class, Throwable과 기본 예외,
                      Enum, System, ThreadLocal)
+    threads.rs       스레드(차례대로 조금씩 돌리기), 잠금(synchronized)·wait·notify, 시계,
+                     메인 스레드의 할 일 줄(Handler가 맡긴 것)
+    reflect.rs       이름으로 메서드 찾아 부르기 (Class.getMethod, Method.invoke)
     strings.rs       String·StringBuilder·StringBuffer의 메서드, 글자 인코딩, System.arraycopy
     format.rs        서식 문자열 해석 (String.format, printf)
     files.rs         앱이 보는 경로를 이 컴퓨터의 폴더로 잇기, 파일 읽고 쓰기
@@ -72,8 +75,10 @@ crates/
     core/core.dex    AOSP에서 가져온 자바 기본 부품을 변환한 것. 실행 파일에 담긴다 (커밋됨)
     core/java/       AOSP 것을 쓸 수 없어 메아리가 자바로 직접 쓴 부품. core.dex에 함께 들어간다.
                      안드로이드 부품 가운데 자바로 쓰는 편이 쉬운 것도 여기 있다 (android/:
-                     Bundle, Handler, Message, SurfaceView, Display, SharedPreferences,
+                     Bundle, Handler, Message, Looper, Intent, MotionEvent, KeyEvent,
+                     SurfaceView, Display, SharedPreferences, SensorManager,
                      graphics/의 Canvas·Bitmap·Path·Paint·Rect·RectF·Color 등.
+                     java/lang/Thread도 여기 있다.
                      dev/meari/android/: 그 구현과, 런타임에 묻는 창구 Host)
     android/         Context(저장 폴더, 리소스, 설정 저장소), Resources, Activity, Log
       views.rs         뷰 클래스들: View, ViewGroup, LinearLayout, FrameLayout, TableLayout,
@@ -81,16 +86,20 @@ crates/
       inflate.rs       화면 XML(res/layout)을 읽어 뷰 만들기, XML 속성 적용
       graphics.rs      앱이 직접 그리는 길: Canvas·Bitmap·Path의 Rust 구현, SurfaceView의
                        그릴 곳, onDraw 부르기
-      ui.rs            뷰 트리의 측정·배치, 그리기, 클릭 전달
+      ui.rs            뷰 트리의 측정·배치, 그리기, 눌린 뷰·키 받을 뷰 찾기
+      screens.rs       화면(Activity) 쌓기와 생명주기, 다른 화면 열고 닫기, 터치·키 전달
     canvas.rs        Canvas 트레이트(그리기 인터페이스) + 기록용 HeadlessCanvas
     pixmap.rs        점으로 된 그림(Pixmap)과 그 위에 도형 그리기. 앱이 직접 그리는 것은
                      모두 여기서 점 단위로 그려진다
-    app.rs           App: APK를 열어 실행. 플레이어는 render와 click만 부른다
+    app.rs           App: APK를 열어 실행. 플레이어는 render, touch·key(입력), tick(앱의
+                     스레드와 예약된 일 돌리기)을 부른다
   meari-player/    실행 파일 둘                                  (있음)
     main.rs          `meari`: 명령줄 (manifest, resources, dex, run, register, unregister)
     bin/meariw.rs    `meariw`: .apk 더블클릭이 부르는 프로그램. 콘솔 없이 창만 띄움.
                      파일 없이 실행하면 관리 창
-    win32.rs         윈도우 창: GDI로 그리는 Canvas, 클릭 전달, 오류 알림 상자
+    win32.rs         윈도우 창: GDI로 그리는 Canvas, 마우스·키보드 전달, 앱에 차례 주기,
+                     오류 알림 상자
+    input.rs         윈도우 키 번호 ↔ 안드로이드 키 번호
     assoc.rs         .apk 파일 연결 등록·해제 (현재 사용자의 레지스트리)
     journal.rs       앱 실행 기록 (앱 창이 적고 관리 창이 읽는다)
     manager/         관리 창
@@ -106,11 +115,13 @@ testapps/memo/     글자 입력 테스트 앱. 입력창(EditText)이 없는 �
 testapps/label/    리소스 테스트 앱 (앱 이름·글자·색을 리소스 번호로 꺼낸다)
 testapps/menu/     화면 XML 테스트 앱 (화면을 res/layout/main.xml로 만들고, 설정 저장소를 쓴다)
 testapps/draw/     직접 그리기 테스트 앱 (onDraw로 그리는 뷰와, Canvas를 빌려 그리는 SurfaceView)
+testapps/motion/   스레드·입력 테스트 앱 (스레드가 공을 굴리고, Handler가 1초마다 글자를 바꾸고,
+                   터치·방향키를 받고, 두 번째 화면을 열었다 닫는다)
 testapps/interp/   해석기 검사용 자바 프로그램(Cases.java)과 build.sh
 testapps/corelib/  자바 기본 부품 검사용 자바 프로그램(Cases.java)과 build.sh
 third_party/aosp-libcore/  AOSP 6.0.1에서 가져온 자바 소스(src/, 원본 그대로), NOTICE,
                    add.sh(파일 가져오기), build.sh(core.dex 만들기), README.md
-tests/fixtures/    빌드된 hello.apk, counter.apk, memo.apk, label.apk, menu.apk, draw.apk, interp*.dex, corelib.dex, *.expected.txt (커밋됨)
+tests/fixtures/    빌드된 hello.apk, counter.apk, memo.apk, label.apk, menu.apk, draw.apk, motion.apk, interp*.dex, corelib.dex, *.expected.txt (커밋됨)
 docs/THIRD-PARTY.md  외부 코드·도구 라이선스 기록
 ```
 
@@ -127,11 +138,14 @@ cargo run -- run tests/fixtures/hello.apk                  # 창을 띄운다 (�
 cargo run -- run tests/fixtures/hello.apk --click 200,45   # 클릭하고 화면 내용을 글로 출력한 뒤 끝냄
 cargo run -- run tests/fixtures/hello.apk --headless       # 창 없이 화면 내용만 출력
 cargo run -- run tests/fixtures/counter.apk --click 200,45 # 두 번 실행하면 숫자가 이어진다 (파일 저장)
+cargo run -- run tests/fixtures/motion.apk --headless --wait 5000 --keydown left --keyup left
+                                                           # 시간을 흘려보내고(밀리초) 키를 누르고 뗀다.
+                                                           # --wait가 있으면 진짜로 기다리지 않는다
 cargo build && target\debug\meariw                        # 관리 창 (윈도우). `meari manager`도 같다
 cargo build && target\debug\meari register                 # .apk 더블클릭 등록 (윈도우)
 target\debug\meari unregister                              # 등록 해제
 ```
-테스트 앱을 고쳤을 때만 `testapps/hello/build.sh`로 hello.apk를 다시 만든다 (`testapps/counter`, `testapps/memo`, `testapps/label`, `testapps/menu`, `testapps/draw`도 같다)
+테스트 앱을 고쳤을 때만 `testapps/hello/build.sh`로 hello.apk를 다시 만든다 (`testapps/counter`, `testapps/memo`, `testapps/label`, `testapps/menu`, `testapps/draw`, `testapps/motion`도 같다)
 (필요한 도구는 스크립트 머리말 참고). `testapps/interp/build.sh`도 같다: Cases.java를
 고쳤을 때만 돌리며, DEX 둘과 함께 진짜 자바에서 돌린 기대 결과도 다시 만든다.
 
@@ -237,7 +251,7 @@ ARM 번역, .so 로딩, OpenGL ES, 구글 플레이 서비스, 게임 호환, �
   직접 시작한 앱만 안다), 시작 메뉴 등록, 관리 창 하나만 뜨게 하기.
 
 ### 호환성: 자바 기본 부품 가져오기 (숫자·컬렉션·문자열·스트림 완료)
-- AOSP 6.0.1(libcore, 태그 `android-6.0.1_r81`)의 자바 소스 106개를 고치지 않고 가져와
+- AOSP 6.0.1(libcore, 태그 `android-6.0.1_r81`)의 자바 소스 113개를 고치지 않고 가져와
   `core.dex`로 변환했다. 런타임이 시작할 때 올리고, 클래스는 처음 쓰일 때 준비된다.
   - 숫자: `Integer`, `Long`, `Short`, `Byte`, `Character`, `Boolean`, `Float`, `Double`,
     `Number`, `Math`
@@ -254,18 +268,18 @@ ARM 번역, .so 로딩, OpenGL ES, 구글 플레이 서비스, 게임 호환, �
   끼우지 않은 네이티브 메서드는 이름을 담은 오류로 멈춘다.
 - AOSP 코드가 기계어 라이브러리(ICU, Unsafe)에 기대어 쓸 수 없는 클래스는 공개된 API
   설명에 맞춰 직접 쓴다: Rust로(서식 문자열, 실수 표기) 또는 자바로(`core/java/`의
-  `InputStreamReader`, `OutputStreamWriter`, `AtomicReference`). 안드로이드 6.0 뒤에 생긴
+  `InputStreamReader`, `OutputStreamWriter`, `AtomicReference`, `Thread`). 안드로이드 6.0 뒤에 생긴
   기능(`Optional`, 스트림, `java.time` 등)도 원본이 GPL 계열이라 필요할 때 직접 쓴다.
 - 같은 이름의 클래스가 `core.dex`와 Rust 양쪽에 있으면 런타임을 만들 때 오류가 난다.
 - `System.out`·`System.err`은 이 프로그램의 표준 출력·표준 오류로 나간다. 테스트는
   `Runtime::capture_console`로 모아서 본다. `String.split`은 구분자가 평범한 글자일 때만
   된다(AOSP의 빠른 경로). 서식(`String.format`, `printf`)은 언어 설정과 무관하게 영어식
   숫자 표기이고, 반올림은 요즘 자바(OpenJDK)와 같게 맞췄다.
-- 확인 방법: `testapps/corelib/Cases.java`의 검사 42개를 진짜 자바에서 돌린 결과와
+- 확인 방법: `testapps/corelib/Cases.java`의 검사 49개를 진짜 자바에서 돌린 결과와
   비교한다 (`crates/meari-runtime/tests/corelib.rs`). 구현마다 달라도 되는 동작
   (`HashMap`의 순서, `skip`이 건너뛰는 양)에는 검사가 기대지 않게 썼다.
 - 파일을 더하는 방법은 `third_party/aosp-libcore/README.md`.
-- 다음 후보: 정규식, 스레드, 쓰레기 수집. 그 뒤 작은 오픈소스 앱 하나를 목표로 잡는다.
+- 다음 후보: 정규식, 쓰레기 수집.
 
 ### 파일 읽고 쓰기 (완료)
 - 앱은 안드로이드식 경로를 그대로 본다. 런타임이 `/data/data/<패키지>`(와
@@ -286,7 +300,7 @@ ARM 번역, .so 로딩, OpenGL ES, 구글 플레이 서비스, 게임 호환, �
 - 아직 없는 것: 공유 저장소(`/sdcard`, `getExternalFilesDir`), `SharedPreferences`,
   데이터베이스, 남은 용량 묻기, `deleteOnExit`, 심볼릭 링크.
 
-### 첫 진짜 앱: Dodge (진행 중)
+### 첫 진짜 앱: Dodge (게임은 됨, 설정 화면은 안 됨)
 - 목표: F-Droid의 오픈소스 게임 Dodge(`com.dozingcatsoftware.dodge`, GPL-3.0)를 고치지
   않고 실행한다. 공을 움직여 적을 피하는 게임으로, 자바로 화면을 직접 그린다.
   APK는 GPL이라 저장소에 넣지 않는다. 시험할 때만 f-droid.org에서 받아 쓴다.
@@ -299,8 +313,8 @@ ARM 번역, .so 로딩, OpenGL ES, 구글 플레이 서비스, 게임 호환, �
 | 1 | 리소스 표 읽기: 앱 이름, 글자, 색, 숫자 (`Resources`, `Context.getString`) | 완료 |
 | 2 | XML 화면 읽기(`setContentView(int)`, `findViewById`)와 Dodge가 쓰는 뷰들 | 완료 |
 | 3 | 직접 그리기: `Canvas`, `Paint`, `Path`, `Bitmap`, `SurfaceView` | 완료 |
-| 4 | 스레드와 `Handler`(게임이 스스로 움직이게) | |
-| 5 | 터치·키보드 입력, 설정 저장(`SharedPreferences`), 나머지 자잘한 것 | |
+| 4 | 스레드와 `Handler`(게임이 스스로 움직이게) | 완료 |
+| 5 | 터치·키보드 입력, 설정 저장(`SharedPreferences`), 나머지 자잘한 것 | 완료 (설정 화면 빼고) |
 
 - 2단계 뒤의 Dodge: 메뉴 화면이 폰에서와 같은 배치로 뜬다 (Wine에서 창으로 확인).
   "Free Play"를 누르면 메뉴가 사라지고 게임이 시작되지만 게임판은 아직 그려지지 않는다
@@ -310,6 +324,61 @@ ARM 번역, .so 로딩, OpenGL ES, 구글 플레이 서비스, 게임 호환, �
   장면을 그리므로 화면에는 아직 검은 게임판만 보인다. 게임 스레드가 하는 일(한 박자
   진행 → 장면 그리기)을 시험용 코드로 대신 불러 보니 Dodge가 그린 게임판(출발·도착 구역,
   공, 총알들)이 그대로 나왔고, 디버그 빌드에서 장면당 2ms쯤 걸렸다.
+- 4·5단계 뒤의 Dodge: 게임이 된다. 메뉴에서 "New Game"이나 "Free Play"를 누르면 총알들이
+  스스로 움직이고, 마우스로 끌거나 방향키로 공을 옮겨 도착 구역에 닿으면 다음 판으로
+  넘어간다. 목숨·판 숫자가 바뀌고, 최고 기록이 설정 저장소에 남아 다시 켜도 보인다.
+  Esc(뒤로 가기)는 게임을 멈추고 메뉴를 보여 준다. "Help/About"은 두 번째 화면으로 열린다.
+  Wine의 창에서 직접 눌러 확인했고, 릴리스 빌드로 CPU의 10~16%쯤을 쓴다.
+  - 안 되는 것: "Preferences"(`android.preference.PreferenceActivity`가 없어 멈춘다),
+    기울여서 조종하기(센서 없음), 메뉴 키의 옵션 메뉴.
+- 스레드 (`threads.rs`, `exec/`):
+  - 운영체제의 스레드를 쓰지 않는다. 자바 스레드 하나는 "멈췄다 이어 갈 수 있는 실행"
+    (`exec::Task`: 해석기의 호출 기록 묶음)이고, 런타임이 한 번에 하나씩 차례를 준다.
+    차례는 명령어 2만 개를 돌았거나, 잠들거나(sleep), 기다리게 되면(join, wait, 남이 쥔
+    잠금) 넘어간다. 그래서 런타임 안쪽은 동시에 두 곳에서 건드려지지 않는다.
+  - 메인 스레드는 멈추지 않는다: 창이 부른 일(그리기, 입력, 예약된 일)을 끝까지 하고
+    돌아온다. 메인 스레드나, 런타임의 부품이 부른 자바 코드처럼 멈출 수 없는 자리에서
+    기다려야 하면 그 자리에서 다른 스레드들을 돌린다. 아무도 깨워 줄 수 없으면 멈춰 있지
+    않고 "서로를 기다리며…" 오류로 끝난다.
+  - 다른 스레드들은 창이 `App::tick`(→ `Runtime::run_pending`)을 부를 때 돈다. 창은
+    메시지를 처리하는 사이사이에 부르고, `App::next_tick_in`이 알려 주는 때까지 쉰다.
+  - `synchronized`는 진짜 잠금이다 (같은 스레드는 겹쳐 쥘 수 있다). `Object.wait`·
+    `notify`·`notifyAll`, `Thread`의 `start`·`join`·`sleep`·`yield`·`interrupt`·`isAlive`,
+    스레드마다 따로인 `ThreadLocal`.
+  - 스레드에서 아무도 받지 않은 예외가 나면 앱 전체가 그 오류로 멈춘다 (폰과 같다).
+  - 시계는 런타임의 것 하나다 (`System.nanoTime`·`currentTimeMillis`, `SystemClock`,
+    `Thread.sleep`, Handler의 예약이 모두 이것을 본다). 보통은 진짜 시계이고, 테스트와
+    `--wait`는 손으로 돌리는 시계(`App::open_with_manual_clock`, `App::advance`)를 쓴다:
+    진짜로 기다리지 않고, 같은 순서로 부르면 항상 같은 결과가 나온다.
+  - `Handler`: 메인 스레드의 할 일 줄은 런타임에 있다 (`post`·`postDelayed`·`sendMessage*`·
+    `removeCallbacks`·`removeMessages`, `View.post`, `Activity.runOnUiThread`). 다른
+    스레드에서 맡겨도 메인 스레드의 차례에 돈다.
+  - 아직 없는 것: 다른 스레드의 `Looper`(`Looper.prepare`·`loop`, `HandlerThread`),
+    `java.util.concurrent`(잠금, 스레드 풀, `Atomic*` 대부분), `AsyncTask`, `Timer`,
+    데몬 스레드·우선순위의 실제 효과, `Thread.getStackTrace`, 여러 CPU 쓰기(스레드가
+    많아도 한 번에 하나만 돈다).
+- 화면과 입력 (`android/screens.rs`):
+  - 화면(Activity)은 쌓인다. `startActivity`·`startActivityForResult`(같은 앱의 클래스를
+    이름으로 가리킨 것만)로 위에 쌓고, `finish`나 뒤로 가기로 닫으며, 결과는
+    `onActivityResult`로 돌아온다. 맨 위 화면만 그려지고 입력을 받는다. 마지막 화면이
+    닫히면 앱 창이 닫힌다. `Intent`는 덧붙인 값(extras)을 나른다.
+  - 생명주기: onCreate → onStart → onResume, 가려질 때 onPause → onStop, 다시 보일 때
+    onRestart → onStart → onResume, 닫힐 때 onDestroy. 창을 닫을 때도 차례로 부른다.
+    창을 작게 접는 것(최소화)과 상태 저장·되살리기(`onSaveInstanceState`)는 잇지 않았다.
+  - 터치: 마우스 왼쪽 단추가 손가락 하나다 (누름·끌기·뗌). 누른 자리의 가장 안쪽 뷰부터
+    위로 올라가며 터치를 받는 뷰(`OnTouchListener`나 재정의한 `onTouchEvent`)를 찾고,
+    끌기와 뗌은 그 뷰가 계속 받는다. 누를 수 있는 뷰(버튼)는 뗄 때 클릭이 된다.
+  - 키보드: 윈도우 키를 안드로이드 키 번호로 바꿔(`input.rs`: 방향키, Enter, Esc=뒤로,
+    글자·숫자 등) 키를 받을 뷰의 `onKeyDown`·`onKeyUp`으로, 받지 않으면 Activity로 보낸다.
+    키를 받을 뷰는 앱이 `requestFocus`한 뷰, 없으면 화면에 보이는 첫 focusable 뷰다.
+  - 글자가 뷰의 너비를 넘으면 낱말 사이에서 줄을 바꾼다.
+  - 아직 없는 것: 다른 앱 열기(웹 주소 등. 알림만 남긴다), 여러 손가락, 마우스 휠,
+    글자 입력(EditText, IME), Tab·방향키로 초점 옮기기, XML의 `focusable` 속성,
+    옵션 메뉴(`Menu`), 대화 상자, `PreferenceActivity`, 센서(없다고 대답한다).
+- 확인: `testapps/motion`과 `crates/meari-runtime/tests/motion.rs`(손으로 돌리는 시계로
+  공의 자리와 글자를 확인), 진짜 자바와 비교하는 스레드 검사 7개(`testapps/corelib`),
+  스레드의 오류·서로 기다림이 멈춤이 아니라 오류가 되는지 보는 테스트, 윈도우 CI의
+  `run --wait --keydown`(진짜 창이 키 메시지를 받는 길). 캡처는 `docs/screenshots/motion.png`.
 - 직접 그리기:
   - 앱이 그리는 것은 창의 GDI가 아니라 런타임 안의 그림(`pixmap.rs`)에 점 단위로 그려진다
     (폰에서도 소프트웨어가 하는 일이다). 창은 완성된 그림을 `Canvas::draw_image`로 받아
@@ -349,10 +418,9 @@ ARM 번역, .so 로딩, OpenGL ES, 구글 플레이 서비스, 게임 호환, �
   - 받아 주기만 하고 하는 일이 없는 것은 `Runtime::notice`로 이름을 적어 둔다 (모르는 XML
     속성, 키보드 초점, 없는 시스템 서비스). `meari run`은 표준 오류에 알리고, 앱 창은
     기록에 적는다.
-  - 아직 없는 것: `<include>`·`<merge>`, RelativeLayout 등 다른 배치, ScrollView, 글자
-    줄바꿈(줄바꿈 문자로만 나눈다), 그림 바탕, `LayoutParams`를 코드로 바꾸기, `LayoutInflater`.
-- 자바로 쓴 안드로이드 부품 (`core/java/android`): `Bundle`, `Message`, `Handler`(만들 수만
-  있다. 일을 맡기는 메서드는 4단계), `SurfaceView`·`SurfaceHolder`, `android.graphics`의
+  - 아직 없는 것: `<include>`·`<merge>`, RelativeLayout 등 다른 배치, ScrollView, 그림 바탕, `LayoutParams`를 코드로 바꾸기, `LayoutInflater`.
+- 자바로 쓴 안드로이드 부품 (`core/java/android`): `Bundle`, `Message`, `Handler`, `Looper`,
+  `SystemClock`, `Intent`, `Uri`, `MotionEvent`, `KeyEvent`, `Window`, `SensorManager`, `SurfaceView`·`SurfaceHolder`, `android.graphics`의
   클래스들, `Display`·`WindowManager`·`DisplayMetrics`(화면 = 앱 창), `SharedPreferences`와
   `PreferenceManager`. 설정 저장소는 폰과 같은 자리(`shared_prefs/이름.xml`)에 같은 모양의
   XML로 적고, 읽을 때는 자기가 쓴 모양만 알아듣는다. `core.dex`를 만들 때 android.jar가
@@ -364,20 +432,19 @@ ARM 번역, .so 로딩, OpenGL ES, 구글 플레이 서비스, 게임 호환, �
   표에서 패닉하지 않는지 포함). F-Droid의 진짜 앱 8개의 리소스 표도 모두 읽힌다.
 
 - 미뤄 둔 것: 짝 없는 서러게이트가 든 문자열의 정확한 표현.
-- 런타임에서 미뤄 둔 것: 쓰레기 수집(지금은 객체가 계속 남음), 스레드(`synchronized`는
-  null 검사만 한다), 메서드 핸들 명령어 넷(`invoke-polymorphic`, `invoke-custom`,
+- 런타임에서 미뤄 둔 것: 쓰레기 수집(지금은 객체가 계속 남음), 메서드 핸들 명령어 넷(`invoke-polymorphic`, `invoke-custom`,
   `const-method-handle`, `const-method-type`; 만나면 이름을 담은 오류로 멈춘다),
-  예외의 `getStackTrace`·`printStackTrace`, 배열이 아닌 객체의 `clone()`.
+  예외의 `getStackTrace`(`printStackTrace`는 설명과 아는 만큼의 자리를 표준 오류에
+  적는다), 리플렉션의 대부분(`Class.getMethod`와 `Method.invoke`만 있다), 배열이 아닌 객체의 `clone()`.
 - 자바 기본 부품에서 아직 없는 것: 정규식(`Pattern`, `String.matches`·`replaceAll`,
   정규식이 필요한 `split`), `RandomAccessFile`, 파일 채널, `Locale`, `Charset` 객체,
-  `java.util.concurrent`, `java.text`, `java.nio`, `Thread`, 직렬화, `Character`의 유니코드
+  `java.util.concurrent`, `java.text`, `java.nio`, 직렬화, `Character`의 유니코드
   분류 일부, 16진 실수 읽기, 서식의 `%g`·`%a`·날짜(`%t`). 글자 인코딩은 UTF-8, US-ASCII,
   ISO-8859-1(문자열 변환은 UTF-16도)만 안다. 없는 클래스·메서드를 부르면 자바 예외가
   아니라 이름을 담은 런타임 오류로 멈추고, 앱이 catch할 수 없다.
-- 안드로이드 쪽에서 미뤄 둔 것: Activity 생명주기는 onCreate만 부른다(onStart,
-  onResume 없음). 기본 뷰(글자, 버튼)의 그리기는 Rust 쪽에 고정되어 있다. 다른 화면(Activity)으로 넘어가기(`Intent`)가 없다.
+- 안드로이드 쪽에서 미뤄 둔 것: 기본 뷰(글자, 버튼)의 그리기는 Rust 쪽에 고정되어 있다.
 - 창에서 미뤄 둔 것: 고해상도(DPI) 대응이 없어 배율이 높은 화면에서는 윈도우가
-  확대해 보여 주므로 약간 흐리다. 키보드 입력, 창 아이콘 없음.
+  확대해 보여 주므로 약간 흐리다. 창 아이콘 없음.
 - 해석기는 자바 메서드가 자바 메서드를 부를 때 Rust 스택을 쓰지 않는다 (호출 기록을
   목록에 쌓는다. 한도 4096). 런타임의 부품(네이티브 메서드)이 자바 메서드를 다시 부르는
   경우만 Rust 스택에 겹쳐 쌓이며, 이 깊이는 64로 제한한다. 한도를 넘으면 둘 다

@@ -23,6 +23,62 @@ public final class Host {
     /** 다 그린 것을 화면에 보이게 한다. */
     public static native void unlockCanvasAndPost(android.view.View view);
 
+    /** Resources.getDisplayMetrics: 지금 화면(앱 창)의 크기와 밀도. */
+    public static android.util.DisplayMetrics displayMetrics() {
+        android.util.DisplayMetrics metrics = new android.util.DisplayMetrics();
+        new android.view.Display(Host.class).getMetrics(metrics);
+        return metrics;
+    }
+
+    /** 받아 주기만 하고 하는 일이 없는 기능의 이름을 적어 둔다. */
+    public static native void notice(String what);
+
+    /** 앱이 시작한 뒤 흐른 시간(밀리초). */
+    public static native long uptimeMillis();
+
+    /** 지금 도는 스레드가 main인가. */
+    public static native boolean onMainThread();
+
+    /** 쪽지를 main의 줄에 세운다. when(uptimeMillis 기준)이 되면 target이 처리한다. */
+    public static native void enqueue(android.os.Message message, long when);
+
+    /**
+     * 줄에서 쪽지를 뺀다. how 0: what이 같은 것, 1: 할 일(callback)이 같은 것,
+     * 2: 전부. token이 null이 아니면 obj가 token인 것만.
+     */
+    public static native void removeMessages(
+            android.os.Handler handler, int what, Object token, Runnable callback, int how);
+
+    public static native boolean hasMessages(android.os.Handler handler, int what);
+
+    private static android.os.Handler main;
+
+    private static android.os.Handler mainHandler() {
+        if (main == null) {
+            main = new android.os.Handler(android.os.Looper.getMainLooper());
+        }
+        return main;
+    }
+
+    /** View.post 등: 할 일을 main 스레드에 맡긴다. */
+    public static boolean postToMain(Runnable action, long delayMillis) {
+        return mainHandler().postDelayed(action, delayMillis);
+    }
+
+    public static boolean removeFromMain(Runnable action) {
+        mainHandler().removeCallbacks(action);
+        return true;
+    }
+
+    /** Activity.runOnUiThread: main에서 불렀으면 바로 하고, 아니면 맡긴다. */
+    public static void runOnMain(Runnable action) {
+        if (onMainThread()) {
+            action.run();
+        } else {
+            mainHandler().post(action);
+        }
+    }
+
     /** 앱의 저장 폴더 경로 (/data/data/패키지). */
     public static native String dataDir();
 }

@@ -4,15 +4,15 @@ use std::path::{Path, PathBuf};
 use meari_apk::Apk;
 use meari_dex::Dex;
 
+use crate::android::screens::{self, Touch};
 use crate::android::{self, ui};
 use crate::canvas::{Canvas, Color, Rect};
-use crate::{ErrorKind, ObjRef, Result, Runtime, Value};
+use crate::{ErrorKind, ObjRef, Result, Runtime};
 
 /// 실행 중인 앱 하나. 창을 가진 쪽(플레이어)은 이것만 다루면 된다:
 /// 그릴 때 [`App::render`], 클릭이 오면 [`App::click`].
 pub struct App {
     runtime: Runtime,
-    activity: ObjRef,
     package: String,
     title: String,
 }
@@ -56,13 +56,28 @@ impl App {
         Self::from_apk_in(Apk::open(path)?, data_root)
     }
 
+    /// [`App::open_in`]과 같지만 시계를 처음부터 손으로 돌리는 것으로 한다: 시간은
+    /// [`App::advance`]를 부를 때만 흐른다. 같은 순서로 부르면 항상 같은 결과가 나오므로
+    /// 테스트와 `meari run --wait`가 쓴다.
+    pub fn open_with_manual_clock(path: impl AsRef<Path>, data_root: Option<&Path>) -> Result<App> {
+        Self::start(Apk::open(path)?, data_root, true)
+    }
+
     pub fn from_apk<R: Read + Seek + 'static>(apk: Apk<R>) -> Result<App> {
         Self::from_apk_in(apk, default_data_root().as_deref())
     }
 
     pub fn from_apk_in<R: Read + Seek + 'static>(
+        apk: Apk<R>,
+        data_root: Option<&Path>,
+    ) -> Result<App> {
+        Self::start(apk, data_root, false)
+    }
+
+    fn start<R: Read + Seek + 'static>(
         mut apk: Apk<R>,
         data_root: Option<&Path>,
+        manual_clock: bool,
     ) -> Result<App> {
         let manifest = apk.manifest()?;
         let resources = apk.resources()?;
@@ -75,6 +90,9 @@ impl App {
         let descriptor = format!("L{};", launcher.class_name.replace('.', "/"));
 
         let mut runtime = Runtime::new()?;
+        if manual_clock {
+            runtime.use_manual_clock();
+        }
         android::register(&mut runtime)?;
         // 앱이 보는 `/data/data/<패키지>`를 이 컴퓨터의 폴더에 잇는다. 폴더는 앱이
         // 처음 파일을 쓸 때 생긴다. 패키지 이름이 폴더 이름으로 위험하면 잇지 않는다.
@@ -112,13 +130,11 @@ impl App {
             ))
             .into());
         }
-        let activity = runtime.new_object(class)?;
-        runtime.call(&descriptor, "<init>()V", &[activity.into()])?;
-        runtime.call_virtual(activity, "onCreate(Landroid/os/Bundle;)V", &[Value::NULL])?;
+        screens::launch(&mut runtime, &descriptor)?;
+        screens::settle(&mut runtime)?;
 
         Ok(App {
             runtime,
-            activity,
             package: manifest.package,
             title,
         })
@@ -137,8 +153,12 @@ impl App {
         &self.runtime
     }
 
+    /// 지금 보이는 화면의 뿌리 뷰.
     fn content(&self) -> Result<Option<ObjRef>> {
-        Ok(android::activity(&self.runtime, self.activity)?.content)
+        match screens::top(&self.runtime) {
+            Some(activity) => Ok(android::activity(&self.runtime, activity)?.content),
+            None => Ok(None),
+        }
     }
 
     /// 화면을 `width`×`height` 크기로 배치하고 그린다.
@@ -155,12 +175,55 @@ impl App {
         }
     }
 
-    /// 마지막으로 그린 화면의 `(x, y)`를 클릭한다. 클릭을 처리한 뷰가 있었으면 `true`.
+    /// 마지막으로 그린 화면의 `(x, y)`를 클릭한다 (눌렀다 뗀다). 앱이 처리했으면 `true`.
     pub fn click(&mut self, x: i32, y: i32) -> Result<bool> {
-        match self.content()? {
-            Some(root) => ui::click(&mut self.runtime, root, x, y),
-            None => Ok(false),
-        }
+        let pressed = self.touch(Touch::Down, x, y)?;
+        let released = self.touch(Touch::Up, x, y)?;
+        Ok(pressed || released)
+    }
+
+    /// 마우스(터치)를 누르고, 움직이고, 뗀 것을 앱에 전한다. 앱이 처리했으면 `true`.
+    /// 터치를 직접 다루는 뷰가 없는 자리에서는 뗄 때 클릭이 된다.
+    pub fn touch(&mut self, action: Touch, x: i32, y: i32) -> Result<bool> {
+        screens::touch(&mut self.runtime, action, x, y)
+    }
+
+    /// 키를 누르거나(`down`) 뗀 것을 앱에 전한다. `code`는 안드로이드의 키 번호
+    /// ([`keys`] 참고), `repeat`는 누르고 있어서 되풀이된 횟수. 앱이 처리했으면 `true`.
+    pub fn key(&mut self, down: bool, code: i32, repeat: i32) -> Result<bool> {
+        screens::key(&mut self.runtime, down, code, repeat)
+    }
+
+    /// 밀린 일을 한 바퀴 한다: 앱이 main 스레드에 맡긴 일 가운데 때가 된 것을 처리하고,
+    /// 앱의 스레드들을 한 차례씩 돌린다. 창을 가진 쪽이 짧은 간격으로 계속 부른다.
+    /// 한 일이 있었으면 `true`.
+    pub fn tick(&mut self) -> Result<bool> {
+        self.runtime.run_pending()
+    }
+
+    /// 다음에 [`App::tick`]을 불러야 할 때까지 남은 시간(밀리초). 지금 바로면 0,
+    /// 기다리는 일이 전혀 없으면 `None`.
+    pub fn next_tick_in(&self) -> Option<u64> {
+        let when = self.runtime.next_event()?;
+        let left = (when - self.runtime.now_nanos()).max(0);
+        Some(((left + 999_999) / 1_000_000) as u64)
+    }
+
+    /// 시계를 손으로 돌린다: `millis`만큼 시간이 흐른 것으로 하고 그동안 할 일을 모두
+    /// 한다. 한 번 부르면 그 뒤로 시간은 이 함수로만 흐른다 (테스트와 `--wait`용).
+    /// 처음부터 그렇게 하려면 [`App::open_with_manual_clock`]으로 연다.
+    pub fn advance(&mut self, millis: u64) -> Result<()> {
+        self.runtime.advance(millis)
+    }
+
+    /// 앱이 스스로 끝났는가 (마지막 화면이 `finish`를 불렀거나 뒤로 가기로 닫혔다).
+    pub fn wants_to_close(&self) -> bool {
+        screens::top(&self.runtime).is_none()
+    }
+
+    /// 앱을 닫는다: 폰에서처럼 `onPause` → `onStop` → `onDestroy`를 부른다.
+    pub fn close(&mut self) -> Result<()> {
+        screens::shut_down(&mut self.runtime)
     }
 
     /// 앱이 부른 것 가운데 받아 주기만 하고 아직 하는 일이 없는 기능들의 이름.
@@ -173,4 +236,22 @@ impl App {
     pub fn needs_redraw(&self) -> bool {
         self.runtime.redraw_requested()
     }
+}
+
+/// 안드로이드의 키 번호 (`KeyEvent.KEYCODE_*`) 가운데 창이 보내는 것들.
+pub mod keys {
+    pub const BACK: i32 = 4;
+    /// 숫자 0. 1~9는 이 뒤로 차례로 이어진다.
+    pub const DIGIT_0: i32 = 7;
+    pub const DPAD_UP: i32 = 19;
+    pub const DPAD_DOWN: i32 = 20;
+    pub const DPAD_LEFT: i32 = 21;
+    pub const DPAD_RIGHT: i32 = 22;
+    /// 글자 A. B~Z는 이 뒤로 차례로 이어진다.
+    pub const A: i32 = 29;
+    pub const TAB: i32 = 61;
+    pub const SPACE: i32 = 62;
+    pub const ENTER: i32 = 66;
+    pub const DEL: i32 = 67;
+    pub const MENU: i32 = 82;
 }

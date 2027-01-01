@@ -15,7 +15,7 @@ use std::rc::Rc;
 use meari_dex::insn::{array_data, switch_table, Instruction};
 use meari_dex::{access, Code};
 
-use super::Executor;
+use super::{Executor, Progress, Task};
 use crate::class::LoadedDex;
 use crate::java::names;
 use crate::{
@@ -50,6 +50,9 @@ struct Frame {
     result: Option<Value>,
     /// 방금 잡은 예외. catch 블록 첫머리의 move-exception이 가져간다.
     exception: Option<ObjRef>,
+    /// 마지막으로 실행한 호출 명령어의 위치. 그 호출에서 멈췄다가(잠들기 등) 깨어날 때
+    /// 예외를 받게 되면, 이 위치를 감싼 try 블록이 받아야 한다.
+    call_pc: usize,
 }
 
 /// 명령어 실행이 멈춘 이유.
@@ -58,6 +61,8 @@ enum Exit {
     Return(Option<Value>),
     /// 바이트코드 메서드를 부른다. 인자는 검사를 마친 상태다.
     Call(MethodId, Vec<Value>),
+    /// 스레드가 잠시 멈춘다. 기록은 그대로 두었다가 나중에 이어 간다.
+    Pause,
 }
 
 fn invalid(why: impl Into<String>) -> Error {
@@ -81,6 +86,7 @@ impl Frame {
             pc: 0,
             result: None,
             exception: None,
+            call_pc: 0,
         };
         // long과 double은 두 칸을 차지한다.
         let width = |value: &Value| match value {
@@ -236,56 +242,109 @@ impl Executor for Interpreter {
     ) -> Result<Option<Value>> {
         // 맨 아래 기록은 Runtime::invoke가 이미 세었다. 그 위에 쌓는 것만 여기서 센다.
         let mut frames = vec![Frame::new(runtime, method, args)?];
+        match drive(runtime, &mut frames, false, None)? {
+            Progress::Done(value) => Ok(value),
+            Progress::Paused => Err(invalid("멈출 수 없는 실행이 멈췄습니다")),
+        }
+    }
+
+    fn spawn(
+        &self,
+        runtime: &mut Runtime,
+        method: MethodId,
+        args: &[Value],
+    ) -> Result<Box<dyn Task>> {
+        runtime.check_call(method, args)?;
+        Ok(Box::new(InterpreterTask {
+            frames: vec![Frame::new(runtime, method, args)?],
+        }))
+    }
+}
+
+/// 멈췄다가 이어 갈 수 있는 실행: 호출 기록을 통째로 쥐고 있다.
+struct InterpreterTask {
+    frames: Vec<Frame>,
+}
+
+impl Task for InterpreterTask {
+    fn resume(&mut self, runtime: &mut Runtime) -> Result<Progress> {
+        if self.frames.is_empty() {
+            return Ok(Progress::Done(None));
+        }
+        // 멈춰 있는 동안 누가 깨웠으면(interrupt) 멈췄던 호출이 예외를 던진 것처럼 이어 간다.
+        let injected = runtime.take_wake_exception();
+        if injected.is_some() {
+            if let Some(frame) = self.frames.last_mut() {
+                frame.pc = frame.call_pc;
+            }
+        }
+        drive(runtime, &mut self.frames, true, injected)
+    }
+}
+
+/// 호출 기록의 맨 위 메서드부터 실행해 나간다. `pausable`이면 런타임이 멈추라고 할 때
+/// 기록을 그대로 둔 채 돌아온다. `injected`가 있으면 맨 위 메서드에서 그 오류가 난
+/// 것으로 시작한다.
+fn drive(
+    runtime: &mut Runtime,
+    frames: &mut Vec<Frame>,
+    pausable: bool,
+    mut injected: Option<Error>,
+) -> Result<Progress> {
+    loop {
+        let top = frames.len() - 1;
+        let outcome = match injected.take() {
+            Some(error) => Err(error),
+            None => run(runtime, &mut frames[top], pausable),
+        };
+        let mut error = match outcome {
+            Ok(Exit::Return(value)) => {
+                frames.pop();
+                let Some(caller) = frames.last_mut() else {
+                    return Ok(Progress::Done(value));
+                };
+                runtime.leave_frame();
+                caller.result = value;
+                // invoke 명령어는 모두 3단위다.
+                caller.pc += 3;
+                continue;
+            }
+            Ok(Exit::Call(target, args)) => {
+                let entered = runtime.enter_frame().and_then(|()| {
+                    Frame::new(runtime, target, &args).inspect_err(|_| runtime.leave_frame())
+                });
+                match entered {
+                    Ok(frame) => {
+                        frames.push(frame);
+                        continue;
+                    }
+                    Err(error) => error,
+                }
+            }
+            Ok(Exit::Pause) => return Ok(Progress::Paused),
+            Err(error) => error,
+        };
+
+        // 오류가 났다. 자바 예외라면 받을 catch 블록이 나올 때까지 호출 기록을
+        // 거슬러 올라간다. 그 밖의 오류는 아무도 받지 못한다.
         loop {
             let top = frames.len() - 1;
-            let mut error = match run(runtime, &mut frames[top]) {
-                Ok(Exit::Return(value)) => {
-                    frames.pop();
-                    let Some(caller) = frames.last_mut() else {
-                        return Ok(value);
-                    };
-                    runtime.leave_frame();
-                    caller.result = value;
-                    // invoke 명령어는 모두 3단위다.
-                    caller.pc += 3;
-                    continue;
+            let frame = &mut frames[top];
+            if let ErrorKind::Exception { object, .. } = error.kind {
+                if let Some(address) = frame.handler_for(runtime, object) {
+                    runtime.remember_caught(object, std::mem::take(&mut error.trace));
+                    frame.exception = Some(object);
+                    frame.result = None;
+                    frame.pc = address;
+                    break;
                 }
-                Ok(Exit::Call(target, args)) => {
-                    let entered = runtime.enter_frame().and_then(|()| {
-                        Frame::new(runtime, target, &args).inspect_err(|_| runtime.leave_frame())
-                    });
-                    match entered {
-                        Ok(frame) => {
-                            frames.push(frame);
-                            continue;
-                        }
-                        Err(error) => error,
-                    }
-                }
-                Err(error) => error,
-            };
-
-            // 오류가 났다. 자바 예외라면 받을 catch 블록이 나올 때까지 호출 기록을
-            // 거슬러 올라간다. 그 밖의 오류는 아무도 받지 못한다.
-            loop {
-                let top = frames.len() - 1;
-                let frame = &mut frames[top];
-                if let ErrorKind::Exception { object, .. } = error.kind {
-                    if let Some(address) = frame.handler_for(runtime, object) {
-                        runtime.remember_caught(object, std::mem::take(&mut error.trace));
-                        frame.exception = Some(object);
-                        frame.result = None;
-                        frame.pc = address;
-                        break;
-                    }
-                }
-                error = error.at(frame.location(runtime));
-                frames.pop();
-                if frames.is_empty() {
-                    return Err(error);
-                }
-                runtime.leave_frame();
             }
+            error = error.at(frame.location(runtime));
+            frames.pop();
+            if frames.is_empty() {
+                return Err(error);
+            }
+            runtime.leave_frame();
         }
     }
 }
@@ -380,9 +439,14 @@ fn variant_fits(variant: u8, value: Value) -> bool {
 /// 런타임의 부품(네이티브 메서드)이 자바 메서드를 다시 부르면 이 함수가 Rust 스택에
 /// 겹쳐 쌓인다. 그래서 이 함수는 작게 두고, 명령어별 처리는 [`step`]에 맡긴다.
 /// 메서드 호출만은 여기서 한다: 호출하는 동안 `step`이 스택에 남지 않게 하려는 것이다.
-fn run(runtime: &mut Runtime, frame: &mut Frame) -> Result<Exit> {
+fn run(runtime: &mut Runtime, frame: &mut Frame, pausable: bool) -> Result<Exit> {
     let (dex, code) = (frame.dex.clone(), frame.code.clone());
     loop {
+        // 스레드 하나가 차례를 너무 오래 쥐지 않게 명령어를 센다.
+        if runtime.count_instruction() && pausable {
+            runtime.end_turn();
+            return Ok(Exit::Pause);
+        }
         let pc = frame.pc;
         let insn = Instruction::decode(&code.insns, pc).map_err(|e| invalid(e.to_string()))?;
         let op = insn.opcode.0;
@@ -394,7 +458,30 @@ fn run(runtime: &mut Runtime, frame: &mut Frame) -> Result<Exit> {
                 runtime.check_call(target, &args)?;
                 return Ok(Exit::Call(target, args));
             }
+            frame.call_pc = pc;
             frame.result = runtime.invoke(target, &args)?;
+            frame.pc = pc + insn.size();
+            // 방금 부른 것이 잠들기나 기다리기였으면 여기서 멈춘다.
+            if pausable && runtime.pause_requested() {
+                return Ok(Exit::Pause);
+            }
+            continue;
+        }
+        // monitor-enter, monitor-exit (synchronized).
+        if matches!(op, 0x1d | 0x1e) {
+            let object = frame.object(runtime, insn.a, "synchronized")?;
+            if op == 0x1d {
+                // 다른 스레드가 쥐고 있으면 풀릴 때까지 기다렸다가 다시 해 본다.
+                while !runtime.monitor_enter(object) {
+                    if pausable {
+                        runtime.pause_for_monitor(object);
+                        return Ok(Exit::Pause);
+                    }
+                    runtime.wait_for_monitor(object)?;
+                }
+            } else {
+                runtime.monitor_exit(object)?;
+            }
             frame.pc = pc + insn.size();
             continue;
         }
@@ -529,11 +616,6 @@ fn step(
                 let class = runtime.find_class(type_at(b)?)?;
                 let object = runtime.class_object(class)?;
                 frame.set_reference(a, Some(object))?;
-            }
-
-            // monitor-enter, monitor-exit. 스레드가 하나뿐이라 잠글 것이 없다.
-            0x1d | 0x1e => {
-                frame.object(runtime, a, "synchronized")?;
             }
 
             // check-cast vA, type@B
@@ -1113,9 +1195,9 @@ mod tests {
             insns,
             tries: Vec::new(),
         });
-        match run(&mut runtime, &mut frame)? {
+        match run(&mut runtime, &mut frame, false)? {
             Exit::Return(value) => Ok((runtime, value)),
-            Exit::Call(..) => panic!("호출이 없어야 한다"),
+            Exit::Call(..) | Exit::Pause => panic!("호출이나 멈춤이 없어야 한다"),
         }
     }
 

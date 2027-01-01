@@ -72,12 +72,29 @@ const THROWABLES: &[(&str, &str)] = &[
     (ILLEGAL_STATE_EXCEPTION, RUNTIME_EXCEPTION),
     (ILLEGAL_ARGUMENT_EXCEPTION, RUNTIME_EXCEPTION),
     (
+        "Ljava/lang/IllegalThreadStateException;",
+        ILLEGAL_ARGUMENT_EXCEPTION,
+    ),
+    (
+        crate::threads::ILLEGAL_MONITOR_STATE_EXCEPTION,
+        RUNTIME_EXCEPTION,
+    ),
+    (
         "Ljava/lang/NumberFormatException;",
         ILLEGAL_ARGUMENT_EXCEPTION,
     ),
     (
         "Ljava/lang/UnsupportedOperationException;",
         RUNTIME_EXCEPTION,
+    ),
+    ("Ljava/lang/ReflectiveOperationException;", EXCEPTION),
+    (
+        "Ljava/lang/NoSuchMethodException;",
+        "Ljava/lang/ReflectiveOperationException;",
+    ),
+    (
+        "Ljava/lang/reflect/InvocationTargetException;",
+        "Ljava/lang/ReflectiveOperationException;",
     ),
     (ERROR, THROWABLE),
     ("Ljava/lang/AssertionError;", ERROR),
@@ -114,6 +131,29 @@ pub(crate) fn register(runtime: &mut Runtime) -> Result<()> {
             .method("hashCode", "()I", |_, args| {
                 Ok(Some(Value::Int(identity_hash(this(args)))))
             })
+            // wait·notify: synchronized로 쥔 객체에서 다른 스레드의 신호를 기다린다.
+            .method("wait", "()V", |runtime, args| {
+                runtime.object_wait(this(args), 0)?;
+                Ok(None)
+            })
+            .method("wait", "(J)V", |runtime, args| {
+                runtime.object_wait(this(args), crate::native::long(args, 1))?;
+                Ok(None)
+            })
+            .method("wait", "(JI)V", |runtime, args| {
+                let millis = crate::native::long(args, 1);
+                let extra = (crate::native::int(args, 2) > 0) as i64;
+                runtime.object_wait(this(args), millis.saturating_add(extra))?;
+                Ok(None)
+            })
+            .method("notify", "()V", |runtime, args| {
+                runtime.object_notify(this(args), false)?;
+                Ok(None)
+            })
+            .method("notifyAll", "()V", |runtime, args| {
+                runtime.object_notify(this(args), true)?;
+                Ok(None)
+            })
             // 기본 toString은 `클래스이름@해시(16진수)`.
             .method("toString", "()Ljava/lang/String;", |runtime, args| {
                 let object = this(args);
@@ -144,6 +184,7 @@ pub(crate) fn register(runtime: &mut Runtime) -> Result<()> {
     runtime.define_class(
         NativeClass::new(CLASS, Some(OBJECT))
             .implements(SERIALIZABLE)
+            .with(crate::reflect::class_methods)
             .method("getName", "()Ljava/lang/String;", |runtime, args| {
                 let class = class_of_mirror(runtime, this(args))?;
                 let name = binary_name(&runtime.class(class).descriptor);
@@ -314,6 +355,23 @@ pub(crate) fn register(runtime: &mut Runtime) -> Result<()> {
             .method("getCause", "()Ljava/lang/Throwable;", |runtime, args| {
                 Ok(Some(Value::Ref(throwable(runtime, this(args)).1)))
             })
+            // 예외의 설명과, 방금 잡힌 예외라면 그것이 난 자리들을 표준 오류에 적는다.
+            // (자바의 것과 모양이 다르다: 자리는 메아리가 아는 만큼만 나온다.)
+            .method("printStackTrace", "()V", |runtime, args| {
+                let object = this(args);
+                let text = runtime.call_virtual(object, TO_STRING, &[])?;
+                let mut text = match text {
+                    Some(Value::Ref(Some(text))) => runtime.string_value(text).unwrap_or_default(),
+                    _ => String::new(),
+                };
+                for place in runtime.caught_trace(object) {
+                    text.push_str("\n\tat ");
+                    text.push_str(&place);
+                }
+                text.push('\n');
+                runtime.write_console(true, text.as_bytes());
+                Ok(None)
+            })
             // `클래스이름: 메시지`, 메시지가 없으면 클래스 이름만.
             .method("toString", "()Ljava/lang/String;", |runtime, args| {
                 let object = this(args);
@@ -359,11 +417,11 @@ pub(crate) fn register(runtime: &mut Runtime) -> Result<()> {
             ),
     )?;
 
-    // 스레드가 하나뿐이므로 ThreadLocal은 값 하나를 담는 상자다.
+    // ThreadLocal: 스레드마다 값을 하나씩 담는 상자.
     runtime.define_class(
         NativeClass::new("Ljava/lang/ThreadLocal;", Some(OBJECT))
             .method("<init>", "()V", |runtime, args| {
-                runtime.object_mut(this(args)).native = Native::ThreadLocal(None);
+                runtime.object_mut(this(args)).native = Native::ThreadLocal(Vec::new());
                 Ok(None)
             })
             .method("initialValue", "()Ljava/lang/Object;", |_, _| {
@@ -371,22 +429,26 @@ pub(crate) fn register(runtime: &mut Runtime) -> Result<()> {
             })
             .method("get", "()Ljava/lang/Object;", |runtime, args| {
                 let local = this(args);
-                if let Native::ThreadLocal(Some(value)) = runtime.object(local).native {
-                    return Ok(Some(Value::Ref(value)));
+                let thread = runtime.current_thread();
+                if let Native::ThreadLocal(values) = &runtime.object(local).native {
+                    if let Some(&(_, value)) = values.iter().find(|(owner, _)| *owner == thread) {
+                        return Ok(Some(Value::Ref(value)));
+                    }
                 }
                 let initial =
                     runtime.call_virtual(local, "initialValue()Ljava/lang/Object;", &[])?;
                 let value = initial.and_then(Value::as_ref).flatten();
-                runtime.object_mut(local).native = Native::ThreadLocal(Some(value));
+                set_thread_local(runtime, local, thread, Some(value));
                 Ok(Some(Value::Ref(value)))
             })
             .method("set", "(Ljava/lang/Object;)V", |runtime, args| {
-                runtime.object_mut(this(args)).native =
-                    Native::ThreadLocal(Some(reference(args, 1)));
+                let thread = runtime.current_thread();
+                set_thread_local(runtime, this(args), thread, Some(reference(args, 1)));
                 Ok(None)
             })
             .method("remove", "()V", |runtime, args| {
-                runtime.object_mut(this(args)).native = Native::ThreadLocal(None);
+                let thread = runtime.current_thread();
+                set_thread_local(runtime, this(args), thread, None);
                 Ok(None)
             }),
     )?;
@@ -522,18 +584,12 @@ pub(crate) fn register(runtime: &mut Runtime) -> Result<()> {
                     reference(args, 0).map_or(0, identity_hash),
                 )))
             })
-            .static_method("currentTimeMillis", "()J", |_, _| {
-                let now = std::time::SystemTime::now()
-                    .duration_since(std::time::UNIX_EPOCH)
-                    .map_or(0, |elapsed| elapsed.as_millis() as i64);
-                Ok(Some(Value::Long(now)))
+            // 시간은 런타임의 시계로 잰다 (테스트에서는 손으로 돌리는 시계일 수 있다).
+            .static_method("currentTimeMillis", "()J", |runtime, _| {
+                Ok(Some(Value::Long(runtime.wall_millis())))
             })
-            .static_method("nanoTime", "()J", |_, _| {
-                thread_local! {
-                    static START: std::time::Instant = std::time::Instant::now();
-                }
-                let nanos = START.with(|start| start.elapsed().as_nanos() as i64);
-                Ok(Some(Value::Long(nanos)))
+            .static_method("nanoTime", "()J", |runtime, _| {
+                Ok(Some(Value::Long(runtime.now_nanos() as i64)))
             }),
     )?;
     for name in ["out", "err"] {
@@ -742,4 +798,19 @@ pub(crate) fn builder(runtime: &mut Runtime, object: ObjRef) -> Result<&mut Vec<
 pub(crate) fn append(runtime: &mut Runtime, args: &[Value], text: &[u16]) -> Result<Option<Value>> {
     builder(runtime, this(args))?.extend_from_slice(text);
     Ok(Some(args[0]))
+}
+
+/// ThreadLocal에서 한 스레드의 값을 바꾼다. `None`이면 지운다.
+fn set_thread_local(
+    runtime: &mut Runtime,
+    local: ObjRef,
+    thread: usize,
+    value: Option<Option<ObjRef>>,
+) {
+    if let Native::ThreadLocal(values) = &mut runtime.object_mut(local).native {
+        values.retain(|(owner, _)| *owner != thread);
+        if let Some(value) = value {
+            values.push((thread, value));
+        }
+    }
 }

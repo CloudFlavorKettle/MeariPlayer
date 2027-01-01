@@ -718,6 +718,254 @@ public class Cases {
         return out.toString();
     }
 
+    // ---- 스레드 ----
+    // 결과가 스레드들이 도는 순서에 기대지 않게 쓴다: 다 끝난 뒤의 값만 본다.
+
+    /** 스레드 셋이 따로 계산하고, 다 끝나기를 기다렸다가 결과를 모은다. */
+    public static String threadJoin() throws InterruptedException {
+        final long[] sums = new long[3];
+        Thread[] threads = new Thread[3];
+        for (int i = 0; i < threads.length; i++) {
+            final int index = i;
+            threads[i] = new Thread(new Runnable() {
+                @Override
+                public void run() {
+                    long sum = 0;
+                    for (int n = 1; n <= 1000 * (index + 1); n++) sum += n;
+                    sums[index] = sum;
+                }
+            });
+        }
+        String before = threads[0].isAlive() + "";
+        for (Thread thread : threads) thread.start();
+        for (Thread thread : threads) thread.join();
+        return before + " " + Arrays.toString(sums) + " " + threads[2].isAlive();
+    }
+
+    static int sharedCount;
+
+    /** 스레드 넷이 같은 숫자를 synchronized 안에서 올린다. 하나도 빠지지 않아야 한다. */
+    public static String threadSynchronized() throws InterruptedException {
+        final Object lock = new Object();
+        sharedCount = 0;
+        Thread[] threads = new Thread[4];
+        for (int i = 0; i < threads.length; i++) {
+            threads[i] = new Thread() {
+                @Override
+                public void run() {
+                    for (int n = 0; n < 3000; n++) {
+                        synchronized (lock) {
+                            int seen = sharedCount;
+                            if (n % 500 == 0) Thread.yield();
+                            sharedCount = seen + 1;
+                        }
+                    }
+                }
+            };
+            threads[i].start();
+        }
+        for (Thread thread : threads) thread.join();
+        return sharedCount + " " + Thread.holdsLock(lock);
+    }
+
+    /** 칸이 하나뿐인 상자: 넣는 쪽과 꺼내는 쪽이 wait·notifyAll로 차례를 맞춘다. */
+    static class Box {
+        private Integer value;
+
+        synchronized void put(int next) throws InterruptedException {
+            while (value != null) wait();
+            value = next;
+            notifyAll();
+        }
+
+        synchronized int take() throws InterruptedException {
+            while (value == null) wait();
+            int taken = value;
+            value = null;
+            notifyAll();
+            return taken;
+        }
+    }
+
+    public static String threadWaitNotify() throws InterruptedException {
+        final Box box = new Box();
+        final StringBuilder got = new StringBuilder();
+        Thread producer = new Thread(new Runnable() {
+            @Override
+            public void run() {
+                try {
+                    for (int n = 1; n <= 6; n++) box.put(n * n);
+                } catch (InterruptedException e) {
+                    got.append("interrupted");
+                }
+            }
+        });
+        producer.start();
+        for (int n = 0; n < 6; n++) got.append(box.take()).append(' ');
+        producer.join();
+        String noLock;
+        try {
+            box.notify();
+            noLock = "no error";
+        } catch (IllegalMonitorStateException e) {
+            noLock = "needs lock";
+        }
+        return got + noLock;
+    }
+
+    /** 잠든 시간이 짧은 스레드부터 깨어난다. */
+    public static String threadSleepOrder() throws InterruptedException {
+        final List<String> order = Collections.synchronizedList(new ArrayList<String>());
+        String[] names = {"c", "a", "b"};
+        final int[] naps = {360, 120, 240};
+        Thread[] threads = new Thread[3];
+        for (int i = 0; i < threads.length; i++) {
+            final int nap = naps[i];
+            threads[i] = new Thread(names[i]) {
+                @Override
+                public void run() {
+                    try {
+                        Thread.sleep(nap);
+                    } catch (InterruptedException e) {
+                        return;
+                    }
+                    order.add(Thread.currentThread().getName());
+                }
+            };
+            threads[i].start();
+        }
+        long start = System.nanoTime();
+        for (Thread thread : threads) thread.join();
+        long millis = (System.nanoTime() - start) / 1000000;
+        return order + " " + (millis >= 300) + " " + (millis < 5000);
+    }
+
+    /** 잠든 스레드를 깨우면 그 자리에서 InterruptedException이 난다. */
+    public static String threadInterrupt() throws InterruptedException {
+        final StringBuilder out = new StringBuilder();
+        Thread sleeper = new Thread() {
+            @Override
+            public void run() {
+                try {
+                    Thread.sleep(60000);
+                    out.append("woke");
+                } catch (InterruptedException e) {
+                    out.append("interrupted ").append(isInterrupted());
+                }
+            }
+        };
+        sleeper.start();
+        Thread.sleep(50);
+        sleeper.interrupt();
+        sleeper.join();
+        // 깨우기 요청은 자기 자신에게도 걸 수 있고, 다음에 잠들 때 예외가 된다.
+        Thread.currentThread().interrupt();
+        out.append(' ').append(Thread.currentThread().isInterrupted());
+        try {
+            Thread.sleep(10);
+            out.append(" slept");
+        } catch (InterruptedException e) {
+            out.append(" refused ").append(Thread.interrupted());
+        }
+        return out.toString();
+    }
+
+    /** ThreadLocal의 값은 스레드마다 따로다. */
+    public static String threadLocals() throws InterruptedException {
+        final ThreadLocal<String> local = new ThreadLocal<String>() {
+            @Override
+            protected String initialValue() {
+                return "없음";
+            }
+        };
+        local.set("main");
+        final String[] seen = new String[2];
+        Thread other = new Thread() {
+            @Override
+            public void run() {
+                seen[0] = local.get();
+                local.set("other");
+                seen[1] = local.get();
+            }
+        };
+        other.start();
+        other.join();
+        return seen[0] + " " + seen[1] + " " + local.get();
+    }
+
+    /** 스레드의 이름과 상태, 두 번 시작하기. */
+    public static String threadBasics() throws InterruptedException {
+        final String[] inside = new String[1];
+        Thread worker = new Thread(new Runnable() {
+            @Override
+            public void run() {
+                inside[0] = Thread.currentThread().getName();
+            }
+        }, "worker");
+        worker.setPriority(7);
+        String out = worker.getName() + " " + worker.isAlive() + " " + worker.getPriority();
+        worker.start();
+        worker.join();
+        out += " " + inside[0] + " " + worker.isAlive();
+        try {
+            worker.start();
+            out += " restarted";
+        } catch (IllegalThreadStateException e) {
+            out += " once";
+        }
+        // 끝난 스레드는 기다릴 것이 없고, 기한이 있는 기다림은 기한이 지나면 돌아온다.
+        worker.join(10);
+        Object lock = new Object();
+        synchronized (lock) {
+            lock.wait(20);
+        }
+        Thread same = Thread.currentThread();
+        return out + " " + (same == Thread.currentThread()) + " " + (same != worker);
+    }
+
+    // 아래 셋은 진짜 자바에서는 돌리지 않는다 (끝나지 않거나 프로그램이 죽는다).
+    // 메아리가 멈추지 않고 오류로 알려 주는지를 Rust 쪽 테스트가 확인한다.
+
+    /** 스레드 안에서 아무도 받지 않는 예외가 난다. */
+    public static void threadCrash() {
+        new Thread("crasher") {
+            @Override
+            public void run() {
+                throw new IllegalStateException("스레드에서 난 오류");
+            }
+        }.start();
+    }
+
+    /** 아무도 깨워 주지 않는 기다림. */
+    public static void waitForever() throws InterruptedException {
+        Object lock = new Object();
+        synchronized (lock) {
+            lock.wait();
+        }
+    }
+
+    /** 두 스레드가 서로 쥔 것을 기다린다. */
+    public static void deadlock() throws InterruptedException {
+        final Object first = new Object();
+        final Object second = new Object();
+        synchronized (second) {
+            new Thread() {
+                @Override
+                public void run() {
+                    synchronized (first) {
+                        synchronized (second) {
+                            sharedCount++;
+                        }
+                    }
+                }
+            }.start();
+            Thread.sleep(20);
+            synchronized (first) {
+                sharedCount++;
+            }
+        }
+    }
+
     /** System.out과 System.err에 쓴다. 결과는 Rust 쪽 테스트가 확인한다. */
     public static void sayHello() {
         System.out.println("안녕, 메아리");

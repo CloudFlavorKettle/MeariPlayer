@@ -3,7 +3,8 @@
 가상머신 없이 윈도우에서 안드로이드 앱을 실행하는 것을 목표로 하는 오픈소스 프로그램입니다.
 Wine처럼 앱의 요청을 가로채 윈도우 기능으로 대답합니다.
 
-아직 시작 단계입니다. 지금은 직접 만든 테스트 앱 하나가 뜹니다: 버튼을 누르면 글자가 바뀝니다.
+아직 시작 단계입니다. 직접 만든 테스트 앱들과, 진짜 앱 하나(F-Droid의 오픈소스 게임
+[Dodge](https://f-droid.org/packages/com.dozingcatsoftware.dodge/))가 고치지 않은 채로 돌아갑니다.
 
 ![테스트 앱: 버튼을 누르기 전과 후](docs/screenshots/hello.png)
 
@@ -33,15 +34,25 @@ target\release\meari register
 필요 없고, `meari unregister`로 되돌립니다. Rust 없이 써 보려면 GitHub Actions의 CI
 실행에서 `meari-windows-x64` 아티팩트를 내려받아 압축을 풀고 `meari register`를 실행하세요.
 
-앱의 코드를 실행하는 부분(해석기)과 자바 기본 부품의 일부(숫자, 컬렉션, 문자열, 입출력, 파일 저장)는
-갖춰졌지만, 안드로이드 화면 부품은 아직 테스트 앱에 필요한 만큼만 있어서 다른 앱은
-실행되지 않습니다. 없는 기능을 만나면 그 이름을
-알려 주며 멈춥니다. 목표와 진행 상황은 [CLAUDE.md](CLAUDE.md)에 있습니다.
+### 스스로 움직이는 앱
 
-지금 목표는 진짜 앱 하나를 고치지 않고 실행하는 것입니다: F-Droid의 오픈소스 게임
-[Dodge](https://f-droid.org/packages/com.dozingcatsoftware.dodge/). 리소스 읽기(앱 이름·글자·색)와
-XML 화면 읽기, 직접 그리기(Canvas)가 되어 메뉴 화면까지 뜨고, 게임을 움직이게 할 스레드가
-남았습니다.
+앱의 스레드, 예약된 일(Handler), 마우스(터치)와 키보드, 화면 넘어가기가 됩니다.
+
+![테스트 앱: 공이 스스로 굴러가고, 누르거나 방향키로 옮긴다](docs/screenshots/motion.png)
+
+```
+cargo run -- run tests/fixtures/motion.apk                          # 창을 띄워 실행 (윈도우)
+cargo run -- run tests/fixtures/motion.apk --headless --wait 5000   # 5초 흐른 뒤의 화면을 글로 출력
+```
+
+앱의 코드를 실행하는 부분(해석기)과 자바 기본 부품의 일부(숫자, 컬렉션, 문자열, 입출력, 파일 저장,
+스레드)는 갖춰졌지만, 안드로이드 부품은 아직 위 앱들에 필요한 만큼만 있어서 대부분의 앱은
+실행되지 않습니다. 없는 기능을 만나면 그 이름을 알려 주며 멈춥니다. 목표와 진행 상황은
+[CLAUDE.md](CLAUDE.md)에 있습니다.
+
+첫 목표였던 Dodge는 메뉴에서 게임을 시작해 마우스나 방향키로 공을 움직이며 판을 넘길 수
+있습니다 (설정 화면은 아직 열리지 않습니다). Dodge는 GPL이라 이 저장소에 들어 있지 않습니다.
+직접 받아서 `meari run dodge.apk`로 실행합니다.
 
 ## 라이선스
 

@@ -22,7 +22,11 @@ const USAGE: &str = "\
   meari run <apk>        앱을 창에 띄워 실행 (윈도우)
   meari run <apk> --click X,Y [--click X,Y]...
                          그 자리들을 차례로 클릭하고, 화면 내용을 글로 출력한 뒤 끝냄
-  meari run <apk> --headless [--click X,Y]...
+  meari run <apk> --wait 밀리초
+                         앱의 시간을 그만큼 흘려보낸 뒤 화면 내용을 출력 (--click과 섞어 쓸 수 있음)
+  meari run <apk> --keydown 키 / --keyup 키
+                         키를 누르거나 뗌 (left, right, up, down, back, enter, space, menu, a~z, 0~9)
+  meari run <apk> --headless [--click X,Y | --wait 밀리초]...
                          창 없이 실행하고 화면 내용을 글로 출력
   meari manager          메아리 관리 창을 띄움 (윈도우. meariw를 그냥 실행한 것과 같음)
   meari register         .apk 파일을 더블클릭하면 메아리로 열리게 등록 (윈도우)
@@ -273,15 +277,28 @@ fn print_class(dex: &Dex, class: &meari_dex::ClassDef, show_code: bool) {
 struct RunOptions {
     /// 창을 띄우지 않고 화면 내용을 글로만 출력한다.
     headless: bool,
-    /// 차례로 클릭할 좌표들. 있으면 클릭을 마친 뒤 바로 끝낸다.
-    clicks: Vec<(i32, i32)>,
+    /// 차례로 할 일들. 있으면 다 한 뒤 바로 끝낸다.
+    steps: Vec<Step>,
 }
 
-/// `--headless`와 `--click X,Y` 인자들을 읽는다.
+/// `meari run`이 창을 띄운 뒤 차례로 하는 일.
+#[derive(Clone, Copy)]
+enum Step {
+    /// 이 좌표를 클릭한다.
+    Click(i32, i32),
+    /// 앱의 시간을 이만큼(밀리초) 흘려보낸다. 진짜로 기다리지 않고 앱의 시계를 돌린다.
+    Wait(u64),
+    /// 키를 누른다 (윈도우의 가상 키 번호).
+    KeyDown(u32),
+    /// 키를 뗀다.
+    KeyUp(u32),
+}
+
+/// `--headless`, `--click X,Y`, `--wait 밀리초` 인자들을 읽는다.
 fn parse_run_options(args: &[&str]) -> Option<RunOptions> {
     let mut options = RunOptions {
         headless: false,
-        clicks: Vec::new(),
+        steps: Vec::new(),
     };
     let mut args = args.iter();
     while let Some(&arg) = args.next() {
@@ -290,9 +307,24 @@ fn parse_run_options(args: &[&str]) -> Option<RunOptions> {
             "--click" => {
                 let (x, y) = args.next()?.split_once(',')?;
                 options
-                    .clicks
-                    .push((x.trim().parse().ok()?, y.trim().parse().ok()?));
+                    .steps
+                    .push(Step::Click(x.trim().parse().ok()?, y.trim().parse().ok()?));
             }
+            "--keydown" => {
+                options
+                    .steps
+                    .push(Step::KeyDown(meari_player::input::virtual_key_named(
+                        args.next()?,
+                    )?))
+            }
+            "--keyup" => options
+                .steps
+                .push(Step::KeyUp(meari_player::input::virtual_key_named(
+                    args.next()?,
+                )?)),
+            "--wait" => options
+                .steps
+                .push(Step::Wait(args.next()?.trim().parse().ok()?)),
             _ => return None,
         }
     }
@@ -327,15 +359,47 @@ impl Screen {
             Screen::Window(window) => Ok(window.click(x, y)?),
         }
     }
+
+    /// 키를 누르거나 뗀다. 앱이 처리했으면 `true`.
+    fn key(&mut self, down: bool, virtual_key: u32) -> Result<bool, Box<dyn std::error::Error>> {
+        match self {
+            Screen::Headless(app) => match meari_player::input::android_key(virtual_key) {
+                Some(code) => Ok(app.key(down, code, 0)?),
+                None => Ok(false),
+            },
+            #[cfg(windows)]
+            Screen::Window(window) => Ok(window.key(down, virtual_key)?),
+        }
+    }
+
+    /// 앱의 시계를 `millis`만큼 돌리며 그동안 앱이 할 일을 하게 한다.
+    fn wait(&mut self, millis: u64) -> Result<(), Box<dyn std::error::Error>> {
+        match self {
+            Screen::Headless(app) => Ok(app.advance(millis)?),
+            #[cfg(windows)]
+            Screen::Window(window) => Ok(window.advance(millis)?),
+        }
+    }
 }
 
 /// 앱을 실행한다.
 ///
 /// - 보통: 창을 띄우고 사용자가 닫을 때까지 돈다 (윈도우에서만).
-/// - `--click`이 있으면: 그 좌표들을 차례로 클릭하며 화면 내용을 글로 출력하고 끝낸다.
+/// - `--click`·`--wait`가 있으면: 차례로 클릭하거나 시간을 흘려보내며 화면 내용을 글로
+///   출력하고 끝낸다.
 /// - `--headless`이거나 윈도우가 아니면: 창 없이 화면 내용을 글로 출력한다.
 fn cmd_run(path: &str, options: RunOptions) -> Result<(), Box<dyn std::error::Error>> {
-    let app = App::open(path)?;
+    // 시간을 흘려보내는 단계가 있으면 처음부터 손으로 돌리는 시계를 쓴다 (진짜로 기다리지
+    // 않고, 언제 돌려도 같은 결과가 나온다).
+    let timed = options
+        .steps
+        .iter()
+        .any(|step| matches!(step, Step::Wait(_)));
+    let app = if timed {
+        App::open_with_manual_clock(path, meari_runtime::default_data_root().as_deref())?
+    } else {
+        App::open(path)?
+    };
     println!("앱: {} ({})", app.title(), app.package());
 
     #[cfg(windows)]
@@ -353,7 +417,7 @@ fn cmd_run(path: &str, options: RunOptions) -> Result<(), Box<dyn std::error::Er
     };
 
     #[cfg(windows)]
-    if let (Screen::Window(_), true) = (&screen, options.clicks.is_empty()) {
+    if let (Screen::Window(_), true) = (&screen, options.steps.is_empty()) {
         let Screen::Window(window) = screen else {
             unreachable!("바로 위에서 창임을 확인했다");
         };
@@ -361,12 +425,29 @@ fn cmd_run(path: &str, options: RunOptions) -> Result<(), Box<dyn std::error::Er
     }
 
     print_screen(&mut screen)?;
-    for &(x, y) in &options.clicks {
+    for &step in &options.steps {
         println!();
-        if screen.click(x, y)? {
-            println!("({x}, {y}) 클릭 → 앱이 처리했습니다.");
-        } else {
-            println!("({x}, {y}) 클릭 → 그 자리에 누를 수 있는 것이 없습니다.");
+        match step {
+            Step::Click(x, y) => {
+                if screen.click(x, y)? {
+                    println!("({x}, {y}) 클릭 → 앱이 처리했습니다.");
+                } else {
+                    println!("({x}, {y}) 클릭 → 그 자리에 누를 수 있는 것이 없습니다.");
+                }
+            }
+            Step::KeyDown(key) | Step::KeyUp(key) => {
+                let down = matches!(step, Step::KeyDown(_));
+                let what = if down { "누름" } else { "뗌" };
+                if screen.key(down, key)? {
+                    println!("키 {what} → 앱이 처리했습니다.");
+                } else {
+                    println!("키 {what} → 앱이 받지 않았습니다.");
+                }
+            }
+            Step::Wait(millis) => {
+                screen.wait(millis)?;
+                println!("{millis}밀리초 지남.");
+            }
         }
         print_screen(&mut screen)?;
     }

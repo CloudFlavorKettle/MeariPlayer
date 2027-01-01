@@ -1,4 +1,5 @@
-//! 윈도우 창. 앱의 화면을 GDI로 그리고 마우스 클릭을 앱에 전달한다.
+//! 윈도우 창. 앱의 화면을 GDI로 그리고 마우스와 키보드를 앱에 전달한다.
+//! 앱의 스레드와 예약된 일이 돌도록 틈틈이 앱에게 차례를 준다.
 //!
 //! 윈도우의 기본 컨트롤(버튼 등)은 쓰지 않는다. 창 하나에 앱이 [`Canvas`]를 통해
 //! 직접 그린다.
@@ -8,11 +9,13 @@ use std::collections::HashMap;
 use std::ffi::c_void;
 use std::path::Path;
 use std::ptr::{null, null_mut};
+use std::time::{Duration, Instant};
 
 use meari_runtime::canvas::{Canvas, Color, DrawCommand, Rect, Size};
 use meari_runtime::pixmap::Pixmap;
-use meari_runtime::App;
+use meari_runtime::{App, Touch};
 
+use crate::input::android_key;
 use crate::journal::Journal;
 use crate::manager::library::Library;
 use windows_sys::Win32::Foundation::{GetLastError, HWND, LPARAM, LRESULT, RECT, SIZE, WPARAM};
@@ -25,21 +28,28 @@ use windows_sys::Win32::Graphics::Gdi::{
     DIB_RGB_COLORS, FW_NORMAL, HDC, HFONT, HGDIOBJ, OUT_DEFAULT_PRECIS, PAINTSTRUCT,
     RDW_INVALIDATE, RDW_UPDATENOW, SRCCOPY, TRANSPARENT,
 };
+use windows_sys::Win32::Media::{timeBeginPeriod, timeEndPeriod};
 use windows_sys::Win32::System::LibraryLoader::GetModuleHandleW;
+use windows_sys::Win32::UI::Input::KeyboardAndMouse::{ReleaseCapture, SetCapture};
 use windows_sys::Win32::UI::Shell::SetCurrentProcessExplicitAppUserModelID;
 use windows_sys::Win32::UI::WindowsAndMessaging::{
     AdjustWindowRectEx, CreateWindowExW, DefWindowProcW, DestroyWindow, DispatchMessageW,
-    GetClientRect, GetMessageW, GetWindowLongPtrW, IsWindow, LoadCursorW, MessageBoxW,
-    PostQuitMessage, RegisterClassW, SendMessageW, SetWindowLongPtrW, ShowWindow, TranslateMessage,
-    CREATESTRUCTW, CS_HREDRAW, CS_VREDRAW, CW_USEDEFAULT, GWLP_USERDATA, IDC_ARROW, MB_ICONERROR,
-    MB_OK, MSG, SW_SHOW, WM_DESTROY, WM_ERASEBKGND, WM_LBUTTONDOWN, WM_LBUTTONUP, WM_NCCREATE,
-    WM_PAINT, WNDCLASSW, WS_OVERLAPPEDWINDOW,
+    GetClientRect, GetWindowLongPtrW, IsWindow, LoadCursorW, MessageBoxW,
+    MsgWaitForMultipleObjects, PeekMessageW, PostQuitMessage, RegisterClassW, SendMessageW,
+    SetWindowLongPtrW, ShowWindow, TranslateMessage, CREATESTRUCTW, CS_HREDRAW, CS_VREDRAW,
+    CW_USEDEFAULT, GWLP_USERDATA, IDC_ARROW, MB_ICONERROR, MB_OK, MSG, PM_REMOVE, QS_ALLINPUT,
+    SW_SHOW, WM_DESTROY, WM_ERASEBKGND, WM_KEYDOWN, WM_KEYUP, WM_LBUTTONDOWN, WM_LBUTTONUP,
+    WM_MOUSEMOVE, WM_NCCREATE, WM_PAINT, WM_QUIT, WNDCLASSW, WS_OVERLAPPEDWINDOW,
 };
 
 /// 한글이 들어 있는 윈도우 기본 글꼴. 없으면 윈도우가 다른 글꼴로 대신한다.
 const FONT_FACE: &str = "Malgun Gothic";
 /// `WM_LBUTTONDOWN`의 wParam: 왼쪽 버튼이 눌려 있음.
 const MK_LBUTTON: WPARAM = 0x0001;
+/// `MsgWaitForMultipleObjects`의 기다릴 시간: 끝없이.
+const WAIT_FOREVER: u32 = u32::MAX;
+/// 앱에게 한 번에 주는 차례의 길이. 이보다 길면 창이 굳은 것처럼 느껴진다.
+const TURN: Duration = Duration::from_millis(8);
 
 /// 널로 끝나는 UTF-16 문자열.
 pub(crate) fn wide(text: &str) -> Vec<u16> {
@@ -115,6 +125,10 @@ struct State {
     commands: Vec<DrawCommand>,
     /// 마지막 클릭을 앱이 처리했는가.
     last_click: Option<bool>,
+    /// 지금 누르고 있는 마우스를 누를 때 앱이 처리했는가.
+    press_handled: bool,
+    /// 마지막 키 입력을 앱이 처리했는가.
+    last_key: Option<bool>,
     /// 앱 실행 중에 난 오류. 나면 창을 닫는다.
     error: Option<String>,
     /// 실행 기록.
@@ -141,6 +155,8 @@ impl Window {
             app,
             commands: Vec::new(),
             last_click: None,
+            press_handled: false,
+            last_key: None,
             error: None,
             journal,
         }));
@@ -258,16 +274,71 @@ impl Window {
         Ok(handled)
     }
 
-    /// 사용자가 창을 닫을 때까지 메시지를 처리한다.
-    pub fn run(mut self) -> Result<(), String> {
-        // SAFETY: MSG는 0으로 채워도 유효한 단순 구조체이고, GetMessageW가 채운 것을
-        // 그대로 넘긴다.
+    /// 창에 키 하나를 누르거나(`down`) 뗀 메시지를 보내고 화면을 다시 그린다.
+    /// `virtual_key`는 윈도우의 가상 키 번호. 앱이 처리했으면 `true`.
+    pub fn key(&mut self, down: bool, virtual_key: u32) -> Result<bool, String> {
+        self.state.borrow_mut().last_key = None;
+        let message = if down { WM_KEYDOWN } else { WM_KEYUP };
+        // SAFETY: 창이 살아 있을 때만 메시지를 보낸다.
         unsafe {
-            let mut message: MSG = std::mem::zeroed();
-            while GetMessageW(&mut message, null_mut(), 0, 0) > 0 {
-                TranslateMessage(&message);
-                DispatchMessageW(&message);
+            if IsWindow(self.hwnd) != 0 {
+                SendMessageW(self.hwnd, message, virtual_key as WPARAM, 0);
             }
+        }
+        self.check_error()?;
+        let handled = self.state.borrow_mut().last_key.take().unwrap_or(false);
+        self.paint_now()?;
+        Ok(handled)
+    }
+
+    /// 앱의 시계를 `millis`만큼 돌리며 그동안 앱이 할 일을 하게 하고, 화면을 다시 그린다.
+    /// (진짜로 기다리지 않는다. [`App::advance`] 참고.)
+    pub fn advance(&mut self, millis: u64) -> Result<(), String> {
+        let result = {
+            let mut state = self.state.borrow_mut();
+            let state = &mut *state;
+            let result = state.app.advance(millis);
+            if let Err(error) = &result {
+                state.journal.failure(error);
+            }
+            note_unfinished(&mut state.journal, &mut state.app);
+            result
+        };
+        result.map_err(|error| error.to_string())?;
+        self.paint_now()
+    }
+
+    /// 사용자가 창을 닫을 때까지 메시지를 처리하고, 틈틈이 앱에게 차례를 준다
+    /// (앱의 스레드와 예약된 일이 이때 돈다).
+    pub fn run(mut self) -> Result<(), String> {
+        // SAFETY: MSG는 0으로 채워도 유효한 단순 구조체이고, PeekMessageW가 채운 것을
+        // 그대로 넘긴다. 창 핸들은 살아 있을 때만 쓴다.
+        unsafe {
+            // 잠든 스레드를 제때 깨우도록 윈도우의 시간 눈금을 1밀리초로 한다.
+            timeBeginPeriod(1);
+            let mut message: MSG = std::mem::zeroed();
+            'running: loop {
+                while PeekMessageW(&mut message, null_mut(), 0, 0, PM_REMOVE) != 0 {
+                    if message.message == WM_QUIT {
+                        break 'running;
+                    }
+                    TranslateMessage(&message);
+                    DispatchMessageW(&message);
+                }
+                if !give_turn(self.hwnd, &self.state) && IsWindow(self.hwnd) != 0 {
+                    DestroyWindow(self.hwnd);
+                    continue;
+                }
+                // 다음 할 일이 생길 때까지, 또는 창에 메시지가 올 때까지 쉰다.
+                let wait = match self.state.borrow().app.next_tick_in() {
+                    Some(millis) => millis.min(1000) as u32,
+                    None => WAIT_FOREVER,
+                };
+                if wait > 0 {
+                    MsgWaitForMultipleObjects(0, null(), 0, wait, QS_ALLINPUT);
+                }
+            }
+            timeEndPeriod(1);
         }
         self.check_error()
     }
@@ -281,6 +352,62 @@ impl Drop for Window {
             if IsWindow(self.hwnd) != 0 {
                 DestroyWindow(self.hwnd);
             }
+        }
+    }
+}
+
+/// 앱에게 차례를 준다: 때가 된 일과 앱의 스레드를 잠깐(길어야 [`TURN`]) 돌리고, 화면이
+/// 바뀌었으면 다시 그리게 한다. 창을 닫아야 하면(오류가 났거나 앱이 스스로 끝났으면) `false`.
+unsafe fn give_turn(hwnd: HWND, state: &RefCell<State>) -> bool {
+    let Ok(mut state) = state.try_borrow_mut() else {
+        return true;
+    };
+    let state = &mut *state;
+    let started = Instant::now();
+    loop {
+        match state.app.tick() {
+            Ok(true) => {}
+            Ok(false) => break,
+            Err(error) => {
+                state.journal.failure(&error);
+                state.error = Some(error.to_string());
+                return false;
+            }
+        }
+        // 창이 굳지 않게, 할 일이 남아 있어도 메시지를 보러 돌아간다.
+        if started.elapsed() >= TURN || state.app.next_tick_in() != Some(0) {
+            break;
+        }
+    }
+    note_unfinished(&mut state.journal, &mut state.app);
+    if state.app.needs_redraw() {
+        InvalidateRect(hwnd, null(), 0);
+    }
+    if state.app.wants_to_close() {
+        state.journal.info("앱이 스스로 끝남");
+        return false;
+    }
+    true
+}
+
+/// 입력을 앱에 전한 결과를 정리한다. 창을 닫아야 하면(오류) `false`.
+unsafe fn after_input(
+    hwnd: HWND,
+    state: &mut State,
+    result: meari_runtime::Result<bool>,
+) -> Option<bool> {
+    match result {
+        Ok(handled) => {
+            note_unfinished(&mut state.journal, &mut state.app);
+            if state.app.needs_redraw() {
+                InvalidateRect(hwnd, null(), 0);
+            }
+            Some(handled)
+        }
+        Err(error) => {
+            state.journal.failure(&error);
+            state.error = Some(error.to_string());
+            None
         }
     }
 }
@@ -314,33 +441,43 @@ unsafe extern "system" fn window_proc(
             }
             0
         }
-        WM_LBUTTONUP => {
+        // 마우스는 터치로 전한다: 누르고, (누른 채) 움직이고, 뗀다.
+        WM_LBUTTONDOWN | WM_MOUSEMOVE | WM_LBUTTONUP => {
+            if message == WM_MOUSEMOVE && wparam & MK_LBUTTON == 0 {
+                return DefWindowProcW(hwnd, message, wparam, lparam);
+            }
             // 좌표는 lParam의 아래 16비트(x)와 위 16비트(y)에 부호 있는 값으로 온다.
             let x = (lparam & 0xFFFF) as u16 as i16 as i32;
             let y = ((lparam >> 16) & 0xFFFF) as u16 as i16 as i32;
             let mut failed = false;
             // 다른 메시지를 처리하는 도중에 들어온 것이면 건너뛴다.
             if let Ok(mut state) = state.try_borrow_mut() {
-                match state.app.click(x, y) {
-                    Ok(handled) => {
+                let state = &mut *state;
+                let action = match message {
+                    WM_LBUTTONDOWN => Touch::Down,
+                    WM_LBUTTONUP => Touch::Up,
+                    _ => Touch::Move,
+                };
+                let result = state.app.touch(action, x, y);
+                match (after_input(hwnd, state, result), action) {
+                    (Some(handled), Touch::Down) => {
+                        // 창 밖으로 끌고 나가도 뗄 때까지 마우스를 받는다.
+                        SetCapture(hwnd);
+                        state.press_handled = handled;
+                    }
+                    (Some(handled), Touch::Up) => {
+                        ReleaseCapture();
+                        let handled = handled || std::mem::take(&mut state.press_handled);
                         let result = if handled {
                             "앱이 처리함"
                         } else {
                             "누를 것이 없음"
                         };
                         state.journal.info(&format!("({x}, {y}) 누름 → {result}"));
-                        let state = &mut *state;
-                        note_unfinished(&mut state.journal, &mut state.app);
                         state.last_click = Some(handled);
-                        if state.app.needs_redraw() {
-                            InvalidateRect(hwnd, null(), 0);
-                        }
                     }
-                    Err(error) => {
-                        state.journal.failure(&error);
-                        state.error = Some(error.to_string());
-                        failed = true;
-                    }
+                    (Some(_), Touch::Move) => {}
+                    (None, _) => failed = true,
                 }
             }
             // 창을 없애면 이 프로시저가 다시 불리므로, 상태를 놓은 뒤에 없앤다.
@@ -349,9 +486,35 @@ unsafe extern "system" fn window_proc(
             }
             0
         }
+        WM_KEYDOWN | WM_KEYUP => {
+            let Some(code) = android_key(wparam as u32) else {
+                return DefWindowProcW(hwnd, message, wparam, lparam);
+            };
+            let down = message == WM_KEYDOWN;
+            // lParam의 30번 비트: 이 메시지 전에도 키가 눌려 있었다 (누르고 있어서 되풀이됨).
+            let repeat = (down && lparam & (1 << 30) != 0) as i32;
+            let mut failed = false;
+            if let Ok(mut state) = state.try_borrow_mut() {
+                let state = &mut *state;
+                let result = state.app.key(down, code, repeat);
+                match after_input(hwnd, state, result) {
+                    Some(handled) => state.last_key = Some(handled),
+                    None => failed = true,
+                }
+            }
+            if failed {
+                DestroyWindow(hwnd);
+            }
+            0
+        }
         WM_DESTROY => {
             if let Ok(mut state) = state.try_borrow_mut() {
+                let state = &mut *state;
                 if state.error.is_none() {
+                    // 폰에서 앱을 닫을 때처럼 앱에게 알린다 (onPause → onStop → onDestroy).
+                    if let Err(error) = state.app.close() {
+                        state.journal.failure(&error);
+                    }
                     state.journal.info("창 닫음");
                 }
             }

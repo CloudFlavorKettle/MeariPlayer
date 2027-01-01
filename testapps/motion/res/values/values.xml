@@ -1,0 +1,7 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="app_name">움직임</string>
+    <string name="info">설명 보기</string>
+    <string name="close">닫기</string>
+    <string name="explanation">공은 스스로 오른쪽으로 굴러가다가 벽에서 튕깁니다. 마우스로 누르거나 끌면 그 자리로 옮겨지고, 왼쪽·오른쪽 방향키로 굴러가는 쪽을 바꿉니다.</string>
+</resources>

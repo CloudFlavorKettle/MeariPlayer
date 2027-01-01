@@ -55,10 +55,10 @@ pub struct Runtime {
     heap: Heap,
     /// 문자열 상수는 내용이 같으면 같은 객체여야 한다.
     interned: HashMap<String, ObjRef>,
-    executor: Rc<dyn Executor>,
+    pub(crate) executor: Rc<dyn Executor>,
     /// 지금 실행 중인 자바 메서드의 수 (네이티브 포함).
-    frames: usize,
-    native_depth: usize,
+    pub(crate) frames: usize,
+    pub(crate) native_depth: usize,
     link_depth: usize,
     /// 마지막으로 catch 블록이 받은 예외와, 그때까지 지나온 위치들. 같은 예외를 다시
     /// 던지면(finally가 그렇게 한다) 처음 난 자리를 잃지 않도록 이어 붙인다.
@@ -85,6 +85,18 @@ pub struct Runtime {
     /// 받아 주기는 했지만 하는 일이 없는 기능들의 이름. 같은 것은 한 번만 적는다.
     notices: Vec<String>,
     notices_taken: usize,
+    /// 키보드 입력을 먼저 받는 뷰.
+    focused_view: Option<ObjRef>,
+    /// 쌓여 있는 화면(Activity)들. 마지막이 지금 보이는 것이다.
+    pub(crate) activities: Vec<ObjRef>,
+    /// 앱이 열어 달라고 한 화면들: (Intent, 요청 번호. 결과를 바라지 않으면 음수).
+    pub(crate) activity_requests: Vec<(ObjRef, i32)>,
+    /// 누르고 있는 터치: (받는 뷰, 누른 시각).
+    pub(crate) touch: Option<(Option<ObjRef>, i64)>,
+    /// 마지막으로 키를 누른 시각.
+    pub(crate) key_down_time: i64,
+    /// 자바 스레드들과 시계, main의 할 일 줄.
+    pub(crate) threads: crate::threads::Threads,
 }
 
 /// 앱 꾸러미(APK) 안의 파일을 이름으로 꺼내 준다.
@@ -176,6 +188,12 @@ impl Runtime {
             window_size: (480, 360),
             notices: Vec::new(),
             notices_taken: 0,
+            focused_view: None,
+            activities: Vec::new(),
+            activity_requests: Vec::new(),
+            touch: None,
+            key_down_time: 0,
+            threads: crate::threads::Threads::new(),
         };
         // AOSP에서 가져온 자바 기본 부품을 먼저 올리고(쓰일 때 준비된다), 그 위에
         // 런타임이 직접 구현하는 클래스들을 등록한다.
@@ -183,6 +201,8 @@ impl Runtime {
         java::register(&mut runtime)?;
         crate::intrinsics::register(&mut runtime)?;
         crate::files::register(&mut runtime)?;
+        crate::threads::register(&mut runtime);
+        crate::reflect::register(&mut runtime)?;
         Ok(runtime)
     }
 
@@ -747,6 +767,15 @@ impl Runtime {
 
     /// 받아 주기는 했지만 아직 하는 일이 없는 기능을 적어 둔다. 조용히 넘기지 않기
     /// 위한 것으로, 플레이어가 꺼내서 기록에 남긴다. 같은 이름은 한 번만 적는다.
+    /// 키보드 입력을 먼저 받는 뷰.
+    pub fn focused_view(&self) -> Option<ObjRef> {
+        self.focused_view
+    }
+
+    pub fn set_focused_view(&mut self, view: Option<ObjRef>) {
+        self.focused_view = view;
+    }
+
     pub fn notice(&mut self, what: impl Into<String>) {
         let what = what.into();
         if !self.notices.contains(&what) {
@@ -983,6 +1012,14 @@ impl Runtime {
     /// catch 블록이 예외를 받았음을 기록한다. `trace`는 그때까지 지나온 위치들.
     pub(crate) fn remember_caught(&mut self, object: ObjRef, trace: Vec<String>) {
         self.caught = Some((object, trace));
+    }
+
+    /// 마지막으로 잡힌 예외가 `object`라면 그것이 지나온 위치들.
+    pub(crate) fn caught_trace(&self, object: ObjRef) -> Vec<String> {
+        match &self.caught {
+            Some((caught, trace)) if *caught == object => trace.clone(),
+            _ => Vec::new(),
+        }
     }
 
     /// 이미 있는 예외 객체를 던지는 오류로 만든다 (`throw` 명령어).

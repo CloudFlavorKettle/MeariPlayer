@@ -7,6 +7,7 @@
 
 #[cfg(windows)]
 pub mod assoc;
+pub mod input;
 pub mod journal;
 pub mod manager;
 #[cfg(windows)]

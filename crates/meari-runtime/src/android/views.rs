@@ -16,6 +16,9 @@ const ON_DRAW: &str = "onDraw(Landroid/graphics/Canvas;)V";
 /// `LinearLayout.VERTICAL`.
 const VERTICAL: i32 = 1;
 
+pub(crate) const ON_TOUCH_EVENT: &str = "onTouchEvent(Landroid/view/MotionEvent;)Z";
+const ON_TOUCH_EVENT_NAME: &str = "onTouchEvent";
+
 /// 뷰 클래스에 생성자 셋을 단다: `(Context)`, `(Context, AttributeSet)`,
 /// `(Context, AttributeSet, int)`. 속성이 오면 바로 적용한다.
 pub(crate) fn with_constructors(class: NativeClass, widget: fn() -> Widget) -> NativeClass {
@@ -29,6 +32,8 @@ pub(crate) fn with_constructors(class: NativeClass, widget: fn() -> Widget) -> N
         };
         data.custom_draw = overridden(runtime, ON_DRAW);
         data.size_hook = overridden(runtime, "onSizeChanged(IIII)V");
+        data.touch_hook = overridden(runtime, ON_TOUCH_EVENT);
+        data.context = reference(args, 1);
         if overridden(runtime, "onMeasure(II)V") {
             runtime.notice("View.onMeasure 재정의 (크기는 화면 XML의 값만 본다)");
         }
@@ -112,6 +117,12 @@ pub(crate) fn register(runtime: &mut Runtime) -> Result<()> {
             .abstract_method("onClick", "(Landroid/view/View;)V"),
     )?;
     runtime.define_class(
+        NativeClass::interface("Landroid/view/View$OnTouchListener;").abstract_method(
+            "onTouch",
+            "(Landroid/view/View;Landroid/view/MotionEvent;)Z",
+        ),
+    )?;
+    runtime.define_class(
         with_constructors(NativeClass::new(VIEW, Some(OBJECT)), || Widget::Plain)
             .method(
                 "setOnClickListener",
@@ -176,15 +187,96 @@ pub(crate) fn register(runtime: &mut Runtime) -> Result<()> {
             .method("forceLayout", "()V", change(|_, _| {}))
             .method("invalidate", "()V", change(|_, _| {}))
             .method("postInvalidate", "()V", change(|_, _| {}))
-            // 키보드로 옮겨 다니는 초점은 아직 없다. 초점을 얻지 못했다고 대답한다.
-            .method("requestFocus", "()Z", |runtime, _| {
-                runtime.notice("View.requestFocus (키보드 초점은 아직 없음)");
-                Ok(Some(Value::Int(0)))
+            // 할 일을 main 스레드에 맡긴다.
+            .method("post", "(Ljava/lang/Runnable;)Z", |runtime, args| {
+                post_to_main(runtime, args[1], 0)
             })
-            .method("setFocusable", "(Z)V", |runtime, _| {
-                runtime.notice("View.setFocusable (키보드 초점은 아직 없음)");
+            .method(
+                "postDelayed",
+                "(Ljava/lang/Runnable;J)Z",
+                |runtime, args| post_to_main(runtime, args[1], crate::native::long(args, 2)),
+            )
+            .method(
+                "removeCallbacks",
+                "(Ljava/lang/Runnable;)Z",
+                |runtime, args| {
+                    runtime.call(
+                        "Ldev/meari/android/Host;",
+                        "removeFromMain(Ljava/lang/Runnable;)Z",
+                        &[args[1]],
+                    )
+                },
+            )
+            .method(
+                "getContext",
+                "()Landroid/content/Context;",
+                |runtime, args| Ok(Some(Value::Ref(view(runtime, this(args))?.context))),
+            )
+            // 키보드 초점: 초점을 받을 수 있는 뷰가 달라고 하면 준다. 키 입력은 초점을
+            // 가진 뷰에게 먼저 간다. 방향키로 초점을 옮기는 것은 아직 없고, 버튼은
+            // (폰과 달리) 따로 정하지 않으면 초점을 받지 않는다.
+            .method("setFocusable", "(Z)V", |runtime, args| {
+                view_mut(runtime, this(args))?.focusable = int(args, 1) != 0;
                 Ok(None)
             })
+            .method("setFocusableInTouchMode", "(Z)V", |runtime, args| {
+                view_mut(runtime, this(args))?.focusable = int(args, 1) != 0;
+                Ok(None)
+            })
+            .method("isFocusable", "()Z", |runtime, args| {
+                Ok(Some(Value::Int(
+                    view(runtime, this(args))?.focusable as i32,
+                )))
+            })
+            .method("requestFocus", "()Z", |runtime, args| {
+                let focusable = view(runtime, this(args))?.focusable;
+                if focusable {
+                    runtime.set_focused_view(Some(this(args)));
+                }
+                Ok(Some(Value::Int(focusable as i32)))
+            })
+            .method("hasFocus", "()Z", |runtime, args| {
+                Ok(Some(Value::Int(
+                    (runtime.focused_view() == Some(this(args))) as i32,
+                )))
+            })
+            .method("isFocused", "()Z", |runtime, args| {
+                Ok(Some(Value::Int(
+                    (runtime.focused_view() == Some(this(args))) as i32,
+                )))
+            })
+            .method("clearFocus", "()V", |runtime, args| {
+                if runtime.focused_view() == Some(this(args)) {
+                    runtime.set_focused_view(None);
+                }
+                Ok(None)
+            })
+            // 터치와 키 입력. 앱이 재정의해서 쓴다. 뷰 자체는 처리하지 않았다고 대답한다
+            // (누르면 onClick을 부르는 일은 런타임이 따로 한다).
+            .method(
+                ON_TOUCH_EVENT_NAME,
+                "(Landroid/view/MotionEvent;)Z",
+                |_, _| Ok(Some(Value::Int(0))),
+            )
+            .method(
+                "onTrackballEvent",
+                "(Landroid/view/MotionEvent;)Z",
+                |_, _| Ok(Some(Value::Int(0))),
+            )
+            .method("onKeyDown", "(ILandroid/view/KeyEvent;)Z", |_, _| {
+                Ok(Some(Value::Int(0)))
+            })
+            .method("onKeyUp", "(ILandroid/view/KeyEvent;)Z", |_, _| {
+                Ok(Some(Value::Int(0)))
+            })
+            .method(
+                "setOnTouchListener",
+                "(Landroid/view/View$OnTouchListener;)V",
+                |runtime, args| {
+                    view_mut(runtime, this(args))?.on_touch = reference(args, 1);
+                    Ok(None)
+                },
+            )
             // 화면 XML을 다 읽은 뒤 불린다. 앱이 재정의해서 쓴다.
             .method("onFinishInflate", "()V", |_, _| Ok(None))
             // 아래 셋도 앱이 재정의해서 쓴다. 뷰 자체는 할 일이 없다.
@@ -316,4 +408,12 @@ pub(crate) fn default_layout(kind: GroupKind) -> LayoutParams {
         GroupKind::Linear { vertical: false } => LayoutParams::new(Dim::Wrap, Dim::Wrap),
         GroupKind::Frame => LayoutParams::new(Dim::Match, Dim::Match),
     }
+}
+
+fn post_to_main(runtime: &mut Runtime, action: Value, delay: i64) -> Result<Option<Value>> {
+    runtime.call(
+        "Ldev/meari/android/Host;",
+        "postToMain(Ljava/lang/Runnable;J)Z",
+        &[action, Value::Long(delay)],
+    )
 }

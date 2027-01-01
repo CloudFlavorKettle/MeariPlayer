@@ -151,11 +151,57 @@ pub fn render(
     draw(runtime, canvas, root, 0)
 }
 
-/// 글자의 줄들과 한 줄의 높이.
-fn text_lines<'a>(canvas: &mut dyn Canvas, text: &'a str, font: i32) -> (Vec<&'a str>, i32) {
-    let lines: Vec<&str> = text.split('\n').collect();
-    let line_height = canvas.text_size(lines[0], font).height;
+/// 글자의 줄들과 한 줄의 높이. 줄바꿈 문자에서 나누고, `max_width`가 있으면 그보다 긴
+/// 줄을 낱말 사이(빈칸)에서 접는다. 낱말 하나가 너비를 넘으면 글자 사이에서 자른다.
+fn text_lines(
+    canvas: &mut dyn Canvas,
+    text: &str,
+    font: i32,
+    max_width: Option<i32>,
+) -> (Vec<String>, i32) {
+    let line_height = canvas
+        .text_size(text.split('\n').next().unwrap_or(""), font)
+        .height;
+    let mut lines = Vec::new();
+    for line in text.split('\n') {
+        match max_width {
+            Some(max) if max > 0 && canvas.text_size(line, font).width > max => {
+                wrap_line(canvas, line, font, max, &mut lines)
+            }
+            _ => lines.push(line.to_string()),
+        }
+    }
     (lines, line_height)
+}
+
+/// 너비를 넘는 한 줄을 여러 줄로 접어 `lines`에 더한다.
+fn wrap_line(canvas: &mut dyn Canvas, line: &str, font: i32, max: i32, lines: &mut Vec<String>) {
+    let mut current = String::new();
+    for word in line.split(' ') {
+        let candidate = if current.is_empty() {
+            word.to_string()
+        } else {
+            format!("{current} {word}")
+        };
+        if canvas.text_size(&candidate, font).width <= max {
+            current = candidate;
+            continue;
+        }
+        if !current.is_empty() {
+            lines.push(std::mem::take(&mut current));
+        }
+        // 낱말 하나가 한 줄보다 길면 들어가는 만큼씩 자른다.
+        for letter in word.chars() {
+            let mut longer = current.clone();
+            longer.push(letter);
+            if !current.is_empty() && canvas.text_size(&longer, font).width > max {
+                lines.push(std::mem::replace(&mut current, letter.to_string()));
+            } else {
+                current = longer;
+            }
+        }
+    }
+    lines.push(current);
 }
 
 /// 뷰의 크기를 정해 `measured`에 적고 돌려준다.
@@ -186,7 +232,10 @@ fn measure(
             ..
         } => {
             let font = size.unwrap_or(FONT_PX);
-            let (text_lines, line_height) = text_lines(canvas, text, font);
+            // 부모가 너비를 정해 주었으면 그 안에 들어가게 줄을 접는다.
+            let (Spec::Exactly(limit) | Spec::AtMost(limit)) = width;
+            let limit = Some(limit - pad_w);
+            let (text_lines, line_height) = text_lines(canvas, text, font, limit);
             let text_width = text_lines
                 .iter()
                 .map(|line| canvas.text_size(line, font).width)
@@ -590,13 +639,13 @@ fn draw(runtime: &Runtime, canvas: &mut dyn Canvas, object: ObjRef, depth: usize
                 frame.height - padding[1] - padding[3],
             );
             let font = size.unwrap_or(FONT_PX);
-            let (lines, line_height) = text_lines(canvas, text, font);
+            let (lines, line_height) = text_lines(canvas, text, font, Some(inner.width));
             let mut y =
                 inner.y + align_vertical(gravity, inner.height, lines.len() as i32 * line_height);
             for line in lines {
-                let width = canvas.text_size(line, font).width;
+                let width = canvas.text_size(&line, font).width;
                 let x = inner.x + align_horizontal(gravity, inner.width, width);
-                canvas.draw_text(line, x, y, font, color);
+                canvas.draw_text(&line, x, y, font, color);
                 y += line_height;
             }
         }
@@ -636,7 +685,7 @@ fn draw(runtime: &Runtime, canvas: &mut dyn Canvas, object: ObjRef, depth: usize
 }
 
 /// `(x, y)`에 있는 가장 안쪽 뷰. 나중에 그려진(위에 놓인) 것이 먼저다.
-fn view_at(
+pub(crate) fn view_at(
     runtime: &Runtime,
     object: ObjRef,
     x: i32,
@@ -681,6 +730,52 @@ pub fn click(runtime: &mut Runtime, root: ObjRef, x: i32, y: i32) -> Result<bool
         };
     }
     Ok(false)
+}
+
+/// 키 입력을 받을 뷰. 앱이 초점을 준 뷰(`wanted`)가 화면에 보이면 그 뷰이고, 아니면
+/// 폰에서 초점이 저절로 가듯이 화면에 보이는 뷰 가운데 초점을 받을 수 있는 첫 뷰다.
+pub(crate) fn key_target(
+    runtime: &Runtime,
+    root: ObjRef,
+    wanted: Option<ObjRef>,
+) -> Result<Option<ObjRef>> {
+    let mut first = None;
+    let mut pending = vec![(root, 0usize)];
+    while let Some((object, depth)) = pending.pop() {
+        if depth > MAX_DEPTH {
+            return Err(too_deep());
+        }
+        let data = view(runtime, object)?;
+        // 보이지 않는 뷰와 그 아래는 초점을 받지 못한다.
+        if data.visibility != Visibility::Visible {
+            continue;
+        }
+        if Some(object) == wanted {
+            return Ok(wanted);
+        }
+        if data.focusable && data.enabled && first.is_none() {
+            first = Some(object);
+        }
+        if let Widget::Group { children, .. } = &data.widget {
+            pending.extend(children.iter().rev().map(|&child| (child, depth + 1)));
+        }
+    }
+    Ok(first)
+}
+
+/// `object`가 `root`이거나 그 아래에 붙어 있는가.
+pub(crate) fn is_under(runtime: &Runtime, object: ObjRef, root: ObjRef) -> Result<bool> {
+    let mut current = object;
+    for _ in 0..=MAX_DEPTH {
+        if current == root {
+            return Ok(true);
+        }
+        current = match view(runtime, current)?.parent {
+            Parent::View(parent) => parent,
+            Parent::None | Parent::Window => return Ok(false),
+        };
+    }
+    Err(too_deep())
 }
 
 /// 이 뷰와 그 아래에서 번호가 `id`인 첫 뷰.
