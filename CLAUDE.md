@@ -52,7 +52,9 @@ crates/
       ui.rs            뷰 트리의 배치, 그리기, 클릭 전달
     canvas.rs        Canvas 트레이트(그리기 인터페이스) + 기록용 HeadlessCanvas
     app.rs           App: APK를 열어 실행. 플레이어는 render와 click만 부른다
-  meari-player/    `meari` 실행 파일, Win32 구현                 (있음)
+  meari-player/    `meari` 실행 파일                             (있음)
+    main.rs          명령줄 (manifest, dex, run)
+    win32.rs         윈도우 창: GDI로 그리는 Canvas, 클릭 전달
   meari-link/      메아리 링크                                   (나중에)
 testapps/hello/    테스트 앱 자바 소스와 build.sh
 tests/fixtures/    빌드된 hello.apk (커밋됨)
@@ -66,7 +68,9 @@ cargo clippy --all-targets -- -D warnings    # 린트 (CI에서 경고는 실패
 cargo fmt                                    # 포맷
 cargo run -- manifest tests/fixtures/hello.apk
 cargo run -- dex tests/fixtures/hello.apk --code   # 명령어까지
-cargo run -- run tests/fixtures/hello.apk --click 200,50   # 창 없이 실행, 화면 내용을 글로 출력
+cargo run -- run tests/fixtures/hello.apk                  # 창을 띄운다 (윈도우)
+cargo run -- run tests/fixtures/hello.apk --click 200,45   # 클릭하고 화면 내용을 글로 출력한 뒤 끝냄
+cargo run -- run tests/fixtures/hello.apk --headless       # 창 없이 화면 내용만 출력
 ```
 테스트 앱을 고쳤을 때만 `testapps/hello/build.sh`로 hello.apk를 다시 만든다
 (필요한 도구는 스크립트 머리말 참고).
@@ -83,12 +87,32 @@ cargo run -- run tests/fixtures/hello.apk --click 200,50   # 창 없이 실행, 
 | 3 | `Executor` 트레이트와 해석기 (hello.apk가 쓰는 명령어 17종만) | 미지원 명령어는 이름을 찍고 중단 | 완료 |
 | 4 | `Object`, `String`, `StringBuilder` 등 자바 기본 클래스 | 미구현 메서드는 `클래스->메서드`를 담은 오류로 멈춤 | 완료 |
 | 5 | `Activity`, `TextView`, `Button`, `OnClickListener` | 헤드리스 테스트: onCreate → 클릭 → 글자 변경 | 완료 |
-| 6 | Win32 창, 그리기, 클릭을 onClick으로 전달 | `meari run hello.apk` | |
+| 6 | Win32 창, 그리기, 클릭을 onClick으로 전달 | `meari run hello.apk` | 완료 |
 
 완료 기준: `meari run hello.apk`로 창이 뜨고 버튼이 동작한다.
 
-개발 환경이 리눅스일 때 0~5단계는 직접 테스트할 수 있지만, 6단계의 실제 창은
-윈도우 CI 빌드까지만 확인되므로 윈도우에서 직접 실행해 확인해야 한다.
+1단계는 끝났다. 창 코드는 세 가지로 확인했다.
+- 윈도우 CI: `crates/meari-player/tests/cli.rs`가 `run --click`으로 진짜 창을 만들어
+  GDI로 그리고 마우스 메시지를 보낸 뒤 화면 내용을 검사한다.
+- 리눅스의 Wine: 창이 뜨고 실제 마우스 클릭으로 글자가 바뀌는 것을 화면 캡처로
+  확인했다 (`docs/screenshots/hello.png`).
+- 실제 윈도우 PC에서 사람이 직접 눌러 보는 확인은 아직 하지 않았다.
+
+### 리눅스에서 창 코드 확인하기 (Wine)
+```
+apt-get install -y wine64 gcc-mingw-w64-x86-64 xvfb xdotool fonts-nanum imagemagick
+rustup target add x86_64-pc-windows-gnu
+cargo build --target x86_64-pc-windows-gnu -p meari-player
+Xvfb :99 -screen 0 1024x768x24 &
+env -i HOME=/root PATH=/usr/bin:/bin WINEPREFIX=/tmp/wine DISPLAY=:99 WINEDEBUG=-all \
+    wine target/x86_64-pc-windows-gnu/debug/meari.exe run tests/fixtures/hello.apk
+```
+- `env -i`로 환경 변수를 비워야 한다. 클라우드 세션의 환경 변수가 있으면 Wine이
+  `free(): invalid pointer`로 죽는다.
+- Wine에는 맑은 고딕이 없어 한글이 네모로 나온다. NanumGothic.ttf를
+  `$WINEPREFIX/drive_c/windows/Fonts/`에 복사하고
+  `wine reg add 'HKCU\Software\Wine\Fonts\Replacements' /v 'Malgun Gothic' /d NanumGothic /f`.
+- 클릭은 `xdotool mousemove X Y click 1`, 캡처는 `import -window root out.png`.
 
 ## 1단계에서 하지 않는 것
 ARM 번역, .so 로딩, OpenGL ES, 구글 플레이 서비스, 게임 호환, 최적화
@@ -104,6 +128,9 @@ ARM 번역, .so 로딩, OpenGL ES, 구글 플레이 서비스, 게임 호환, �
   onResume 없음). 배치는 안드로이드의 측정 규칙을 크게 줄인 것이다(LayoutParams,
   여백, 정렬, 글자 크기 지정 없음). 뷰의 그리기는 Rust 쪽에 고정되어 있어 앱이
   onDraw를 재정의하는 커스텀 뷰는 아직 안 된다.
+- 창에서 미뤄 둔 것: 고해상도(DPI) 대응이 없어 배율이 높은 화면에서는 윈도우가
+  확대해 보여 주므로 약간 흐리다. 키보드 입력, 창 아이콘 없음. 콘솔 프로그램이라
+  더블클릭으로 열면 콘솔 창이 같이 뜬다 (`.apk` 더블클릭 통합 때 해결).
 - 해석기는 자바 호출마다 Rust 스택을 쓴다. 호출 깊이를 256으로 제한해 두었으니,
   실제 앱을 돌릴 때는 큰 스택을 가진 전용 스레드에서 실행하고 한도를 올린다.
 - 검토 후보로만 기록: 윈도우 커널 드라이버로 안드로이드(리눅스)의 요청을 직접

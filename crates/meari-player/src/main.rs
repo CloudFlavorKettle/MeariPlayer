@@ -1,5 +1,8 @@
 //! `meari` 명령줄 진입점.
 
+#[cfg(windows)]
+mod win32;
+
 use std::process::ExitCode;
 
 use meari_apk::axml::Value as XmlValue;
@@ -16,8 +19,11 @@ const USAGE: &str = "\
   meari manifest <apk>   패키지와 시작 Activity 출력
   meari dex <apk>        클래스·메서드 목록 출력
   meari dex <apk> --code 명령어까지 출력
-  meari run <apk> [--click X,Y]...
-                         앱 실행 (만드는 중: 아직 창이 없어 화면 내용을 글로 출력)
+  meari run <apk>        앱을 창에 띄워 실행 (윈도우)
+  meari run <apk> --click X,Y [--click X,Y]...
+                         그 자리들을 차례로 클릭하고, 화면 내용을 글로 출력한 뒤 끝냄
+  meari run <apk> --headless [--click X,Y]...
+                         창 없이 실행하고 화면 내용을 글로 출력
 ";
 
 fn main() -> ExitCode {
@@ -27,8 +33,8 @@ fn main() -> ExitCode {
         ["manifest", apk] => cmd_manifest(apk),
         ["dex", apk] => cmd_dex(apk, false),
         ["dex", apk, "--code"] | ["dex", "--code", apk] => cmd_dex(apk, true),
-        ["run", apk, rest @ ..] => match parse_clicks(rest) {
-            Some(clicks) => cmd_run(apk, &clicks),
+        ["run", apk, rest @ ..] => match parse_run_options(rest) {
+            Some(options) => cmd_run(apk, options),
             None => {
                 eprint!("{USAGE}");
                 return ExitCode::from(2);
@@ -177,35 +183,117 @@ fn print_class(dex: &Dex, class: &meari_dex::ClassDef, show_code: bool) {
     class.virtual_methods.iter().for_each(print_method);
 }
 
-/// 창 없이 실행할 때 쓰는 화면 크기.
-const HEADLESS_SIZE: (i32, i32) = (400, 300);
+/// 창 안쪽(그리는 영역)의 처음 크기. 창 없이 실행할 때의 화면 크기이기도 하다.
+const WINDOW_SIZE: (i32, i32) = (480, 360);
 
-/// 앱을 실행한다. 아직 창이 없으므로, 화면에 그려질 내용을 글로 출력한다.
-/// `clicks`의 좌표를 차례로 클릭하고 그때마다 화면을 다시 출력한다.
-fn cmd_run(path: &str, clicks: &[(i32, i32)]) -> Result<(), Box<dyn std::error::Error>> {
-    let mut app = App::open(path)?;
+/// `meari run`의 선택 사항.
+struct RunOptions {
+    /// 창을 띄우지 않고 화면 내용을 글로만 출력한다.
+    headless: bool,
+    /// 차례로 클릭할 좌표들. 있으면 클릭을 마친 뒤 바로 끝낸다.
+    clicks: Vec<(i32, i32)>,
+}
+
+/// `--headless`와 `--click X,Y` 인자들을 읽는다.
+fn parse_run_options(args: &[&str]) -> Option<RunOptions> {
+    let mut options = RunOptions {
+        headless: false,
+        clicks: Vec::new(),
+    };
+    let mut args = args.iter();
+    while let Some(&arg) = args.next() {
+        match arg {
+            "--headless" => options.headless = true,
+            "--click" => {
+                let (x, y) = args.next()?.split_once(',')?;
+                options
+                    .clicks
+                    .push((x.trim().parse().ok()?, y.trim().parse().ok()?));
+            }
+            _ => return None,
+        }
+    }
+    Some(options)
+}
+
+/// 앱의 화면. 실제 창이거나, 창 없이 그리기 명령만 받는 것.
+enum Screen {
+    Headless(Box<App>),
+    #[cfg(windows)]
+    Window(win32::Window),
+}
+
+impl Screen {
+    /// 화면을 그리고, 앱이 내린 그리기 명령을 돌려준다.
+    fn draw(&mut self) -> Result<Vec<DrawCommand>, Box<dyn std::error::Error>> {
+        match self {
+            Screen::Headless(app) => {
+                let mut canvas = HeadlessCanvas::new();
+                app.render(&mut canvas, WINDOW_SIZE.0, WINDOW_SIZE.1)?;
+                Ok(canvas.commands)
+            }
+            #[cfg(windows)]
+            Screen::Window(window) => Ok(window.commands()),
+        }
+    }
+
+    fn click(&mut self, x: i32, y: i32) -> Result<bool, Box<dyn std::error::Error>> {
+        match self {
+            Screen::Headless(app) => Ok(app.click(x, y)?),
+            #[cfg(windows)]
+            Screen::Window(window) => Ok(window.click(x, y)?),
+        }
+    }
+}
+
+/// 앱을 실행한다.
+///
+/// - 보통: 창을 띄우고 사용자가 닫을 때까지 돈다 (윈도우에서만).
+/// - `--click`이 있으면: 그 좌표들을 차례로 클릭하며 화면 내용을 글로 출력하고 끝낸다.
+/// - `--headless`이거나 윈도우가 아니면: 창 없이 화면 내용을 글로 출력한다.
+fn cmd_run(path: &str, options: RunOptions) -> Result<(), Box<dyn std::error::Error>> {
+    let app = App::open(path)?;
     println!("앱: {} ({})", app.title(), app.package());
-    println!("창 표시는 아직 구현되지 않았습니다. 그려질 내용을 글로 보여 줍니다.");
-    print_screen(&mut app)?;
-    for &(x, y) in clicks {
+
+    #[cfg(windows)]
+    let mut screen = if options.headless {
+        Screen::Headless(Box::new(app))
+    } else {
+        Screen::Window(win32::Window::open(app, WINDOW_SIZE)?)
+    };
+    #[cfg(not(windows))]
+    let mut screen = {
+        if !options.headless {
+            println!("창은 윈도우에서만 뜹니다. 그려질 내용을 글로 보여 줍니다.");
+        }
+        Screen::Headless(Box::new(app))
+    };
+
+    #[cfg(windows)]
+    if let (Screen::Window(_), true) = (&screen, options.clicks.is_empty()) {
+        let Screen::Window(window) = screen else {
+            unreachable!("바로 위에서 창임을 확인했다");
+        };
+        return Ok(window.run()?);
+    }
+
+    print_screen(&mut screen)?;
+    for &(x, y) in &options.clicks {
         println!();
-        if app.click(x, y)? {
+        if screen.click(x, y)? {
             println!("({x}, {y}) 클릭 → 앱이 처리했습니다.");
         } else {
             println!("({x}, {y}) 클릭 → 그 자리에 누를 수 있는 것이 없습니다.");
         }
-        print_screen(&mut app)?;
+        print_screen(&mut screen)?;
     }
     Ok(())
 }
 
-fn print_screen(app: &mut App) -> Result<(), Box<dyn std::error::Error>> {
-    let (width, height) = HEADLESS_SIZE;
-    let mut canvas = HeadlessCanvas::new();
-    app.render(&mut canvas, width, height)?;
-    println!("화면 {width}x{height}:");
+fn print_screen(screen: &mut Screen) -> Result<(), Box<dyn std::error::Error>> {
+    println!("화면:");
     // 첫 명령은 창 전체를 지우는 것이라 생략한다.
-    for command in canvas.commands.iter().skip(1) {
+    for command in screen.draw()?.iter().skip(1) {
         match command {
             DrawCommand::FillRect { rect, color } => println!(
                 "  사각형 ({}, {}) {}x{} 색 #{:06X}",
@@ -215,17 +303,4 @@ fn print_screen(app: &mut App) -> Result<(), Box<dyn std::error::Error>> {
         }
     }
     Ok(())
-}
-
-/// `--click X,Y` 인자들을 좌표 목록으로 읽는다.
-fn parse_clicks(args: &[&str]) -> Option<Vec<(i32, i32)>> {
-    let mut clicks = Vec::new();
-    for pair in args.chunks(2) {
-        let ["--click", position] = pair else {
-            return None;
-        };
-        let (x, y) = position.split_once(',')?;
-        clicks.push((x.trim().parse().ok()?, y.trim().parse().ok()?));
-    }
-    Some(clicks)
 }

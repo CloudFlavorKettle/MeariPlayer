@@ -14,3 +14,11 @@ path = "src/main.rs"
 meari-apk.workspace = true
 meari-dex.workspace = true
 meari-runtime.workspace = true
+
+[target.'cfg(windows)'.dependencies]
+windows-sys = { version = "0.101", features = [
+    "Win32_Foundation",
+    "Win32_Graphics_Gdi",
+    "Win32_System_LibraryLoader",
+    "Win32_UI_WindowsAndMessaging",
+] }

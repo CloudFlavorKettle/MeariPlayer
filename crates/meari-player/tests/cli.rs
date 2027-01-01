@@ -1,0 +1,111 @@
+//! `meari` 실행 파일을 실제로 돌려 본다.
+//!
+//! 윈도우에서는 `run --click`이 진짜 창을 만들어 GDI로 그리고 마우스 메시지를
+//! 보내므로, 이 테스트가 창 코드까지 검증한다. 다른 곳에서는 창 없이 돈다.
+
+use std::process::{Command, Output};
+
+const HELLO_APK: &str = concat!(
+    env!("CARGO_MANIFEST_DIR"),
+    "/../../tests/fixtures/hello.apk"
+);
+
+fn meari(args: &[&str]) -> Output {
+    Command::new(env!("CARGO_BIN_EXE_meari"))
+        .args(args)
+        .output()
+        .unwrap()
+}
+
+/// 성공해야 하는 명령의 표준 출력.
+fn stdout(args: &[&str]) -> String {
+    let output = meari(args);
+    let text = String::from_utf8(output.stdout).unwrap();
+    let errors = String::from_utf8_lossy(&output.stderr);
+    assert!(output.status.success(), "실패: {args:?}\n{text}\n{errors}");
+    text
+}
+
+/// 출력에서 "화면:" 덩어리마다 그려진 글자들을 뽑는다.
+fn screens(output: &str) -> Vec<Vec<String>> {
+    let mut screens: Vec<Vec<String>> = Vec::new();
+    for line in output.lines() {
+        if line == "화면:" {
+            screens.push(Vec::new());
+        } else if let Some(rest) = line.trim_start().strip_prefix("글자 ") {
+            let text = rest.split_once(") ").unwrap().1.trim_matches('"');
+            screens.last_mut().unwrap().push(text.to_string());
+        }
+    }
+    screens
+}
+
+fn check_click_scenario(extra: &[&str]) {
+    // 버튼은 창 너비를 다 차지하므로 x는 아무 데나, y는 글자 한 줄 아래면 된다.
+    let mut args = vec![
+        "run", HELLO_APK, "--click", "200,45", "--click", "5,5", "--click", "300,45",
+    ];
+    args.extend_from_slice(extra);
+    let output = stdout(&args);
+    assert!(
+        output.contains("앱: Hello Meari (dev.meari.hello)"),
+        "{output}"
+    );
+    assert_eq!(
+        screens(&output),
+        [
+            ["안녕", "눌러 보세요"],
+            ["메아리! 1번 눌렀어요", "눌러 보세요"],
+            ["메아리! 1번 눌렀어요", "눌러 보세요"],
+            ["메아리! 2번 눌렀어요", "눌러 보세요"],
+        ],
+        "{output}"
+    );
+    assert_eq!(output.matches("앱이 처리했습니다").count(), 2, "{output}");
+    assert_eq!(
+        output.matches("누를 수 있는 것이 없습니다").count(),
+        1,
+        "{output}"
+    );
+}
+
+/// 1단계 완료 기준: 앱이 뜨고 버튼이 동작한다. 윈도우에서는 진짜 창을 거친다.
+#[test]
+fn run_shows_the_app_and_the_button_works() {
+    check_click_scenario(&[]);
+}
+
+#[test]
+fn run_headless_behaves_the_same() {
+    check_click_scenario(&["--headless"]);
+}
+
+#[test]
+fn manifest_prints_the_launcher_activity() {
+    let output = stdout(&["manifest", HELLO_APK]);
+    assert!(
+        output.contains("시작 Activity: dev.meari.hello.HelloActivity"),
+        "{output}"
+    );
+}
+
+#[test]
+fn dex_lists_classes_and_code() {
+    let output = stdout(&["dex", HELLO_APK, "--code"]);
+    assert!(
+        output.contains("public class dev.meari.hello.HelloActivity extends android.app.Activity")
+    );
+    assert!(output.contains("void onClick(android.view.View)"));
+    assert!(output.contains("const-string v1, \"안녕\""), "{output}");
+}
+
+#[test]
+fn bad_input_fails_with_a_message() {
+    let missing = meari(&["run", "no-such-file.apk"]);
+    assert_eq!(missing.status.code(), Some(1));
+    assert!(String::from_utf8_lossy(&missing.stderr).contains("오류:"));
+
+    let usage = meari(&["run", HELLO_APK, "--click", "여기"]);
+    assert_eq!(usage.status.code(), Some(2));
+    assert_eq!(meari(&["frobnicate"]).status.code(), Some(2));
+}

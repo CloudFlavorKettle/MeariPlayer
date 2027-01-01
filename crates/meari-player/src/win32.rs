@@ -1,0 +1,429 @@
+//! 윈도우 창. 앱의 화면을 GDI로 그리고 마우스 클릭을 앱에 전달한다.
+//!
+//! 윈도우의 기본 컨트롤(버튼 등)은 쓰지 않는다. 창 하나에 앱이 [`Canvas`]를 통해
+//! 직접 그린다.
+
+use std::cell::RefCell;
+use std::collections::HashMap;
+use std::ffi::c_void;
+use std::ptr::{null, null_mut};
+
+use meari_runtime::canvas::{Canvas, Color, DrawCommand, Rect, Size};
+use meari_runtime::App;
+use windows_sys::Win32::Foundation::{GetLastError, HWND, LPARAM, LRESULT, RECT, SIZE, WPARAM};
+use windows_sys::Win32::Graphics::Gdi::{
+    BeginPaint, BitBlt, CreateCompatibleBitmap, CreateCompatibleDC, CreateFontW, CreateSolidBrush,
+    DeleteDC, DeleteObject, EndPaint, FillRect, GetTextExtentPoint32W, InvalidateRect,
+    RedrawWindow, SelectObject, SetBkMode, SetTextColor, TextOutW, CLEARTYPE_QUALITY,
+    CLIP_DEFAULT_PRECIS, DEFAULT_CHARSET, DEFAULT_PITCH, FW_NORMAL, HDC, HFONT, HGDIOBJ,
+    OUT_DEFAULT_PRECIS, PAINTSTRUCT, RDW_INVALIDATE, RDW_UPDATENOW, SRCCOPY, TRANSPARENT,
+};
+use windows_sys::Win32::System::LibraryLoader::GetModuleHandleW;
+use windows_sys::Win32::UI::WindowsAndMessaging::{
+    AdjustWindowRectEx, CreateWindowExW, DefWindowProcW, DestroyWindow, DispatchMessageW,
+    GetClientRect, GetMessageW, GetWindowLongPtrW, IsWindow, LoadCursorW, PostQuitMessage,
+    RegisterClassW, SendMessageW, SetWindowLongPtrW, ShowWindow, TranslateMessage, CREATESTRUCTW,
+    CS_HREDRAW, CS_VREDRAW, CW_USEDEFAULT, GWLP_USERDATA, IDC_ARROW, MSG, SW_SHOW, WM_DESTROY,
+    WM_ERASEBKGND, WM_LBUTTONDOWN, WM_LBUTTONUP, WM_NCCREATE, WM_PAINT, WNDCLASSW,
+    WS_OVERLAPPEDWINDOW,
+};
+
+/// 한글이 들어 있는 윈도우 기본 글꼴. 없으면 윈도우가 다른 글꼴로 대신한다.
+const FONT_FACE: &str = "Malgun Gothic";
+/// `WM_LBUTTONDOWN`의 wParam: 왼쪽 버튼이 눌려 있음.
+const MK_LBUTTON: WPARAM = 0x0001;
+
+/// 창 프로시저와 나누어 쓰는 상태.
+struct State {
+    app: App,
+    /// 마지막으로 그릴 때 앱이 내린 그리기 명령.
+    commands: Vec<DrawCommand>,
+    /// 마지막 클릭을 앱이 처리했는가.
+    last_click: Option<bool>,
+    /// 앱 실행 중에 난 오류. 나면 창을 닫는다.
+    error: Option<String>,
+}
+
+/// 앱 하나를 보여 주는 창.
+pub struct Window {
+    hwnd: HWND,
+    // 창 프로시저가 이 주소를 들고 있으므로 Box로 자리를 고정한다.
+    state: Box<RefCell<State>>,
+}
+
+/// 널로 끝나는 UTF-16 문자열.
+fn wide(text: &str) -> Vec<u16> {
+    text.encode_utf16().chain(std::iter::once(0)).collect()
+}
+
+impl Window {
+    /// 창을 만들어 보여 주고 첫 화면을 그린다. `size`는 창 안쪽(그리는 영역) 크기.
+    pub fn open(app: App, size: (i32, i32)) -> Result<Window, String> {
+        let title = wide(app.title());
+        let state = Box::new(RefCell::new(State {
+            app,
+            commands: Vec::new(),
+            last_click: None,
+            error: None,
+        }));
+        let class_name = wide("MeariPlayerWindow");
+
+        // SAFETY: 넘기는 포인터들(클래스 이름, 제목, 상태)은 이 호출들이 끝날 때까지
+        // 살아 있고, 상태는 Window가 살아 있는 동안 같은 주소에 있다.
+        let hwnd = unsafe {
+            let instance = GetModuleHandleW(null());
+            let class = WNDCLASSW {
+                style: CS_HREDRAW | CS_VREDRAW,
+                lpfnWndProc: Some(window_proc),
+                cbClsExtra: 0,
+                cbWndExtra: 0,
+                hInstance: instance,
+                hIcon: null_mut(),
+                hCursor: LoadCursorW(null_mut(), IDC_ARROW),
+                hbrBackground: null_mut(),
+                lpszMenuName: null(),
+                lpszClassName: class_name.as_ptr(),
+            };
+            // 이미 등록되어 있으면 실패하지만, 그때는 아래 창 만들기가 그대로 된다.
+            RegisterClassW(&class);
+
+            // 그리는 영역이 원하는 크기가 되도록 테두리와 제목줄만큼 키운다.
+            let mut rect = RECT {
+                left: 0,
+                top: 0,
+                right: size.0,
+                bottom: size.1,
+            };
+            AdjustWindowRectEx(&mut rect, WS_OVERLAPPEDWINDOW, 0, 0);
+            CreateWindowExW(
+                0,
+                class_name.as_ptr(),
+                title.as_ptr(),
+                WS_OVERLAPPEDWINDOW,
+                CW_USEDEFAULT,
+                CW_USEDEFAULT,
+                rect.right - rect.left,
+                rect.bottom - rect.top,
+                null_mut(),
+                null_mut(),
+                instance,
+                &*state as *const RefCell<State> as *const c_void,
+            )
+        };
+        if hwnd.is_null() {
+            // SAFETY: 인자 없는 단순 조회다.
+            let code = unsafe { GetLastError() };
+            return Err(format!("창을 만들지 못했습니다 (윈도우 오류 코드 {code})"));
+        }
+        let mut window = Window { hwnd, state };
+        // SAFETY: 방금 만든 유효한 창 핸들이다.
+        unsafe { ShowWindow(hwnd, SW_SHOW) };
+        window.paint_now()?;
+        Ok(window)
+    }
+
+    /// 지금 바로 다시 그린다.
+    fn paint_now(&mut self) -> Result<(), String> {
+        // SAFETY: IsWindow는 어떤 핸들 값에도 안전하고, RedrawWindow는 창이 살아
+        // 있을 때만 부른다.
+        unsafe {
+            if IsWindow(self.hwnd) != 0 {
+                RedrawWindow(
+                    self.hwnd,
+                    null(),
+                    null_mut(),
+                    RDW_INVALIDATE | RDW_UPDATENOW,
+                );
+            }
+        }
+        self.check_error()
+    }
+
+    fn check_error(&mut self) -> Result<(), String> {
+        match self.state.borrow_mut().error.take() {
+            Some(error) => Err(error),
+            None => Ok(()),
+        }
+    }
+
+    /// 마지막으로 그릴 때 앱이 내린 그리기 명령.
+    pub fn commands(&self) -> Vec<DrawCommand> {
+        self.state.borrow().commands.clone()
+    }
+
+    /// 창의 `(x, y)`를 마우스로 누른 것과 같은 메시지를 보내고 화면을 다시 그린다.
+    /// 앱이 클릭을 처리했으면 `true`.
+    pub fn click(&mut self, x: i32, y: i32) -> Result<bool, String> {
+        let position = ((y as u16 as LPARAM) << 16) | (x as u16 as LPARAM);
+        self.state.borrow_mut().last_click = None;
+        // SAFETY: 창이 살아 있을 때만 메시지를 보낸다.
+        unsafe {
+            if IsWindow(self.hwnd) != 0 {
+                SendMessageW(self.hwnd, WM_LBUTTONDOWN, MK_LBUTTON, position);
+                SendMessageW(self.hwnd, WM_LBUTTONUP, 0, position);
+            }
+        }
+        self.check_error()?;
+        let handled = self.state.borrow_mut().last_click.take().unwrap_or(false);
+        self.paint_now()?;
+        Ok(handled)
+    }
+
+    /// 사용자가 창을 닫을 때까지 메시지를 처리한다.
+    pub fn run(mut self) -> Result<(), String> {
+        // SAFETY: MSG는 0으로 채워도 유효한 단순 구조체이고, GetMessageW가 채운 것을
+        // 그대로 넘긴다.
+        unsafe {
+            let mut message: MSG = std::mem::zeroed();
+            while GetMessageW(&mut message, null_mut(), 0, 0) > 0 {
+                TranslateMessage(&message);
+                DispatchMessageW(&message);
+            }
+        }
+        self.check_error()
+    }
+}
+
+impl Drop for Window {
+    fn drop(&mut self) {
+        // SAFETY: 창이 아직 살아 있을 때만 없앤다. 없애는 동안 창 프로시저가 상태를
+        // 볼 수 있으므로, 상태(self.state)보다 먼저 없앤다.
+        unsafe {
+            if IsWindow(self.hwnd) != 0 {
+                DestroyWindow(self.hwnd);
+            }
+        }
+    }
+}
+
+/// 창 프로시저. 윈도우가 이 창에 보내는 모든 메시지가 여기로 온다.
+unsafe extern "system" fn window_proc(
+    hwnd: HWND,
+    message: u32,
+    wparam: WPARAM,
+    lparam: LPARAM,
+) -> LRESULT {
+    if message == WM_NCCREATE {
+        // CreateWindowExW에 넘긴 상태의 주소를 창에 적어 둔다.
+        let create = lparam as *const CREATESTRUCTW;
+        SetWindowLongPtrW(hwnd, GWLP_USERDATA, (*create).lpCreateParams as isize);
+        return DefWindowProcW(hwnd, message, wparam, lparam);
+    }
+    let state = GetWindowLongPtrW(hwnd, GWLP_USERDATA) as *const RefCell<State>;
+    if state.is_null() {
+        return DefWindowProcW(hwnd, message, wparam, lparam);
+    }
+    // 상태는 Window가 살아 있는 동안 유효하고, Window는 창을 먼저 없앤 뒤 상태를 버린다.
+    let state = &*state;
+
+    match message {
+        // 화면 전체를 우리가 그리므로 배경을 지울 필요가 없다 (깜빡임 방지).
+        WM_ERASEBKGND => 1,
+        WM_PAINT => {
+            if !paint(hwnd, state) {
+                DestroyWindow(hwnd);
+            }
+            0
+        }
+        WM_LBUTTONUP => {
+            // 좌표는 lParam의 아래 16비트(x)와 위 16비트(y)에 부호 있는 값으로 온다.
+            let x = (lparam & 0xFFFF) as u16 as i16 as i32;
+            let y = ((lparam >> 16) & 0xFFFF) as u16 as i16 as i32;
+            let mut failed = false;
+            // 다른 메시지를 처리하는 도중에 들어온 것이면 건너뛴다.
+            if let Ok(mut state) = state.try_borrow_mut() {
+                match state.app.click(x, y) {
+                    Ok(handled) => {
+                        state.last_click = Some(handled);
+                        if state.app.needs_redraw() {
+                            InvalidateRect(hwnd, null(), 0);
+                        }
+                    }
+                    Err(error) => {
+                        state.error = Some(error.to_string());
+                        failed = true;
+                    }
+                }
+            }
+            // 창을 없애면 이 프로시저가 다시 불리므로, 상태를 놓은 뒤에 없앤다.
+            if failed {
+                DestroyWindow(hwnd);
+            }
+            0
+        }
+        WM_DESTROY => {
+            PostQuitMessage(0);
+            0
+        }
+        _ => DefWindowProcW(hwnd, message, wparam, lparam),
+    }
+}
+
+/// 앱의 화면을 그린다. 앱이 오류를 내면 `false`.
+///
+/// 화면 밖의 비트맵에 다 그린 뒤 한 번에 창으로 옮긴다 (그리는 도중이 보이지 않게).
+unsafe fn paint(hwnd: HWND, state: &RefCell<State>) -> bool {
+    let mut paint_info: PAINTSTRUCT = std::mem::zeroed();
+    let window_dc = BeginPaint(hwnd, &mut paint_info);
+    let mut client: RECT = std::mem::zeroed();
+    GetClientRect(hwnd, &mut client);
+    let (width, height) = (client.right - client.left, client.bottom - client.top);
+
+    let mut ok = true;
+    if width > 0 && height > 0 {
+        if let Ok(mut state) = state.try_borrow_mut() {
+            let buffer_dc = CreateCompatibleDC(window_dc);
+            let bitmap = CreateCompatibleBitmap(window_dc, width, height);
+            let old_bitmap = SelectObject(buffer_dc, bitmap);
+
+            let mut canvas = GdiCanvas::new(buffer_dc);
+            let result = state.app.render(&mut canvas, width, height);
+            let commands = canvas.finish();
+            match result {
+                Ok(()) => {
+                    BitBlt(window_dc, 0, 0, width, height, buffer_dc, 0, 0, SRCCOPY);
+                    state.commands = commands;
+                }
+                Err(error) => {
+                    state.error = Some(error.to_string());
+                    ok = false;
+                }
+            }
+
+            SelectObject(buffer_dc, old_bitmap);
+            DeleteObject(bitmap);
+            DeleteDC(buffer_dc);
+        }
+    }
+    EndPaint(hwnd, &paint_info);
+    ok
+}
+
+/// GDI로 그리는 캔버스. 테스트와 진단을 위해 받은 명령도 기록한다.
+struct GdiCanvas {
+    dc: HDC,
+    /// 글자 높이별로 만들어 둔 글꼴.
+    fonts: HashMap<i32, HFONT>,
+    /// 우리 글꼴을 고르기 전에 DC에 있던 글꼴. 끝날 때 되돌린다.
+    original_font: Option<HGDIOBJ>,
+    commands: Vec<DrawCommand>,
+}
+
+/// `0xRRGGBB`를 GDI의 `0x00BBGGRR`로.
+fn colorref(color: Color) -> u32 {
+    let (r, g, b) = (
+        (color.0 >> 16) & 0xFF,
+        (color.0 >> 8) & 0xFF,
+        color.0 & 0xFF,
+    );
+    (b << 16) | (g << 8) | r
+}
+
+impl GdiCanvas {
+    fn new(dc: HDC) -> GdiCanvas {
+        GdiCanvas {
+            dc,
+            fonts: HashMap::new(),
+            original_font: None,
+            commands: Vec::new(),
+        }
+    }
+
+    /// 그리기를 마치고 기록된 명령을 돌려준다. 만든 글꼴은 Drop이 정리한다.
+    fn finish(mut self) -> Vec<DrawCommand> {
+        std::mem::take(&mut self.commands)
+    }
+
+    /// 주어진 높이의 글꼴을 DC에 고른다.
+    fn select_font(&mut self, font_px: i32) {
+        let face = wide(FONT_FACE);
+        let font = *self.fonts.entry(font_px).or_insert_with(|| {
+            // SAFETY: face는 이 호출 동안 살아 있는 널 종료 문자열이다.
+            unsafe {
+                CreateFontW(
+                    font_px,
+                    0,
+                    0,
+                    0,
+                    FW_NORMAL as _,
+                    0,
+                    0,
+                    0,
+                    DEFAULT_CHARSET as _,
+                    OUT_DEFAULT_PRECIS as _,
+                    CLIP_DEFAULT_PRECIS as _,
+                    CLEARTYPE_QUALITY as _,
+                    DEFAULT_PITCH as _,
+                    face.as_ptr(),
+                )
+            }
+        });
+        // SAFETY: dc는 이 캔버스가 쓰이는 동안 유효하고, font는 위에서 만든 것이다.
+        let previous = unsafe { SelectObject(self.dc, font) };
+        self.original_font.get_or_insert(previous);
+    }
+}
+
+impl Drop for GdiCanvas {
+    fn drop(&mut self) {
+        // SAFETY: 글꼴을 지우기 전에 DC에서 빼고(원래 글꼴로 되돌리고), 우리가 만든
+        // 글꼴만 지운다.
+        unsafe {
+            if let Some(original) = self.original_font {
+                SelectObject(self.dc, original);
+            }
+            for &font in self.fonts.values() {
+                DeleteObject(font);
+            }
+        }
+    }
+}
+
+impl Canvas for GdiCanvas {
+    fn text_size(&mut self, text: &str, font_px: i32) -> Size {
+        self.select_font(font_px);
+        let units: Vec<u16> = text.encode_utf16().collect();
+        let mut size = SIZE { cx: 0, cy: 0 };
+        // SAFETY: units와 size는 이 호출 동안 살아 있다.
+        unsafe { GetTextExtentPoint32W(self.dc, units.as_ptr(), units.len() as i32, &mut size) };
+        Size {
+            width: size.cx,
+            // 빈 글자여도 한 줄 높이는 차지한다.
+            height: size.cy.max(font_px),
+        }
+    }
+
+    fn fill_rect(&mut self, rect: Rect, color: Color) {
+        let area = RECT {
+            left: rect.x,
+            top: rect.y,
+            right: rect.x + rect.width,
+            bottom: rect.y + rect.height,
+        };
+        // SAFETY: 붓은 쓰고 바로 지운다.
+        unsafe {
+            let brush = CreateSolidBrush(colorref(color));
+            FillRect(self.dc, &area, brush);
+            DeleteObject(brush);
+        }
+        self.commands.push(DrawCommand::FillRect { rect, color });
+    }
+
+    fn draw_text(&mut self, text: &str, x: i32, y: i32, font_px: i32, color: Color) {
+        self.select_font(font_px);
+        let units: Vec<u16> = text.encode_utf16().collect();
+        // SAFETY: units는 이 호출 동안 살아 있다.
+        unsafe {
+            SetBkMode(self.dc, TRANSPARENT as _);
+            SetTextColor(self.dc, colorref(color));
+            TextOutW(self.dc, x, y, units.as_ptr(), units.len() as i32);
+        }
+        self.commands.push(DrawCommand::Text {
+            text: text.to_string(),
+            x,
+            y,
+            font_px,
+            color,
+        });
+    }
+}

@@ -18,6 +18,7 @@ DEX 파서(`crates/meari-dex`)도 AOSP 문서 "Dalvik Executable format"에 공�
 |---|---|---|
 | zip | APK(zip) 읽기 | MIT |
 | flate2, miniz_oxide, crc32fast 등 zip의 하위 의존성 | deflate 해제, CRC | MIT 또는 Apache-2.0 계열 |
+| windows-sys (윈도우에서만) | Win32 API 호출 | MIT 또는 Apache-2.0 |
 
 정확한 목록과 버전은 `Cargo.lock`과 `cargo tree`로 확인한다.
 
