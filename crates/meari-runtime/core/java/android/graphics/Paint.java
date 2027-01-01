@@ -86,6 +86,42 @@ public class Paint {
         this.textSize = textSize;
     }
 
+    /** 선 끝의 모양. 메아리는 언제나 잘린 모양(BUTT)으로 그린다. */
+    public enum Cap {
+        BUTT,
+        ROUND,
+        SQUARE
+    }
+
+    /** 선이 꺾이는 곳의 모양. 메아리는 언제나 둥글게(ROUND) 그린다. */
+    public enum Join {
+        MITER,
+        ROUND,
+        BEVEL
+    }
+
+    private Cap cap = Cap.BUTT;
+    private Join join = Join.MITER;
+
+    public Cap getStrokeCap() {
+        return cap;
+    }
+
+    public void setStrokeCap(Cap cap) {
+        if (cap != Cap.BUTT) {
+            dev.meari.android.Host.notice("Paint.setStrokeCap (선 끝은 언제나 잘린 모양)");
+        }
+        this.cap = cap;
+    }
+
+    public Join getStrokeJoin() {
+        return join;
+    }
+
+    public void setStrokeJoin(Join join) {
+        this.join = join;
+    }
+
     public float getStrokeWidth() {
         return strokeWidth;
     }

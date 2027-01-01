@@ -389,6 +389,35 @@ ARM 번역, .so 로딩, OpenGL ES, 구글 플레이 서비스, 게임 호환, �
 - 그 뒤 큰 수·정규식·객체 저장·격자 배치를 만들고 나서: RPN은 없는 것이 0/51이 되어
   실제로 동작한다 (아래 "큰 수, 정규식, 객체 저장, 격자 배치").
 
+- 2027-01-01에 F-Droid의 작은 앱 11개를 더 조사했다 (150KB 이하, 화면이 있는 앱 가운데
+  고른 것. 저장소에 넣지 않는다). 셋은 빠진 것이 작아 바로 메웠고 실제로 동작한다:
+  - DadosD (`com.tmendes.dadosd`): 단추를 누르면 시험용 번호를 만들어 보여 주고 복사한다.
+  - PhoneFoneFun (`com.quaap.phonefonefun`): 아이용 장난감 전화기. 숫자 단추가 눌리고
+    신호음이 난다. 말하기(글 읽어 주기)는 없어서 조용하다.
+  - Worm (`S.N.A.K.E`): 끌면 선이 따라 그려진다.
+  이때 메운 것: `Locale`(이름만 담는다. 직접 썼다), `Color.HSVToColor`·`colorToHSV`,
+  `Paint.Cap`·`Join`(받기만 한다), `ActionBar`(없다고 답한다), `WindowInsets`(모두 0),
+  `Window.getDecorView`, `TextView.setMovementMethod`(받기만 한다), `View.onLayout`,
+  화면 XML의 "시작·끝" 속성(`layout_alignParentStart`, `paddingEnd` 등. 왼쪽·오른쪽으로 읽는다).
+- 나머지 여덟 (없는 클래스 / 쓰는 클래스, 막는 것):
+
+| 앱 | 없는 클래스 | 막는 것 |
+|---|---|---|
+| Noir Gym (`com.noirgym.app`) | 5/10 | 화면 전체가 WebView (메아리에 없다) |
+| Scribe4 (`eu.veldsoft.scribe4`) | 8/76 | `GridView`·`SimpleAdapter`, 도움말의 WebView, `EnumMap`, `Class.forName` |
+| Signboard (`com.veszelovszki.signboard`) | 10/62 | `ViewTreeObserver`, `TextPaint`·글꼴 치수, `org.json` |
+| Box Breathing (`dev.cosmoslab.boxbreathing`) | 15/76 | 알림·서비스(`Notification`, `Service`), 진동, `ByteBuffer` |
+| Ethic Notes (`org.jpi59.ethicnotes`) | 15/75 | 데이터베이스(SQLite), 날짜(`Date`·`SimpleDateFormat`), `org.json` |
+| Geological Time Scale (`org.tengel.timescale`) | 15/63 | XML 읽기(`org.w3c.dom`), `ContentProvider`, `DecimalFormat`, WebView |
+| Minos (`de.tcrass.minos`) | 28/97 | `Fragment`(AndroidX 포함), 애니메이션, `java.util.concurrent`, 리플렉션 |
+| Cat Hunt (`io.github.xtratter.cathunt`) | 29/126 | 애니메이션(`ValueAnimator`), 색의 흐름(`Shader`), 안드로이드 12의 그리기 부품 |
+
+- 여러 앱이 함께 찾는 것 (이번 여덟 가운데 앱 수): WebView(4), `ViewTreeObserver`(3),
+  `org.json`(2), 날짜·숫자 서식(`java.text`, 2), 진동(3), 데이터베이스·`ContentResolver`(2),
+  `java.util.concurrent`·`java.nio`(3), 창 가장자리 알림(`OnApplyWindowInsetsListener`, 3).
+  다음에 넓힌다면 `org.json`·날짜·`ViewTreeObserver`·`GridView`가 값이 싸고, WebView·
+  데이터베이스·`Fragment`는 큰 일이다.
+
 ### 큰 수, 정규식, 객체 저장, 격자 배치 (완료)
 - 목표였던 RPN(`com.ath0.rpn`, GPL-3.0. 저장소에 넣지 않는다)이 된다: 처음 켜면 라이선스
   대화 상자가 뜨고, 받아들이면 계산기가 나온다. 숫자를 쌓고 셈하고(7 ENTER 8 × → 56.00,
@@ -822,7 +851,7 @@ ARM 번역, .so 로딩, OpenGL ES, 구글 플레이 서비스, 게임 호환, �
   `const-method-handle`, `const-method-type`; 만나면 이름을 담은 오류로 멈춘다),
   예외의 `getStackTrace`(`printStackTrace`는 설명과 아는 만큼의 자리를 표준 오류에
   적는다), 리플렉션의 대부분(`Class.getMethod`와 `Method.invoke`만 있다), 배열이 아닌 객체의 `clone()`.
-- 자바 기본 부품에서 아직 없는 것: `RandomAccessFile`, 파일 채널, `Locale`, `Charset` 객체,
+- 자바 기본 부품에서 아직 없는 것: `RandomAccessFile`, 파일 채널, `Locale`의 언어별 동작(이름만 담는다), `Charset` 객체,
   `java.util.concurrent`, `java.text`, `java.nio`, `Character`의 유니코드
   분류 일부, 16진 실수 읽기, 서식의 `%g`·`%a`·날짜(`%t`). 글자 인코딩은 UTF-8, US-ASCII,
   ISO-8859-1(문자열 변환은 UTF-16도)만 안다. 없는 클래스·메서드를 부르면 자바 예외가

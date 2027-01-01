@@ -123,7 +123,7 @@ AOSP의 해당 코드가 기계어 라이브러리(ICU 등)나 런타임 안쪽�
   모양은 메아리만의 것이다. 밑은 Rust의 `serial.rs`), `java.math.BigInt`(AOSP 것은 OpenSSL에
   기대어 쓸 수 없다. 셈은 Rust의 `bigint.rs`가 한다), `java.util.regex`의 `Pattern`·`Matcher`·
   `MatchResult`·`PatternSyntaxException`(AOSP 것은 ICU에 기대어 쓸 수 없다. 찾는 일은 Rust의
-  `regex.rs`가 한다), `java.util.concurrent.atomic.AtomicReference`, `java.lang.Void`,
+  `regex.rs`가 한다), `java.util.concurrent.atomic.AtomicReference`, `java.util.Locale`(AOSP 것은 ICU에 기대어 쓸 수 없다. 이름만 담는다), `java.lang.Void`,
   `dev.meari.runtime.HostFiles`(파일 읽고 쓰기의 밑바닥), `java.lang.Thread`(AOSP 것은
   런타임 안쪽(VMThread)에 기대어 쓸 수 없다. 스레드를 실제로 돌리는 일은 Rust 쪽
   `threads.rs`가 한다).

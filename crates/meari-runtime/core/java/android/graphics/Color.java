@@ -39,6 +39,58 @@ public class Color {
         return 0xFF000000 | (red << 16) | (green << 8) | blue;
     }
 
+    /** 색상(0~360)·채도·밝기(0~1)를 색으로. */
+    public static int HSVToColor(float[] hsv) {
+        return HSVToColor(0xFF, hsv);
+    }
+
+    public static int HSVToColor(int alpha, float[] hsv) {
+        float h = ((hsv[0] % 360f) + 360f) % 360f / 60f;
+        float s = Math.max(0f, Math.min(1f, hsv[1]));
+        float v = Math.max(0f, Math.min(1f, hsv[2]));
+        int sector = (int) h;
+        float f = h - sector;
+        float p = v * (1f - s);
+        float q = v * (1f - s * f);
+        float t = v * (1f - s * (1f - f));
+        float r;
+        float g;
+        float b;
+        switch (sector) {
+            case 0: r = v; g = t; b = p; break;
+            case 1: r = q; g = v; b = p; break;
+            case 2: r = p; g = v; b = t; break;
+            case 3: r = p; g = q; b = v; break;
+            case 4: r = t; g = p; b = v; break;
+            default: r = v; g = p; b = q; break;
+        }
+        return argb(alpha, Math.round(r * 255f), Math.round(g * 255f), Math.round(b * 255f));
+    }
+
+    /** 색을 색상(0~360)·채도·밝기(0~1)로. */
+    public static void colorToHSV(int color, float[] hsv) {
+        float r = ((color >> 16) & 0xFF) / 255f;
+        float g = ((color >> 8) & 0xFF) / 255f;
+        float b = (color & 0xFF) / 255f;
+        float max = Math.max(r, Math.max(g, b));
+        float min = Math.min(r, Math.min(g, b));
+        float delta = max - min;
+        float h;
+        if (delta == 0f) {
+            h = 0f;
+        } else if (max == r) {
+            h = ((g - b) / delta) % 6f;
+        } else if (max == g) {
+            h = (b - r) / delta + 2f;
+        } else {
+            h = (r - g) / delta + 4f;
+        }
+        h *= 60f;
+        hsv[0] = h < 0f ? h + 360f : h;
+        hsv[1] = max == 0f ? 0f : delta / max;
+        hsv[2] = max;
+    }
+
     public static int argb(int alpha, int red, int green, int blue) {
         return (alpha << 24) | (red << 16) | (green << 8) | blue;
     }

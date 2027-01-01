@@ -93,6 +93,29 @@ const READ_BY_VIEWS: &[&str] = &[
     "style",
 ];
 
+/// "시작·끝" 쪽을 말하는 속성(`paddingStart`, `layout_alignParentEnd` 등)을 "왼쪽·오른쪽"
+/// 속성으로 바꾼다. 메아리는 글을 왼쪽에서 오른쪽으로만 놓으므로 시작이 왼쪽이다.
+fn left_to_right(id: u32) -> u32 {
+    match id {
+        // paddingStart, paddingEnd
+        0x0101_03b3 => ATTR_PADDING_LEFT,
+        0x0101_03b4 => ATTR_PADDING_LEFT + 2,
+        // layout_marginStart, layout_marginEnd
+        0x0101_03b5 => ATTR_LAYOUT_MARGIN_LEFT,
+        0x0101_03b6 => ATTR_LAYOUT_MARGIN_LEFT + 2,
+        // layout_toStartOf, layout_toEndOf
+        0x0101_03b7 => ATTR_LAYOUT_TO_LEFT_OF,
+        0x0101_03b8 => ATTR_LAYOUT_TO_LEFT_OF + 1,
+        // layout_alignStart, layout_alignEnd
+        0x0101_03b9 => ATTR_LAYOUT_TO_LEFT_OF + 5,
+        0x0101_03ba => ATTR_LAYOUT_TO_LEFT_OF + 7,
+        // layout_alignParentStart, layout_alignParentEnd
+        0x0101_03bb => ATTR_LAYOUT_ALIGN_PARENT_LEFT,
+        0x0101_03bc => ATTR_LAYOUT_ALIGN_PARENT_LEFT + 2,
+        other => other,
+    }
+}
+
 /// 이름만 있고 번호가 없는 속성(일부 도구가 만든 파일)을 위한 이름표.
 const NAMES: &[(&str, u32)] = &[
     ("textSize", ATTR_TEXT_SIZE),
@@ -103,6 +126,16 @@ const NAMES: &[(&str, u32)] = &[
     ("id", ATTR_ID),
     ("background", ATTR_BACKGROUND),
     ("padding", ATTR_PADDING),
+    ("paddingStart", 0x0101_03b3),
+    ("paddingEnd", 0x0101_03b4),
+    ("layout_marginStart", 0x0101_03b5),
+    ("layout_marginEnd", 0x0101_03b6),
+    ("layout_toStartOf", 0x0101_03b7),
+    ("layout_toEndOf", 0x0101_03b8),
+    ("layout_alignStart", 0x0101_03b9),
+    ("layout_alignEnd", 0x0101_03ba),
+    ("layout_alignParentStart", 0x0101_03bb),
+    ("layout_alignParentEnd", 0x0101_03bc),
     ("paddingLeft", ATTR_PADDING_LEFT),
     ("paddingTop", ATTR_PADDING_LEFT + 1),
     ("paddingRight", ATTR_PADDING_LEFT + 2),
@@ -504,7 +537,8 @@ pub(crate) fn apply_attributes(
             .iter()
             .find(|(name, _)| *name == attribute.name)
             .map(|(_, id)| *id)
-            .or(attribute.resource_id.filter(|id| *id != 0));
+            .or(attribute.resource_id.filter(|id| *id != 0))
+            .map(left_to_right);
         // 뷰의 번호는 리소스를 가리키는 것이 아니라 번호 그 자체다.
         if id == Some(ATTR_ID) {
             if let Some(view_id) = attribute.reference {

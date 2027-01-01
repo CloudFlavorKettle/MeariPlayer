@@ -319,3 +319,79 @@ fn text_and_colors_come_from_resources() {
         "ff1b2450 80ffd98a 없음 글자아님"
     );
 }
+
+/// 다른 앱들을 조사하며 메운 작은 부품들: 색상·채도·밝기, 언어 이름, 글자 뷰의 링크 방식.
+#[test]
+fn small_parts_found_by_the_survey() {
+    let mut runtime = android_runtime();
+
+    // 색상·채도·밝기 → 색 → 다시 색상·채도·밝기.
+    let floats = runtime.find_class("[F").unwrap();
+    let color = "Landroid/graphics/Color;";
+    for (hsv, expected) in [
+        ([0.0f32, 1.0, 1.0], 0xFFFF_0000u32),
+        ([120.0, 1.0, 1.0], 0xFF00_FF00),
+        ([240.0, 1.0, 0.5], 0xFF00_0080),
+        ([60.0, 0.0, 1.0], 0xFFFF_FFFF),
+    ] {
+        let array = runtime.new_array(floats, 3).unwrap();
+        *runtime.array_mut(array).unwrap() = meari_runtime::ArrayData::Float(hsv.to_vec());
+        let got = runtime.call(color, "HSVToColor([F)I", &[array.into()]);
+        assert_eq!(got.unwrap(), Some(Value::Int(expected as i32)), "{hsv:?}");
+
+        let back = runtime.new_array(floats, 3).unwrap();
+        let args = [Value::Int(expected as i32), back.into()];
+        runtime.call(color, "colorToHSV(I[F)V", &args).unwrap();
+        let Some(meari_runtime::ArrayData::Float(back)) = runtime.array(back) else {
+            panic!("실수 배열이 아닙니다");
+        };
+        // 채도가 0이면 색상은 뜻이 없다.
+        let from = if hsv[1] == 0.0 { 1 } else { 0 };
+        for i in from..3 {
+            assert!((back[i] - hsv[i]).abs() < 0.01, "{hsv:?} → {back:?}");
+        }
+    }
+
+    // 언어 이름.
+    let tag = runtime.new_string("ko-KR").unwrap();
+    let locale = runtime
+        .call(
+            "Ljava/util/Locale;",
+            "forLanguageTag(Ljava/lang/String;)Ljava/util/Locale;",
+            &[tag.into()],
+        )
+        .unwrap();
+    let Some(Value::Ref(Some(locale))) = locale else {
+        panic!("Locale이 아닙니다");
+    };
+    let name = runtime
+        .call_virtual(locale, "toString()Ljava/lang/String;", &[])
+        .unwrap();
+    let Some(Value::Ref(Some(name))) = name else {
+        panic!("문자열이 아닙니다");
+    };
+    assert_eq!(runtime.string_value(name).unwrap(), "ko_KR");
+
+    // 글자 뷰는 링크 누르는 방식을 받아만 두고, 그 이름을 알림으로 남긴다.
+    let label = new_view(&mut runtime, "Landroid/widget/TextView;");
+    let method = runtime
+        .call(
+            "Landroid/text/method/LinkMovementMethod;",
+            "getInstance()Landroid/text/method/MovementMethod;",
+            &[],
+        )
+        .unwrap()
+        .unwrap();
+    runtime
+        .call_virtual(
+            label,
+            "setMovementMethod(Landroid/text/method/MovementMethod;)V",
+            &[method],
+        )
+        .unwrap();
+    let notices = runtime.take_notices();
+    assert!(
+        notices.iter().any(|n| n.contains("setMovementMethod")),
+        "{notices:?}"
+    );
+}

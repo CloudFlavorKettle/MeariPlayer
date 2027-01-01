@@ -73,6 +73,10 @@ public class TextToSpeech {
     public void shutdown() {
     }
 
+    public int setOnUtteranceProgressListener(UtteranceProgressListener listener) {
+        return ERROR;
+    }
+
     public int setLanguage(Locale loc) {
         return LANG_NOT_SUPPORTED;
     }

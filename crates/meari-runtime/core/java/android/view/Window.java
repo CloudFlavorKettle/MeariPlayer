@@ -31,6 +31,19 @@ public class Window {
         this.flags = (this.flags & ~mask) | (flags & mask);
     }
 
+    /** 창의 맨 바깥 뷰. 메아리에서는 화면의 내용 뷰(없으면 빈 뷰)다. */
+    public View getDecorView() {
+        return Host.decorView();
+    }
+
+    public void setNavigationBarColor(int color) {
+        Host.notice("Window.setNavigationBarColor");
+    }
+
+    public void setStatusBarColor(int color) {
+        Host.notice("Window.setStatusBarColor");
+    }
+
     public boolean requestFeature(int featureId) {
         return true;
     }

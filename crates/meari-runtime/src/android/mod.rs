@@ -547,6 +547,20 @@ fn log_class() -> NativeClass {
 /// 자바로 쓴 안드로이드 부품이 런타임에 묻는 것들 (`dev.meari.android.Host`).
 fn register_host(runtime: &mut Runtime) {
     const HOST: &str = "Ldev/meari/android/Host;";
+    runtime.register_intrinsic(HOST, "decorView", "()Landroid/view/View;", |runtime, _| {
+        let Some(top) = screens::top(runtime) else {
+            return Ok(Some(Value::NULL));
+        };
+        if let Some(content) = activity(runtime, top)?.content {
+            return Ok(Some(content.into()));
+        }
+        // 아직 화면을 정하지 않았다: 빈 뷰를 만들어 준다.
+        let class = runtime.find_class(VIEW)?;
+        let view = runtime.new_object(class)?;
+        let init = "<init>(Landroid/content/Context;)V";
+        runtime.call(VIEW, init, &[view.into(), top.into()])?;
+        Ok(Some(view.into()))
+    });
     runtime.register_intrinsic(HOST, "windowWidth", "()I", |runtime, _| {
         Ok(Some(Value::Int(runtime.window_size().0)))
     });

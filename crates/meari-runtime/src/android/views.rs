@@ -808,6 +808,9 @@ pub(crate) fn register(runtime: &mut Runtime) -> Result<()> {
         // 아래 셋도 앱이 재정의해서 쓴다. 뷰 자체는 할 일이 없다.
         .method("onDraw", "(Landroid/graphics/Canvas;)V", |_, _| Ok(None))
         .method("onSizeChanged", "(IIII)V", |_, _| Ok(None))
+        // 앱이 재정의하고 super를 부르는 것들. 뷰 자체는 할 일이 없다.
+        .method("onLayout", "(ZIIII)V", |_, _| Ok(None))
+        .method("requestApplyInsets", "()V", |_, _| Ok(None))
         // 앱이 재정의한 onMeasure가 부르는 것들: 조건이나 크기를 적어 두면 배치가 쓴다.
         .method(
             "onMeasure",
@@ -1278,6 +1281,15 @@ pub(crate) fn register(runtime: &mut Runtime) -> Result<()> {
                     *size = Some(float(args, 2).round().max(1.0) as i32);
                 }
             }),
+        )
+        // 글 안의 링크 누르기·글 밀기: 글자 뷰에 그런 것이 없어 받아만 둔다.
+        .method(
+            "setMovementMethod",
+            "(Landroid/text/method/MovementMethod;)V",
+            |runtime, _| {
+                runtime.notice("TextView.setMovementMethod");
+                Ok(None)
+            },
         )
         // 글꼴은 창이 정한 하나뿐이라 바꾸지 못한다.
         .method(
