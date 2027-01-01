@@ -9,4 +9,5 @@ repository.workspace = true
 [dependencies]
 meari-apk.workspace = true
 meari-dex.workspace = true
+lewton = "0.10"
 png = "0.17"

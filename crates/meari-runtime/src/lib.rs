@@ -11,6 +11,7 @@
 
 pub mod android;
 mod app;
+pub mod audio;
 pub mod canvas;
 mod class;
 mod error;

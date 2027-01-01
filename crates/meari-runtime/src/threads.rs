@@ -552,6 +552,9 @@ impl Runtime {
     /// 한 차례씩 돌린다. 한 일이 있었으면 `true`.
     pub fn run_pending(&mut self) -> Result<bool> {
         self.collect_garbage_if_due();
+        // 소리를 가져가는 창이 없으면 지금 시각까지의 소리를 흘려보낸다.
+        let now = self.now_nanos();
+        self.audio.drain_by_clock(now);
         let mut worked = false;
         // 이번 바퀴를 시작할 때 때가 된 쪽지만 처리한다 (처리 중에 생긴 것은 다음 바퀴).
         let now = self.now_nanos();

@@ -142,6 +142,10 @@ struct State {
     error: Option<String>,
     /// 실행 기록.
     journal: Journal,
+    /// 소리 장치. 앱이 처음 소리를 낼 때 연다.
+    speaker: Option<crate::speaker::Speaker>,
+    /// 소리 장치를 열어 봤는가 (못 열었으면 다시 해 보지 않는다).
+    speaker_tried: bool,
 }
 
 /// 앱 하나를 보여 주는 창.
@@ -173,6 +177,8 @@ impl Window {
             last_key: None,
             error: None,
             journal,
+            speaker: None,
+            speaker_tried: false,
         }));
         let class_name = wide("MeariPlayerWindow");
 
@@ -410,9 +416,17 @@ impl Window {
                     continue;
                 }
                 // 다음 할 일이 생길 때까지, 또는 창에 메시지가 올 때까지 쉰다.
-                let wait = match self.state.borrow().app.next_tick_in() {
-                    Some(millis) => millis.min(1000) as u32,
-                    None => WAIT_FOREVER,
+                let wait = {
+                    let state = self.state.borrow();
+                    let wait = match state.app.next_tick_in() {
+                        Some(millis) => millis.min(1000) as u32,
+                        None => WAIT_FOREVER,
+                    };
+                    // 소리가 나가는 동안에는 자주 깨어 다음 토막을 채운다.
+                    match &state.speaker {
+                        Some(speaker) if speaker.busy() || state.app.audio_active() => wait.min(5),
+                        _ => wait,
+                    }
                 };
                 if wait > 0 {
                     MsgWaitForMultipleObjects(0, null(), 0, wait, QS_ALLINPUT);
@@ -433,6 +447,24 @@ impl Drop for Window {
                 DestroyWindow(self.hwnd);
             }
         }
+    }
+}
+
+/// 앱이 내는 소리를 스피커로 보낸다. 소리 장치는 앱이 처음 소리를 낼 때 연다. 열지
+/// 못하면(장치가 없는 컴퓨터) 소리 없이 간다: 소리는 제 길이만큼 흐른 것으로 친다.
+fn play_sound(state: &mut State) {
+    if state.speaker.is_none() && !state.speaker_tried && state.app.audio_active() {
+        state.speaker_tried = true;
+        state.speaker = crate::speaker::Speaker::open();
+        match state.speaker {
+            Some(_) => state.app.set_audio_output(true),
+            None => state
+                .journal
+                .info("소리 장치를 열지 못해 소리 없이 실행합니다"),
+        }
+    }
+    if let Some(speaker) = &mut state.speaker {
+        speaker.pump(&mut state.app);
     }
 }
 
@@ -459,6 +491,7 @@ unsafe fn give_turn(hwnd: HWND, state: &RefCell<State>) -> bool {
             break;
         }
     }
+    play_sound(state);
     note_unfinished(&mut state.journal, &mut state.app);
     if state.app.needs_redraw() {
         InvalidateRect(hwnd, null(), 0);

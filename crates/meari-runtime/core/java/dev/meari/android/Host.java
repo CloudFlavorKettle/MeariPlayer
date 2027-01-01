@@ -194,6 +194,9 @@ public final class Host {
         if ("clipboard".equals(name)) {
             return new android.content.ClipboardManager();
         }
+        if ("audio".equals(name)) {
+            return new android.media.AudioManager();
+        }
         if ("vibrator".equals(name)) {
             return new android.os.Vibrator();
         }
@@ -202,6 +205,80 @@ public final class Host {
 
     public static android.content.res.ColorStateList colors(int color) {
         return android.content.res.ColorStateList.valueOf(color);
+    }
+
+    // ---- 소리 (런타임의 믹서) ----
+
+    /** 새 목소리. stream이면 계속 이어 붙이는 것, 아니면 한 번 담아 두는 것. 실패하면 0. */
+    public static native int audioNew(int rate, int channels, boolean stream);
+
+    /** 같은 소리를 함께 쓰는 새 목소리. */
+    public static native int audioShare(int voice);
+
+    public static native void audioWrite(int voice, short[] data, int offset, int count);
+
+    public static native void audioWriteBytes(
+            int voice, byte[] data, int offset, int count, boolean eightBit);
+
+    public static native void audioPlay(int voice);
+
+    /** 멈춘다. rewind면 처음으로 되감는다. */
+    public static native void audioStop(int voice, boolean rewind);
+
+    public static native void audioRelease(int voice);
+
+    public static native void audioVolume(int voice, float left, float right);
+
+    /** 끝까지 간 뒤 더 되풀이할 횟수. 음수면 끝없이. */
+    public static native void audioLoops(int voice, int loops);
+
+    public static native void audioSpeed(int voice, float speed);
+
+    public static native void audioSeek(int voice, int frame);
+
+    public static native boolean audioPlaying(int voice);
+
+    /** 아직 나가지 않은 틀 수. */
+    public static native int audioPending(int voice);
+
+    /** what: 0 길이, 1 지금 자리, 2 지금까지 튼 양 (모두 틀 수), 3 빠르기. */
+    public static native int audioInfo(int voice, int what);
+
+    /** 소리 파일(WAV, Ogg)을 풀어 담은 새 목소리. 못 풀면 0. */
+    public static native int audioDecode(byte[] file);
+
+    public static native float audioMaster();
+
+    public static native void setAudioMaster(float volume);
+
+    /** 앱의 저장 폴더에 있는 파일의 내용. 없거나 못 읽으면 null. */
+    public static byte[] readFile(String path) {
+        if (path == null) {
+            return null;
+        }
+        try {
+            java.io.FileInputStream in = new java.io.FileInputStream(path);
+            try {
+                java.io.ByteArrayOutputStream out = new java.io.ByteArrayOutputStream();
+                byte[] buffer = new byte[8192];
+                int count;
+                while ((count = in.read(buffer, 0, buffer.length)) > 0) {
+                    out.write(buffer, 0, count);
+                }
+                return out.toByteArray();
+            } finally {
+                in.close();
+            }
+        } catch (java.io.IOException e) {
+            return null;
+        }
+    }
+
+    /** 앱에 든 파일 리소스(res/raw 등)를 가리키는 것. 없으면 null. */
+    public static android.content.res.AssetFileDescriptor openRawFd(int id) {
+        String path = resourcePath(id);
+        byte[] bytes = path == null ? null : apkFile(path);
+        return bytes == null ? null : new android.content.res.AssetFileDescriptor(bytes);
     }
 
     /** 이 컴퓨터의 클립보드에 든 글자. 없으면 null. */

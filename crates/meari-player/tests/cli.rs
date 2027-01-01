@@ -295,6 +295,27 @@ fn typing_reaches_the_input_box() {
     assert!(screens[8].iter().any(|text| text == "숫자"), "{output}");
 }
 
+/// 소리를 내는 앱: 스레드가 흘려보내는 소리가 제 길이만큼 걸려 끝난다. 윈도우에서는 진짜
+/// 창이 소리 장치를 열어 보는 길을 거친다 (장치가 없어도 앱은 그대로 돈다).
+#[test]
+fn an_app_that_makes_sound_runs() {
+    let apk = concat!(
+        env!("CARGO_MANIFEST_DIR"),
+        "/../../tests/fixtures/sound.apk"
+    );
+    let output = stdout(&[
+        "run", apk, "--click", "240,40", "--wait", "300", "--click", "240,185", "--wait", "1500",
+    ]);
+    for status in [
+        "\"삑\"",
+        "\"효과음 준비됨\"",
+        "\"흐름 시작\"",
+        "\"흐름 끝 16000\"",
+    ] {
+        assert!(output.contains(status), "{status}가 없다:\n{output}");
+    }
+}
+
 /// `--memory`는 끝낼 때 앱의 객체 수와 쓰레기 수집 횟수를 알려 준다.
 #[test]
 fn memory_report_is_printed_on_request() {

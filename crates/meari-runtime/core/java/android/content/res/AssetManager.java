@@ -29,6 +29,14 @@ public final class AssetManager {
         return open(fileName);
     }
 
+    public AssetFileDescriptor openFd(String fileName) throws IOException {
+        byte[] bytes = Host.apkFile("assets/" + fileName);
+        if (bytes == null) {
+            throw new FileNotFoundException(fileName);
+        }
+        return new AssetFileDescriptor(bytes);
+    }
+
     /** 폴더 안의 이름들. 폴더가 없으면 빈 배열. */
     public String[] list(String path) throws IOException {
         return Host.apkList(path.length() == 0 ? "assets" : "assets/" + path);

@@ -22,6 +22,7 @@ DEX 파서(`crates/meari-dex`)도 AOSP 문서 "Dalvik Executable format"에 공�
 | zip | APK(zip) 읽기 | MIT |
 | flate2, miniz_oxide, crc32fast 등 zip의 하위 의존성 | deflate 해제, CRC | MIT 또는 Apache-2.0 계열 |
 | png와 그 하위 의존성(fdeflate, simd-adler32 등) | 앱의 그림(PNG) 읽기 | MIT 또는 Apache-2.0 (simd-adler32는 MIT) |
+| lewton과 그 하위 의존성(ogg, byteorder, tinyvec) | 앱의 소리 파일(Ogg Vorbis) 풀기 | lewton: MIT 또는 Apache-2.0. ogg: BSD-3-Clause. byteorder: Unlicense 또는 MIT. tinyvec: Zlib, Apache-2.0 또는 MIT |
 | windows-sys (윈도우에서만) | Win32 API 호출 | MIT 또는 Apache-2.0 |
 
 정확한 목록과 버전은 `Cargo.lock`과 `cargo tree`로 확인한다.

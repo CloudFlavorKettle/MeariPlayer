@@ -7,21 +7,28 @@ package android.media;
 import android.content.Context;
 import android.net.Uri;
 
-/** 벨소리 찾기. 메아리에는 아직 소리가 없어서, 울리지 않는 벨소리를 내준다. */
+/** 벨소리 찾기. 메아리에는 종소리 하나뿐이다 ({@link Ringtone}). */
 public class RingtoneManager {
     public static final int TYPE_RINGTONE = 1;
     public static final int TYPE_NOTIFICATION = 2;
     public static final int TYPE_ALARM = 4;
     public static final int TYPE_ALL = 7;
+    public static final String EXTRA_RINGTONE_PICKED_URI =
+            "android.intent.extra.ringtone.PICKED_URI";
 
     private RingtoneManager() {
     }
 
+    /** 주소가 없거나 비어 있으면 소리 없는 벨소리. */
     public static Ringtone getRingtone(Context context, Uri ringtoneUri) {
-        return new Ringtone();
+        return new Ringtone(ringtoneUri == null || ringtoneUri.toString().length() == 0);
     }
 
     public static Uri getDefaultUri(int type) {
-        return Uri.parse("content://settings/system/ringtone");
+        return Uri.parse(Ringtone.BELL);
+    }
+
+    public static Uri getActualDefaultRingtoneUri(Context context, int type) {
+        return Uri.parse(Ringtone.BELL);
     }
 }

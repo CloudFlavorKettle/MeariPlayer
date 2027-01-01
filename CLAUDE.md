@@ -95,12 +95,14 @@ crates/
       parts.rs         자바로 쓴 부품이 런타임에 묻는 것: 앱 안의 파일과 그림(PNG), XML로 된
                        그릴 것(도형 등), 메뉴 XML, 값 묶음(TypedArray), 클립보드, 그리고
                        Context·Resources·Activity의 나머지 메서드
+      sound.rs         자바로 쓴 소리 부품이 런타임의 믹서에 묻는 창구
       graphics.rs      앱이 직접 그리는 길: Canvas·Bitmap·Path의 Rust 구현, SurfaceView의
                        그릴 곳, onDraw 부르기
       ui.rs            뷰 트리의 측정·배치, 그리기, 눌린 뷰·키 받을 뷰 찾기
       screens.rs       화면(Activity) 쌓기와 생명주기, 다른 화면 열고 닫기, 터치·키·휠 전달,
                        화면 위에 뜨는 대화 상자와 잠깐 뜨는 알림(Toast)
     canvas.rs        Canvas 트레이트(그리기 인터페이스) + 기록용 HeadlessCanvas
+    audio.rs         소리: 앱이 내는 소리들을 하나로 섞기(Mixer), 소리 파일(WAV·Ogg) 풀기
     pixmap.rs        점으로 된 그림(Pixmap)과 그 위에 도형 그리기. 앱이 직접 그리는 것은
                      모두 여기서 점 단위로 그려진다
     survey.rs        앱을 실행하지 않고, 앱이 쓰는 기능 가운데 메아리에 없는 것 찾기
@@ -115,6 +117,7 @@ crates/
     input.rs         윈도우 키 번호 ↔ 안드로이드 키 번호
     assoc.rs         .apk 파일 연결 등록·해제 (현재 사용자의 레지스트리)
     clipboard.rs     윈도우의 클립보드를 앱에 잇기
+    speaker.rs       앱의 소리를 윈도우의 스피커로 내보내기 (waveOut)
     journal.rs       앱 실행 기록 (앱 창이 적고 관리 창이 읽는다)
     manager/         관리 창
       mod.rs           Manager: 앱 목록, 시작·끄기, 누른 것 처리
@@ -137,11 +140,13 @@ testapps/settings/ 대화 상자·설정 화면 테스트 앱 (AlertDialog, Toas
                    RelativeLayout, ScrollView, XML의 onClick)
 testapps/widgets/  부품 테스트 앱 (목록, 켜고 끄는 단추, 막대, 고르는 상자, 그림, 도형 바탕,
                    스타일, 옵션 메뉴, 클립보드, AsyncTask, 앱 클래스)
+testapps/sound/    소리 테스트 앱 (신호음, 효과음, 소리 파일, 스레드가 흘려보내는 소리, 벨소리,
+                   소리 크기. res/raw의 소리 파일 둘은 직접 만든 것)
 testapps/interp/   해석기 검사용 자바 프로그램(Cases.java)과 build.sh
 testapps/corelib/  자바 기본 부품 검사용 자바 프로그램(Cases.java)과 build.sh
 third_party/aosp-libcore/  AOSP 6.0.1에서 가져온 자바 소스(src/, 원본 그대로), NOTICE,
                    add.sh(파일 가져오기), build.sh(core.dex 만들기), README.md
-tests/fixtures/    빌드된 hello.apk, counter.apk, memo.apk, label.apk, menu.apk, draw.apk, motion.apk, settings.apk, widgets.apk, web.apk, interp*.dex, corelib.dex, *.expected.txt (커밋됨)
+tests/fixtures/    빌드된 hello.apk, counter.apk, memo.apk, label.apk, menu.apk, draw.apk, motion.apk, settings.apk, widgets.apk, sound.apk, web.apk, interp*.dex, corelib.dex, *.expected.txt (커밋됨)
 docs/THIRD-PARTY.md  외부 코드·도구 라이선스 기록
 ```
 
@@ -173,7 +178,7 @@ cargo build && target\debug\meariw                        # 관리 창 (윈도�
 cargo build && target\debug\meari register                 # .apk 더블클릭 등록 (윈도우)
 target\debug\meari unregister                              # 등록 해제
 ```
-테스트 앱을 고쳤을 때만 `testapps/hello/build.sh`로 hello.apk를 다시 만든다 (`testapps/counter`, `testapps/memo`, `testapps/label`, `testapps/menu`, `testapps/draw`, `testapps/motion`, `testapps/settings`, `testapps/widgets`, `testapps/web`도 같다)
+테스트 앱을 고쳤을 때만 `testapps/hello/build.sh`로 hello.apk를 다시 만든다 (`testapps/counter`, `testapps/memo`, `testapps/label`, `testapps/menu`, `testapps/draw`, `testapps/motion`, `testapps/settings`, `testapps/widgets`, `testapps/sound`, `testapps/web`도 같다)
 (필요한 도구는 스크립트 머리말 참고). `testapps/interp/build.sh`도 같다: Cases.java를
 고쳤을 때만 돌리며, DEX 둘과 함께 진짜 자바에서 돌린 기대 결과도 다시 만든다.
 
@@ -345,8 +350,7 @@ ARM 번역, .so 로딩, OpenGL ES, 구글 플레이 서비스, 게임 호환, �
 - 목표였던 Simple Chess Clock(`com.chessclock.android`, GPL-3.0. 저장소에 넣지 않는다)이
   된다: 두 시계가 번갈아 흐르고, 멈추고, "Reset both clocks?" 대화 상자로 되돌리고, 설정
   화면에서 시간·방식 등을 바꾸면 저장되고, "About" 대화 상자를 밀어 가며 읽는다. Wine의
-  창에서 직접 눌러 확인했다. 안 되는 것: 시간이 다 됐을 때의 벨소리(소리 기능 없음. 고르는 항목은 "소리
-  없음"만 보여 준다), 진동, 화면을 돌려 놓는 `rotation` 속성(위쪽 시계가 뒤집히지 않는다).
+  창에서 직접 눌러 확인했다. 안 되는 것: 진동, 화면을 돌려 놓는 `rotation` 속성(위쪽 시계가 뒤집히지 않는다).
 - Dodge의 "Preferences"도 열리고 값이 저장된다. "Select Background..."(사진 고르기)는
   다른 앱을 여는 일이라 알림만 남긴다.
 - 대화 상자 (`android.app.Dialog`, `AlertDialog`와 `Builder`; 자바로 썼다): 내용은 보통
@@ -380,7 +384,7 @@ ARM 번역, .so 로딩, OpenGL ES, 구글 플레이 서비스, 게임 호환, �
   화면의 대화 상자가 수집으로 지워지는지), 진짜 창이 휠·끌기 메시지를 받는 길은
   `tests/cli.rs`(윈도우 CI와 Wine). 캡처는 `docs/screenshots/settings.png`.
 - 아직 없는 것: `ProgressDialog`·날짜 고르기 등 다른 대화
-  상자, 여러 개 고르기 목록, `PreferenceFragment`, 설정 화면 안의 설정 화면, 소리.
+  상자, 여러 개 고르기 목록, `PreferenceFragment`, 설정 화면 안의 설정 화면.
 
 ### 일반 앱을 위한 부품 (완료)
 - 이것으로 진짜 앱 셋이 새로 된다 (모두 F-Droid의 오픈소스 앱. 저장소에 넣지 않는다):
@@ -435,8 +439,42 @@ ARM 번역, .so 로딩, OpenGL ES, 구글 플레이 서비스, 게임 호환, �
   깨진 PNG에서 패닉하지 않는지.
 - 아직 없는 것: `GridView`·`GridLayout`·`HorizontalScrollView`, `RecyclerView` 등 AndroidX,
   `Fragment`, 액션 바, 상태별 그림(눌린 모습), 그림에 색 입히기(`setColorFilter`), 글꼴
-  바꾸기(`Typeface`는 받기만 한다), `Matrix`, 제스처(`GestureDetector`), 소리, `BigDecimal`,
+  바꾸기(`Typeface`는 받기만 한다), `Matrix`, 제스처(`GestureDetector`), `BigDecimal`,
   날짜(`Date`·`Calendar`·`SimpleDateFormat`), 직렬화, 다른 앱 열기.
+
+### 소리 (완료)
+- 앱이 내는 소리는 런타임 안에서 하나로 섞인다 (`audio.rs`의 `Mixer`. 44.1kHz, 스테레오,
+  16비트). 소리 하나하나는 "목소리"다: 점들을 담고, 틀고, 멈추고, 크기·빠르기·되풀이를
+  정한다. 안드로이드의 소리 부품은 모두 그 위에 자바로 썼다 (`core/java/android/media`).
+- 창은 앱이 처음 소리를 낼 때 윈도우의 소리 장치를 열고(`speaker.rs`: waveOut), 메시지를
+  처리하는 사이사이에 다음 20밀리초씩을 가져가 줄에 세운다. 그래서 소리는 0.1초쯤 늦게
+  들리고, 메인 스레드가 오래 일하는 동안에는 끊길 수 있다. 장치가 없으면 소리 없이 간다.
+- 가져가는 창이 없으면(테스트, `--headless`, 장치가 없는 컴퓨터) 소리는 런타임의 시계에
+  맞춰 흘러간다: 들리지는 않지만 길이만큼 시간이 지나면 끝나고, 앱은 끝났다는 알림을 받는다.
+- `AudioTrack`: 앱이 만든 점들을 그대로 튼다. 한 번 담아 두는 방식과 계속 이어 쓰는 방식.
+  이어 쓰는 방식의 `write`는 폰에서처럼 버퍼가 차 있으면 소리가 나가 자리가 날 때까지
+  기다린다 (그래서 소리를 만드는 스레드가 소리의 빠르기에 맞춰 돈다). 16비트·8비트·실수.
+- `SoundPool`: 효과음을 미리 풀어 두고 겹쳐 튼다. `MediaPlayer`: 소리 파일 하나를 튼다
+  (파일을 통째로 풀어 들고 있는다. 길이, 자리 옮기기, 되풀이, 다 틀었을 때 알림).
+  읽는 형식은 WAV와 Ogg Vorbis(`lewton` 크레이트)다. MP3·AAC·MIDI는 없고, 이름을 알리며
+  실패한다. 인터넷 주소와 동영상도 없다.
+- 벨소리(`Ringtone`): 폰의 벨소리 파일이 없어서, 무엇을 고르든 메아리가 만든 종소리 하나가
+  난다. 설정 화면의 벨소리 항목은 "소리 없음"과 "메아리 종소리" 가운데 고른다. Simple Chess
+  Clock의 시간이 다 됐을 때 소리가 이것이다.
+- 신호음(`ToneGenerator`): 전화기 단추 소리 16가지와 삑 소리 몇 가지. 소리 크기
+  (`AudioManager`): 종류별 크기는 없고 이 앱의 소리 전체가 커지고 작아진다 (윈도우의 소리
+  크기는 건드리지 않는다). 소리 다툼(audio focus)은 언제나 "써도 된다"고 답한다.
+- 없다고 답하는 것: 글 읽어 주기(`TextToSpeech`는 준비하지 못했다고 알린다), 소리 키우는
+  효과(`LoudnessEnhancer`는 받기만 한다).
+- 확인: `audio.rs`의 단위 테스트(섞기, 되풀이, 이어 쓰기, 깨진 WAV), `testapps/sound`와
+  `crates/meari-runtime/tests/sound.rs`(6개: 섞인 소리의 점들을 직접 가져가 신호음의 높이,
+  효과음이 겹치면 커지는지, Ogg 파일의 길이와 끝 알림, 이어 쓰기가 1초 걸리는지, 크기),
+  진짜 창에서 도는지는 `tests/cli.rs`(윈도우 CI와 Wine).
+- 확인하지 못한 것: 소리가 스피커에서 실제로 들리는지. 이 작업 환경과 CI에는 소리 장치가
+  없어서 장치를 여는 데 실패하는 길만 돌았다. 진짜 윈도우 PC에서 들어 봐야 한다.
+- 아직 없는 것: MP3 등 다른 형식, 녹음(`AudioRecord`·`MediaRecorder`), 소리 효과
+  (`audiofx`), `AudioTrack`의 구간 되풀이와 자리 알림, 앱이 놓아주지 않고 버린 소리 치우기
+  (목소리는 512개까지), 창을 작게 접었을 때 소리 멈추기.
 
 ### 입력창 (완료)
 - `EditText`: 키보드로 친 글자가 커서 자리에 들어간다. 글자를 보여 주는 뷰(`Widget::Text`)에

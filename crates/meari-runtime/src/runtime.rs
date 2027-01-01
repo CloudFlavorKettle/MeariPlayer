@@ -83,6 +83,8 @@ pub struct Runtime {
     app_files: Option<Box<dyn AppFiles>>,
     /// 클립보드. 따로 정하지 않으면 이 프로그램 안에서만 기억한다.
     pub(crate) clipboard: Box<dyn crate::android::parts::Clipboard>,
+    /// 앱이 내는 소리들.
+    pub(crate) audio: crate::audio::Mixer,
     /// 앱 전체에 하나 있는 객체 (`android.app.Application`). 매니페스트에 클래스가 적혀
     /// 있을 때만 있다.
     pub(crate) application: Option<ObjRef>,
@@ -209,6 +211,7 @@ impl Runtime {
             resources: Rc::new(meari_apk::Resources::empty()),
             app_files: None,
             clipboard: Box::new(crate::android::parts::MemoryClipboard::default()),
+            audio: crate::audio::Mixer::default(),
             application: None,
             app_version: (0, None),
             dark_theme: false,

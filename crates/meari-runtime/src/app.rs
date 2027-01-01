@@ -285,6 +285,31 @@ impl App {
         self.runtime.run_pending()
     }
 
+    /// 앱이 지금 소리를 내고 있는가. 창은 이것이 참인 동안 [`App::mix_audio`]로 소리를
+    /// 가져가 스피커에 보낸다.
+    pub fn audio_active(&self) -> bool {
+        self.runtime.audio.active()
+    }
+
+    /// 창이 소리를 가져가기로 했는지 알린다. 가져가지 않으면(기본) 소리는 런타임의 시계에
+    /// 맞춰 스스로 흘러가 끝난다.
+    pub fn set_audio_output(&mut self, connected: bool) {
+        self.runtime.audio.set_pulled(connected);
+    }
+
+    /// 다음 소리를 `out`에 채운다: 44.1kHz([`crate::audio::OUTPUT_RATE`]), 왼쪽·오른쪽이
+    /// 번갈아 든 16비트 점들. 소리가 조금이라도 들었으면 `true`.
+    pub fn mix_audio(&mut self, out: &mut [i16]) -> bool {
+        self.runtime.audio.mix(out)
+    }
+
+    /// 지금까지 소리가 난 길이(틀 수)와 가장 컸던 값. 테스트가 소리가 났는지 볼 때 쓴다.
+    pub fn audio_heard(&mut self) -> (u64, i16) {
+        let now = self.runtime.now_nanos();
+        self.runtime.audio.drain_by_clock(now);
+        self.runtime.audio.heard()
+    }
+
     /// 다음에 [`App::tick`]을 불러야 할 때까지 남은 시간(밀리초). 지금 바로면 0,
     /// 기다리는 일이 전혀 없으면 `None`.
     pub fn next_tick_in(&self) -> Option<u64> {

@@ -11,6 +11,7 @@ pub mod graphics;
 pub mod inflate;
 pub mod parts;
 pub mod screens;
+mod sound;
 pub mod ui;
 mod views;
 

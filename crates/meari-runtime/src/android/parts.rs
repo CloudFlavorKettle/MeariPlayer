@@ -1063,6 +1063,17 @@ pub(crate) fn resources_methods(class: NativeClass) -> NativeClass {
             |runtime, args| host(runtime, "openRaw(I)Ljava/io/InputStream;", &[args[1]]),
         )
         .method(
+            "openRawResourceFd",
+            "(I)Landroid/content/res/AssetFileDescriptor;",
+            |runtime, args| {
+                host(
+                    runtime,
+                    "openRawFd(I)Landroid/content/res/AssetFileDescriptor;",
+                    &[args[1]],
+                )
+            },
+        )
+        .method(
             "getAssets",
             "()Landroid/content/res/AssetManager;",
             |runtime, _| {
@@ -1465,6 +1476,7 @@ pub(crate) fn register_app_info(runtime: &mut Runtime) {
 /// 자바 쪽 창구(`Host`)의 네이티브 메서드들을 등록한다.
 pub(crate) fn register_host(runtime: &mut Runtime) {
     register_app_info(runtime);
+    super::sound::register(runtime);
     runtime.register_intrinsic(
         HOST,
         "attrResource",
