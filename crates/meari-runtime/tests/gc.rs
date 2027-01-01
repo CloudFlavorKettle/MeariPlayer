@@ -187,6 +187,10 @@ fn finished_threads_make_room_for_new_ones() {
 /// `System.gc()`는 그 자리에서가 아니라 다음 조용한 때에 수집하게 한다.
 #[test]
 fn system_gc_asks_for_a_collection_soon() {
+    // 수집을 기회마다 돌리는 검사 방식에서는 횟수를 셀 수 없다.
+    if std::env::var_os("MEARI_GC_STRESS").is_some() {
+        return;
+    }
     let storage = TempDir::new("ask");
     let mut runtime = runtime(&storage);
     call_string(&mut runtime, "sorting()Ljava/lang/String;", &[]).unwrap();
