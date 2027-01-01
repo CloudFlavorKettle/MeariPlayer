@@ -8,7 +8,7 @@ use meari_dex::access::{self, Kind};
 use meari_dex::{insn, Dex, EncodedMethod};
 use meari_player::WINDOW_SIZE;
 use meari_runtime::canvas::{DrawCommand, HeadlessCanvas};
-use meari_runtime::App;
+use meari_runtime::{App, Touch};
 
 const USAGE: &str = "\
 메아리 플레이어 — 윈도우에서 안드로이드 앱 실행
@@ -28,6 +28,8 @@ const USAGE: &str = "\
                          앱의 시간을 그만큼 흘려보낸 뒤 화면 내용을 출력 (--click과 섞어 쓸 수 있음)
   meari run <apk> --keydown 키 / --keyup 키
                          키를 누르거나 뗌 (left, right, up, down, back, enter, space, menu, a~z, 0~9)
+  meari run <apk> --drag X1,Y1,X2,Y2 / --wheel X,Y,칸
+                         누른 채 끌고 가서 뗌 / 그 자리에서 마우스 휠을 굴림 (양수면 아래로)
   meari run <apk> --headless [--click X,Y | --wait 밀리초]...
                          창 없이 실행하고 화면 내용을 글로 출력
   meari run <apk> ... --memory
@@ -378,6 +380,10 @@ struct RunOptions {
 enum Step {
     /// 이 좌표를 클릭한다.
     Click(i32, i32),
+    /// 첫 자리를 누른 채 둘째 자리까지 끌고 가서 뗀다.
+    Drag((i32, i32), (i32, i32)),
+    /// `(x, y)`에서 마우스 휠을 굴린다. 셋째 값은 칸 수 (양수면 아래로).
+    Wheel(i32, i32, i32),
     /// 앱의 시간을 이만큼(밀리초) 흘려보낸다. 진짜로 기다리지 않고 앱의 시계를 돌린다.
     Wait(u64),
     /// 키를 누른다 (윈도우의 가상 키 번호).
@@ -403,6 +409,28 @@ fn parse_run_options(args: &[&str]) -> Option<RunOptions> {
                 options
                     .steps
                     .push(Step::Click(x.trim().parse().ok()?, y.trim().parse().ok()?));
+            }
+            "--drag" => {
+                let numbers: Vec<i32> = args
+                    .next()?
+                    .split(',')
+                    .map(|number| number.trim().parse().ok())
+                    .collect::<Option<_>>()?;
+                let [x1, y1, x2, y2] = numbers[..] else {
+                    return None;
+                };
+                options.steps.push(Step::Drag((x1, y1), (x2, y2)));
+            }
+            "--wheel" => {
+                let numbers: Vec<i32> = args
+                    .next()?
+                    .split(',')
+                    .map(|number| number.trim().parse().ok())
+                    .collect::<Option<_>>()?;
+                let [x, y, notches] = numbers[..] else {
+                    return None;
+                };
+                options.steps.push(Step::Wheel(x, y, notches));
             }
             "--keydown" => {
                 options
@@ -451,6 +479,37 @@ impl Screen {
             Screen::Headless(app) => Ok(app.click(x, y)?),
             #[cfg(windows)]
             Screen::Window(window) => Ok(window.click(x, y)?),
+        }
+    }
+
+    /// 누른 채 끌고 가서 뗀다. 앱이 처리했으면 `true`.
+    fn drag(
+        &mut self,
+        from: (i32, i32),
+        to: (i32, i32),
+    ) -> Result<bool, Box<dyn std::error::Error>> {
+        match self {
+            Screen::Headless(app) => {
+                let middle = ((from.0 + to.0) / 2, (from.1 + to.1) / 2);
+                let mut handled = app.touch(Touch::Down, from.0, from.1)?;
+                handled |= app.touch(Touch::Move, middle.0, middle.1)?;
+                handled |= app.touch(Touch::Move, to.0, to.1)?;
+                handled |= app.touch(Touch::Up, to.0, to.1)?;
+                Ok(handled)
+            }
+            #[cfg(windows)]
+            Screen::Window(window) => Ok(window.drag(from, to)?),
+        }
+    }
+
+    /// 마우스 휠을 굴린다. 밀린 것이 있으면 `true`.
+    fn wheel(&mut self, x: i32, y: i32, notches: i32) -> Result<bool, Box<dyn std::error::Error>> {
+        match self {
+            Screen::Headless(app) => {
+                Ok(app.wheel(x, y, notches * meari_player::input::WHEEL_STEP)?)
+            }
+            #[cfg(windows)]
+            Screen::Window(window) => Ok(window.wheel(x, y, notches)?),
         }
     }
 
@@ -529,6 +588,21 @@ fn cmd_run(path: &str, options: RunOptions) -> Result<(), Box<dyn std::error::Er
                     println!("({x}, {y}) 클릭 → 그 자리에 누를 수 있는 것이 없습니다.");
                 }
             }
+            Step::Drag(from, to) => {
+                let (x1, y1, x2, y2) = (from.0, from.1, to.0, to.1);
+                if screen.drag(from, to)? {
+                    println!("({x1}, {y1})에서 ({x2}, {y2})까지 끌기 → 앱이 처리했습니다.");
+                } else {
+                    println!("({x1}, {y1})에서 ({x2}, {y2})까지 끌기 → 받는 것이 없습니다.");
+                }
+            }
+            Step::Wheel(x, y, notches) => {
+                if screen.wheel(x, y, notches)? {
+                    println!("({x}, {y})에서 휠 {notches}칸 → 화면이 밀렸습니다.");
+                } else {
+                    println!("({x}, {y})에서 휠 {notches}칸 → 밀 것이 없습니다.");
+                }
+            }
             Step::KeyDown(key) | Step::KeyUp(key) => {
                 let down = matches!(step, Step::KeyDown(_));
                 let what = if down { "누름" } else { "뗌" };
@@ -597,6 +671,11 @@ fn print_screen(screen: &mut Screen) -> Result<(), Box<dyn std::error::Error>> {
                     colors.len()
                 );
             }
+            DrawCommand::Clip { rect: Some(rect) } => println!(
+                "  여기 안에만 그림 ({}, {}) {}x{}",
+                rect.x, rect.y, rect.width, rect.height
+            ),
+            DrawCommand::Clip { rect: None } => println!("  다시 어디에나 그림"),
             DrawCommand::Text { text, x, y, .. } => println!("  글자 ({x}, {y}) {text:?}"),
         }
     }

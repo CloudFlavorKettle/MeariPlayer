@@ -27,6 +27,8 @@ pub const ON_CLICK_LISTENER: &str = "Landroid/view/View$OnClickListener;";
 pub const VIEW_GROUP: &str = "Landroid/view/ViewGroup;";
 pub const LINEAR_LAYOUT: &str = "Landroid/widget/LinearLayout;";
 pub const FRAME_LAYOUT: &str = "Landroid/widget/FrameLayout;";
+pub const RELATIVE_LAYOUT: &str = "Landroid/widget/RelativeLayout;";
+pub const SCROLL_VIEW: &str = "Landroid/widget/ScrollView;";
 pub const TABLE_LAYOUT: &str = "Landroid/widget/TableLayout;";
 pub const TABLE_ROW: &str = "Landroid/widget/TableRow;";
 pub const ATTRIBUTE_SET: &str = "Landroid/util/AttributeSet;";
@@ -53,6 +55,8 @@ pub struct ActivityData {
     pub saved_focus: Option<ObjRef>,
     /// 뒤로 가기 키를 이 화면의 기본 동작이 받아 두었다 (뗄 때 닫는다).
     pub back_pressed: bool,
+    /// `showDialog(번호)`로 만들어 둔 대화 상자들: (번호, Dialog).
+    pub dialogs: Vec<(i32, ObjRef)>,
 }
 
 /// `android.view.View`의 상태.
@@ -94,6 +98,14 @@ pub struct ViewData {
     pub on_touch: Option<ObjRef>,
     /// 앱의 클래스가 `onTouchEvent`를 재정의했다.
     pub touch_hook: bool,
+    /// ScrollView가 내용을 위로 밀어 올린 만큼 (픽셀).
+    pub scroll: i32,
+    /// RelativeLayout 안에서 측정 때 정해진 자리 (부모의 안쪽 왼쪽 위 기준).
+    pub slot: (i32, i32),
+    /// XML의 `android:onClick`: 눌리면 부를, 화면(Activity)의 메서드 이름.
+    pub click_method: Option<String>,
+    /// 눌릴 수 있는가 (`setClickable`). 꺼 두면 클릭 처리기가 있어도 부르지 않는다.
+    pub clickable: bool,
 }
 
 /// `View.VISIBLE`(0), `INVISIBLE`(4), `GONE`(8).
@@ -127,7 +139,28 @@ pub struct LayoutParams {
     pub margin: [i32; 4],
     /// 부모 안에서의 정렬 (`layout_gravity`). 0이면 정하지 않음.
     pub gravity: i32,
+    /// RelativeLayout의 규칙들. 자리는 [`RULE_LEFT_OF`] 등이고, 값은 기준이 되는 뷰의
+    /// 번호(부모 기준 규칙은 참이면 -1). 0이면 규칙 없음.
+    pub rules: [i32; RULE_COUNT],
 }
+
+// RelativeLayout의 규칙 번호 (`RelativeLayout.LEFT_OF` 등과 같은 값).
+pub const RULE_LEFT_OF: usize = 0;
+pub const RULE_RIGHT_OF: usize = 1;
+pub const RULE_ABOVE: usize = 2;
+pub const RULE_BELOW: usize = 3;
+pub const RULE_ALIGN_LEFT: usize = 5;
+pub const RULE_ALIGN_TOP: usize = 6;
+pub const RULE_ALIGN_RIGHT: usize = 7;
+pub const RULE_ALIGN_BOTTOM: usize = 8;
+pub const RULE_PARENT_LEFT: usize = 9;
+pub const RULE_PARENT_TOP: usize = 10;
+pub const RULE_PARENT_RIGHT: usize = 11;
+pub const RULE_PARENT_BOTTOM: usize = 12;
+pub const RULE_CENTER: usize = 13;
+pub const RULE_CENTER_HORIZONTAL: usize = 14;
+pub const RULE_CENTER_VERTICAL: usize = 15;
+pub const RULE_COUNT: usize = 16;
 
 impl LayoutParams {
     pub fn new(width: Dim, height: Dim) -> LayoutParams {
@@ -137,6 +170,7 @@ impl LayoutParams {
             weight: 0.0,
             margin: [0; 4],
             gravity: 0,
+            rules: [0; RULE_COUNT],
         }
     }
 }
@@ -158,6 +192,8 @@ pub enum Widget {
         gravity: i32,
         /// 줄 수를 고정한다 (`android:lines`).
         lines: Option<i32>,
+        /// 내용과 상관없이 정해 둔 너비와 높이 (`android:width`, `android:height`).
+        fixed: (Option<i32>, Option<i32>),
     },
     /// 자식을 담는 뷰.
     Group {
@@ -174,6 +210,10 @@ pub enum GroupKind {
     Linear { vertical: bool },
     /// 자식들을 겹쳐 놓는다 (FrameLayout).
     Frame,
+    /// 자식들을 서로, 또는 부모의 가장자리에 맞춰 놓는다 (RelativeLayout).
+    Relative,
+    /// 자식 하나를 세로로 밀어 가며 보여 준다 (ScrollView).
+    Scroll,
 }
 
 impl Widget {
@@ -185,6 +225,7 @@ impl Widget {
             color: None,
             gravity: 0,
             lines: None,
+            fixed: (None, None),
         }
     }
 
@@ -229,6 +270,10 @@ impl ViewData {
             focusable: false,
             on_touch: None,
             touch_hook: false,
+            scroll: 0,
+            slot: (0, 0),
+            click_method: None,
+            clickable: true,
         })
     }
 }
@@ -539,6 +584,7 @@ fn resource_string(runtime: &mut Runtime, args: &[Value]) -> Result<Option<Value
 /// 안드로이드 클래스들을 런타임에 등록한다.
 pub fn register(runtime: &mut Runtime) -> Result<()> {
     register_host(runtime);
+    screens::register_host(runtime);
     graphics::register(runtime);
     runtime.define_class(log_class())?;
     runtime.define_class(NativeClass::new(
@@ -567,6 +613,37 @@ pub fn register(runtime: &mut Runtime) -> Result<()> {
                     _ => Err(wrong_resource(runtime, id, "색")),
                 }
             })
+            // 테마에 따라 달라지는 색은 아직 없다: 테마는 보지 않는다.
+            .method(
+                "getColor",
+                "(ILandroid/content/res/Resources$Theme;)I",
+                |runtime, args| {
+                    let id = int(args, 1);
+                    match resource(runtime, id)? {
+                        meari_apk::ResValue::Color(color) => Ok(Some(Value::Int(color as i32))),
+                        _ => Err(wrong_resource(runtime, id, "색")),
+                    }
+                },
+            )
+            .method(
+                "getStringArray",
+                "(I)[Ljava/lang/String;",
+                |runtime, args| {
+                    let id = int(args, 1);
+                    let resources = runtime.resources();
+                    match resources.get(id as u32) {
+                        Some(meari_apk::ResValue::Bag { items, .. }) => {
+                            let texts = inflate::bag_texts(runtime, items);
+                            Ok(Some(string_array(runtime, &texts)?.into()))
+                        }
+                        Some(_) => Err(wrong_resource(runtime, id, "글자 배열")),
+                        None => {
+                            let message = format!("Resource ID #0x{:x}", id as u32);
+                            Err(runtime.throw(RESOURCES_NOT_FOUND, &message))
+                        }
+                    }
+                },
+            )
             .method("getInteger", "(I)I", |runtime, args| {
                 let id = int(args, 1);
                 match resource(runtime, id)? {
@@ -807,6 +884,19 @@ pub fn register(runtime: &mut Runtime) -> Result<()> {
             }),
     )?;
     views::register(runtime)
+}
+
+/// 글자들로 `String[]`을 만든다.
+pub(crate) fn string_array(runtime: &mut Runtime, texts: &[String]) -> Result<ObjRef> {
+    let class = runtime.find_class("[Ljava/lang/String;")?;
+    let array = runtime.new_array(class, texts.len() as i32)?;
+    for (at, text) in texts.iter().enumerate() {
+        let text = runtime.new_string(text)?;
+        if let Some(crate::ArrayData::Ref(values)) = runtime.array_mut(array) {
+            values[at] = Some(text);
+        }
+    }
+    Ok(array)
 }
 
 /// 인자 없는 생성자로 객체를 만든다.

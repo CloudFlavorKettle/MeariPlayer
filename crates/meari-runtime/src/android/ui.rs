@@ -4,6 +4,9 @@
 //! ([`Spec`]), 자식이 자기 크기를 정한 뒤(측정), 부모가 자식의 자리를 정한다(배치).
 //! - LinearLayout: 자식을 한 줄로 놓고, 남는 자리를 `layout_weight`대로 나눈다.
 //! - FrameLayout: 자식을 겹쳐 놓는다.
+//! - RelativeLayout: 자식을 서로, 또는 부모의 가장자리에 맞춰 놓는다.
+//! - ScrollView: 자식을 제 높이대로 두고, 밀어 올린 만큼 위로 옮겨 보여 준다.
+//! - 대화 상자와 잠깐 뜨는 알림(Toast)은 화면 위에 덧그린다.
 //! - 화면의 뿌리 뷰는 창 전체를 차지한다.
 
 use super::views::default_layout;
@@ -148,7 +151,70 @@ pub fn render(
     )?;
     place(runtime, root, window, 0)?;
     super::graphics::prepare(runtime, root, 0)?;
-    draw(runtime, canvas, root, 0)
+    draw(runtime, canvas, root, None, 0)
+}
+
+/// 대화 상자의 가장자리와 창 사이에 남기는 틈.
+const DIALOG_MARGIN: i32 = 24;
+/// 대화 상자의 가장 넓은 너비.
+const DIALOG_MAX_WIDTH: i32 = 520;
+const TOAST_FONT_PX: i32 = 16;
+
+/// 화면 위에 덧그리는 것들: 맨 위 화면이 띄운 대화 상자들과 잠깐 뜨는 알림.
+/// 대화 상자 아래는 어둡게 덮는다.
+pub fn render_overlays(
+    runtime: &mut Runtime,
+    canvas: &mut dyn Canvas,
+    width: i32,
+    height: i32,
+) -> Result<()> {
+    let window = Rect::new(0, 0, width, height);
+    for root in super::screens::shown_dialogs(runtime) {
+        canvas.blend_rect(window, Color::BLACK, 128);
+        let dialog_width = (width - 2 * DIALOG_MARGIN).clamp(0, DIALOG_MAX_WIDTH);
+        let size = measure(
+            runtime,
+            canvas,
+            root,
+            Spec::Exactly(dialog_width),
+            Spec::AtMost((height - 2 * DIALOG_MARGIN).max(0)),
+            0,
+        )?;
+        let frame = Rect::new(
+            (width - size.width) / 2,
+            (height - size.height) / 2,
+            size.width,
+            size.height,
+        );
+        place(runtime, root, frame, 0)?;
+        super::graphics::prepare(runtime, root, 0)?;
+        draw(runtime, canvas, root, None, 0)?;
+    }
+    if let Some(text) = runtime.toast.clone() {
+        let limit = (width - 64).max(TOAST_FONT_PX);
+        let (lines, line_height) = text_lines(canvas, &text, TOAST_FONT_PX, Some(limit));
+        let text_width = lines
+            .iter()
+            .map(|line| canvas.text_size(line, TOAST_FONT_PX).width)
+            .max()
+            .unwrap_or(0);
+        let text_height = lines.len() as i32 * line_height;
+        let frame = Rect::new(
+            (width - text_width) / 2 - 16,
+            height - 48 - text_height - 20,
+            text_width + 32,
+            text_height + 20,
+        );
+        canvas.blend_rect(frame, Color(0x323232), 235);
+        let mut y = frame.y + 10;
+        for line in lines {
+            let line_width = canvas.text_size(&line, TOAST_FONT_PX).width;
+            let x = (width - line_width) / 2;
+            canvas.draw_text(&line, x, y, TOAST_FONT_PX, Color::WHITE);
+            y += line_height;
+        }
+    }
+    Ok(())
 }
 
 /// 글자의 줄들과 한 줄의 높이. 줄바꿈 문자에서 나누고, `max_width`가 있으면 그보다 긴
@@ -229,8 +295,10 @@ fn measure(
             size,
             lines,
             button,
+            fixed,
             ..
         } => {
+            let fixed = *fixed;
             let font = size.unwrap_or(FONT_PX);
             // 부모가 너비를 정해 주었으면 그 안에 들어가게 줄을 접는다.
             let (Spec::Exactly(limit) | Spec::AtMost(limit)) = width;
@@ -243,9 +311,14 @@ fn measure(
                 .unwrap_or(0);
             let count = lines.unwrap_or(text_lines.len() as i32);
             let minimum = if *button { BUTTON_MIN_HEIGHT } else { 0 };
+            // 너비·높이를 정해 두었으면 내용 대신 그 크기다.
+            let content_width = fixed.0.unwrap_or(text_width + pad_w);
+            let content_height = fixed
+                .1
+                .unwrap_or((count * line_height + pad_h).max(minimum));
             Size {
-                width: width.resolve(text_width + pad_w),
-                height: height.resolve((count * line_height + pad_h).max(minimum)),
+                width: width.resolve(content_width),
+                height: height.resolve(content_height),
             }
         }
         Widget::Group { kind, children, .. } => {
@@ -259,6 +332,14 @@ fn measure(
                 )?,
                 GroupKind::Frame => {
                     measure_frame(runtime, canvas, &children, inner_w, inner_h, depth)?
+                }
+                GroupKind::Relative => {
+                    measure_relative(runtime, canvas, &children, inner_w, inner_h, depth)?
+                }
+                GroupKind::Scroll => {
+                    // 자식은 세로로 바라는 만큼 커진다. 넘치는 만큼은 밀어서 본다.
+                    let tall = Spec::AtMost(UNBOUNDED);
+                    measure_frame(runtime, canvas, &children, inner_w, tall, depth)?
                 }
             };
             Size {
@@ -447,6 +528,259 @@ fn measure_frame(
     Ok(content)
 }
 
+/// 높이에 끝이 없다는 뜻으로 쓰는 큰 값.
+const UNBOUNDED: i32 = 1 << 24;
+
+/// 자식들을 규칙의 순서대로: 기준이 되는 자식이 먼저 오게 한다. 규칙이 서로 물고
+/// 물리면 남은 것은 적힌 순서대로 둔다.
+fn relative_order(layouts: &[LayoutParams], ids: &[i32], rules: &[usize]) -> Vec<usize> {
+    let mut order = Vec::with_capacity(layouts.len());
+    let mut placed = vec![false; layouts.len()];
+    loop {
+        let before = order.len();
+        for index in 0..layouts.len() {
+            if placed[index] {
+                continue;
+            }
+            let ready = rules
+                .iter()
+                .all(|&rule| match anchor_of(&layouts[index], ids, rule) {
+                    Some(anchor) => placed[anchor] || anchor == index,
+                    None => true,
+                });
+            if ready {
+                placed[index] = true;
+                order.push(index);
+            }
+        }
+        if order.len() == layouts.len() {
+            return order;
+        }
+        if order.len() == before {
+            order.extend((0..layouts.len()).filter(|&index| !placed[index]));
+            return order;
+        }
+    }
+}
+
+/// 이 규칙이 가리키는 형제 뷰의 자리.
+fn anchor_of(layout: &LayoutParams, ids: &[i32], rule: usize) -> Option<usize> {
+    let id = layout.rules[rule];
+    if id == 0 || id == -1 {
+        return None;
+    }
+    ids.iter().position(|&other| other == id)
+}
+
+/// 한 방향(가로 또는 세로)에서 자식의 시작과 끝을 규칙으로 정한다. `start`·`end`는
+/// 이미 자리가 정해진 형제들의 시작과 끝, `rules`는 이 방향의 규칙 번호
+/// (앞에 놓기, 뒤에 놓기, 시작 맞추기, 끝 맞추기, 부모의 시작, 부모의 끝).
+#[allow(clippy::too_many_arguments)]
+fn relative_bounds(
+    layouts: &[LayoutParams],
+    ids: &[i32],
+    index: usize,
+    start: &[i32],
+    end: &[i32],
+    rules: [usize; 6],
+    margins: (usize, usize),
+    limit: i32,
+) -> (Option<i32>, Option<i32>) {
+    let layout = &layouts[index];
+    let (before, after) = (layout.margin[margins.0], layout.margin[margins.1]);
+    let anchor = |rule: usize| anchor_of(layout, ids, rule).filter(|&anchor| anchor != index);
+    let (mut low, mut high) = (None, None);
+    if let Some(other) = anchor(rules[0]) {
+        high = Some(start[other] - layouts[other].margin[margins.0] - after);
+    }
+    if let Some(other) = anchor(rules[1]) {
+        low = Some(end[other] + layouts[other].margin[margins.1] + before);
+    }
+    if let Some(other) = anchor(rules[2]) {
+        low = Some(start[other] + before);
+    }
+    if let Some(other) = anchor(rules[3]) {
+        high = Some(end[other] - after);
+    }
+    if layout.rules[rules[4]] != 0 {
+        low = Some(before);
+    }
+    if layout.rules[rules[5]] != 0 {
+        high = Some(limit - after);
+    }
+    (low, high)
+}
+
+/// 서로에게 맞춰 놓는 자식들을 측정하고, 자식마다 자리(`slot`)를 적어 둔다.
+///
+/// 크기가 정해져 있지 않은 방향에서는 두 번 잰다: 먼저 가운데 놓기와 부모의 끝에 맞추기를
+/// 빼고 재서 내용의 크기를 알아낸 뒤, 그 크기 안에서 다시 잰다.
+fn measure_relative(
+    runtime: &mut Runtime,
+    canvas: &mut dyn Canvas,
+    children: &[ObjRef],
+    width: Spec,
+    height: Spec,
+    depth: usize,
+) -> Result<Size> {
+    let loose = (
+        !matches!(width, Spec::Exactly(_)),
+        !matches!(height, Spec::Exactly(_)),
+    );
+    if !loose.0 && !loose.1 {
+        return relative_pass(runtime, canvas, children, width, height, loose, depth);
+    }
+    let content = relative_pass(runtime, canvas, children, width, height, loose, depth)?;
+    let size = Size {
+        width: width.resolve(content.width),
+        height: height.resolve(content.height),
+    };
+    let (width, height) = (Spec::Exactly(size.width), Spec::Exactly(size.height));
+    relative_pass(
+        runtime,
+        canvas,
+        children,
+        width,
+        height,
+        (false, false),
+        depth,
+    )?;
+    Ok(size)
+}
+
+/// [`measure_relative`]의 한 바퀴. `loose`가 참인 방향(가로, 세로)에서는 부모의 크기에
+/// 기대는 규칙(가운데, 부모의 끝)을 보지 않는다.
+fn relative_pass(
+    runtime: &mut Runtime,
+    canvas: &mut dyn Canvas,
+    children: &[ObjRef],
+    width: Spec,
+    height: Spec,
+    loose: (bool, bool),
+    depth: usize,
+) -> Result<Size> {
+    use super::{
+        RULE_ABOVE, RULE_ALIGN_BOTTOM, RULE_ALIGN_LEFT, RULE_ALIGN_RIGHT, RULE_ALIGN_TOP,
+        RULE_BELOW, RULE_CENTER, RULE_CENTER_HORIZONTAL, RULE_CENTER_VERTICAL, RULE_LEFT_OF,
+        RULE_PARENT_BOTTOM, RULE_PARENT_LEFT, RULE_PARENT_RIGHT, RULE_PARENT_TOP, RULE_RIGHT_OF,
+    };
+    const HORIZONTAL: [usize; 6] = [
+        RULE_LEFT_OF,
+        RULE_RIGHT_OF,
+        RULE_ALIGN_LEFT,
+        RULE_ALIGN_RIGHT,
+        RULE_PARENT_LEFT,
+        RULE_PARENT_RIGHT,
+    ];
+    const VERTICAL: [usize; 6] = [
+        RULE_ABOVE,
+        RULE_BELOW,
+        RULE_ALIGN_TOP,
+        RULE_ALIGN_BOTTOM,
+        RULE_PARENT_TOP,
+        RULE_PARENT_BOTTOM,
+    ];
+    let (Spec::Exactly(limit_w) | Spec::AtMost(limit_w)) = width;
+    let (Spec::Exactly(limit_h) | Spec::AtMost(limit_h)) = height;
+    let mut layouts = Vec::with_capacity(children.len());
+    let mut ids = Vec::with_capacity(children.len());
+    for &child in children {
+        let mut layout = layout_of(runtime, child, GroupKind::Relative)?;
+        if loose.0 {
+            layout.rules[RULE_PARENT_RIGHT] = 0;
+            layout.rules[RULE_CENTER_HORIZONTAL] = 0;
+        }
+        if loose.1 {
+            layout.rules[RULE_PARENT_BOTTOM] = 0;
+            layout.rules[RULE_CENTER_VERTICAL] = 0;
+        }
+        layouts.push(layout);
+        ids.push(view(runtime, child)?.id);
+    }
+    // 양쪽 끝이 정해지면 그 사이, 아니면 남는 자리 안에서 자식이 바라는 크기.
+    // `margins`는 (앞쪽, 뒤쪽) 바깥 여백.
+    let spec = |bounds: (Option<i32>, Option<i32>),
+                wanted: Dim,
+                parent: Spec,
+                limit: i32,
+                margins: (i32, i32)| {
+        if let (Some(low), Some(high)) = bounds {
+            return Spec::Exactly((high - low).max(0));
+        }
+        let low = bounds.0.unwrap_or(margins.0);
+        let high = bounds.1.unwrap_or(limit - margins.1);
+        let room = (high - low).max(0);
+        match (wanted, parent) {
+            (Dim::Exact(size), _) => Spec::Exactly(size.max(0)),
+            (Dim::Match, Spec::Exactly(_)) => Spec::Exactly(room),
+            _ => Spec::AtMost(room),
+        }
+    };
+    let position =
+        |bounds: (Option<i32>, Option<i32>), size: i32, center: bool, limit: i32, margin: i32| {
+            match bounds {
+                (Some(low), _) => low,
+                (None, Some(high)) => high - size,
+                (None, None) if center => (limit - size) / 2,
+                (None, None) => margin,
+            }
+        };
+
+    let count = children.len();
+    let (mut left, mut right) = (vec![0; count], vec![0; count]);
+    let (mut top, mut bottom) = (vec![0; count], vec![0; count]);
+    for index in relative_order(&layouts, &ids, &HORIZONTAL[..4]) {
+        let layout = layouts[index];
+        let [margin_l, margin_t, margin_r, margin_b] = layout.margin;
+        let bounds = relative_bounds(
+            &layouts,
+            &ids,
+            index,
+            &left,
+            &right,
+            HORIZONTAL,
+            (0, 2),
+            limit_w,
+        );
+        let w = spec(bounds, layout.width, width, limit_w, (margin_l, margin_r));
+        let h = height.for_child(margin_t + margin_b, layout.height);
+        let size = measure(runtime, canvas, children[index], w, h, depth + 1)?;
+        let center = !loose.0
+            && (layout.rules[RULE_CENTER] != 0 || layout.rules[RULE_CENTER_HORIZONTAL] != 0);
+        left[index] = position(bounds, size.width, center, limit_w, margin_l);
+        right[index] = left[index] + size.width;
+    }
+    for index in relative_order(&layouts, &ids, &VERTICAL[..4]) {
+        let layout = layouts[index];
+        let [_, margin_t, _, margin_b] = layout.margin;
+        let bounds = relative_bounds(
+            &layouts,
+            &ids,
+            index,
+            &top,
+            &bottom,
+            VERTICAL,
+            (1, 3),
+            limit_h,
+        );
+        let h = spec(bounds, layout.height, height, limit_h, (margin_t, margin_b));
+        let w = Spec::Exactly(right[index] - left[index]);
+        let size = measure(runtime, canvas, children[index], w, h, depth + 1)?;
+        let center =
+            !loose.1 && (layout.rules[RULE_CENTER] != 0 || layout.rules[RULE_CENTER_VERTICAL] != 0);
+        top[index] = position(bounds, size.height, center, limit_h, margin_t);
+        bottom[index] = top[index] + size.height;
+    }
+
+    let mut content = Size::default();
+    for (index, &child) in children.iter().enumerate() {
+        view_mut(runtime, child)?.slot = (left[index], top[index]);
+        content.width = content.width.max(right[index] + layouts[index].margin[2]);
+        content.height = content.height.max(bottom[index] + layouts[index].margin[3]);
+    }
+    Ok(content)
+}
+
 /// 정렬 값에 따라, `space` 안에서 크기 `size`인 것이 시작할 자리 (0, 가운데, 끝).
 fn align(space: i32, size: i32, center: bool, end: bool) -> i32 {
     if center {
@@ -510,6 +844,41 @@ fn place(runtime: &mut Runtime, object: ObjRef, frame: Rect, depth: usize) -> Re
     );
 
     match kind {
+        GroupKind::Relative => {
+            for child in children {
+                let data = view(runtime, child)?;
+                let rect = Rect::new(
+                    inner.x + data.slot.0,
+                    inner.y + data.slot.1,
+                    data.measured.width,
+                    data.measured.height,
+                );
+                place(runtime, child, rect, depth + 1)?;
+            }
+        }
+        GroupKind::Scroll => {
+            // 내용이 보이는 곳보다 길면 그 차이만큼만 밀 수 있다.
+            let mut content = 0;
+            for &child in &children {
+                let layout = layout_of(runtime, child, kind)?;
+                let height = view(runtime, child)?.measured.height;
+                content = content.max(height + layout.margin[1] + layout.margin[3]);
+            }
+            let data = view_mut(runtime, object)?;
+            data.scroll = data.scroll.clamp(0, (content - inner.height).max(0));
+            let scroll = data.scroll;
+            for child in children {
+                let layout = layout_of(runtime, child, kind)?;
+                let size = view(runtime, child)?.measured;
+                let rect = Rect::new(
+                    inner.x + layout.margin[0],
+                    inner.y + layout.margin[1] - scroll,
+                    size.width,
+                    size.height,
+                );
+                place(runtime, child, rect, depth + 1)?;
+            }
+        }
         GroupKind::Frame => {
             for child in children {
                 let layout = layout_of(runtime, child, kind)?;
@@ -583,7 +952,14 @@ fn place(runtime: &mut Runtime, object: ObjRef, frame: Rect, depth: usize) -> Re
     Ok(())
 }
 
-fn draw(runtime: &Runtime, canvas: &mut dyn Canvas, object: ObjRef, depth: usize) -> Result<()> {
+/// 뷰와 그 아래를 그린다. `clip`은 지금 그릴 수 있는 곳 (ScrollView 안에서만 있다).
+fn draw(
+    runtime: &Runtime,
+    canvas: &mut dyn Canvas,
+    object: ObjRef,
+    clip: Option<Rect>,
+    depth: usize,
+) -> Result<()> {
     if depth > MAX_DEPTH {
         return Err(too_deep());
     }
@@ -592,6 +968,10 @@ fn draw(runtime: &Runtime, canvas: &mut dyn Canvas, object: ObjRef, depth: usize
         return Ok(());
     }
     let frame = data.frame;
+    // 보이는 곳 밖으로 완전히 나간 뷰는 그리지 않는다.
+    if clip.is_some_and(|clip| clip.intersect(frame).is_empty()) {
+        return Ok(());
+    }
     let palette = palette(runtime);
     if let Some(argb) = data.background {
         let alpha = (argb >> 24) as u8;
@@ -612,7 +992,8 @@ fn draw(runtime: &Runtime, canvas: &mut dyn Canvas, object: ObjRef, depth: usize
             gravity,
             ..
         } => {
-            if *button {
+            // 바탕을 따로 정한 버튼은 그 바탕만 갖는다.
+            if *button && data.background.is_none() {
                 let background = Rect::new(
                     frame.x + BUTTON_INSET,
                     frame.y + BUTTON_INSET,
@@ -649,9 +1030,21 @@ fn draw(runtime: &Runtime, canvas: &mut dyn Canvas, object: ObjRef, depth: usize
                 y += line_height;
             }
         }
+        Widget::Group {
+            kind: GroupKind::Scroll,
+            children,
+            ..
+        } => {
+            let inner = clip.map_or(frame, |clip| clip.intersect(frame));
+            canvas.clip(Some(inner));
+            for &child in children {
+                draw(runtime, canvas, child, Some(inner), depth + 1)?;
+            }
+            canvas.clip(clip);
+        }
         Widget::Group { children, .. } => {
             for &child in children {
-                draw(runtime, canvas, child, depth + 1)?;
+                draw(runtime, canvas, child, clip, depth + 1)?;
             }
         }
     }
@@ -709,25 +1102,60 @@ pub(crate) fn view_at(
     Ok(Some(object))
 }
 
-/// `(x, y)`를 클릭한다. 그 자리의 가장 안쪽 뷰부터 부모 쪽으로 올라가며 클릭
-/// 처리기가 있는 첫 뷰의 `onClick`을 부른다. 처리한 뷰가 있었으면 `true`.
-/// 꺼 둔(`setEnabled(false)`) 뷰는 클릭을 받지 않는다.
-pub fn click(runtime: &mut Runtime, root: ObjRef, x: i32, y: i32) -> Result<bool> {
-    let mut current = view_at(runtime, root, x, y, 0)?;
-    while let Some(object) = current {
+/// `(x, y)`에 있는 뷰들을, 터치를 받아 볼 차례대로. 폰에서처럼 위에 놓인 뷰와 그 안쪽이
+/// 먼저이고, 그 뷰가 받지 않으면 아래에 깔린 형제, 그다음이 부모다.
+pub(crate) fn views_at(runtime: &Runtime, root: ObjRef, x: i32, y: i32) -> Result<Vec<ObjRef>> {
+    fn collect(
+        runtime: &Runtime,
+        object: ObjRef,
+        point: (i32, i32),
+        depth: usize,
+        found: &mut Vec<ObjRef>,
+    ) -> Result<()> {
+        if depth > MAX_DEPTH {
+            return Err(too_deep());
+        }
         let data = view(runtime, object)?;
+        if data.visibility != Visibility::Visible || !data.frame.contains(point.0, point.1) {
+            return Ok(());
+        }
+        if let Widget::Group { children, .. } = &data.widget {
+            for &child in children.iter().rev() {
+                collect(runtime, child, point, depth + 1, found)?;
+            }
+        }
+        found.push(object);
+        Ok(())
+    }
+    let mut found = Vec::new();
+    collect(runtime, root, (x, y), 0, &mut found)?;
+    Ok(found)
+}
+
+/// `(x, y)`를 클릭한다. 그 자리의 뷰들을 차례로([`views_at`]) 보며 클릭 처리기가 있는 첫
+/// 뷰의 `onClick`을 부른다. 처리한 뷰가 있었으면 `true`.
+/// 꺼 둔(`setEnabled(false)`) 뷰는 클릭을 받지 않고, 그 아래로 넘기지도 않는다.
+pub fn click(runtime: &mut Runtime, root: ObjRef, x: i32, y: i32) -> Result<bool> {
+    for object in views_at(runtime, root, x, y)? {
+        let data = view(runtime, object)?;
+        let (listener, name) = (data.on_click, data.click_method.clone());
+        if !data.clickable || (listener.is_none() && name.is_none()) {
+            continue;
+        }
         if !data.enabled {
             return Ok(false);
         }
-        if let Some(listener) = data.on_click {
+        if let Some(listener) = listener {
             let key = "onClick(Landroid/view/View;)V";
             runtime.call_virtual(listener, key, &[Value::from(object)])?;
             return Ok(true);
         }
-        current = match data.parent {
-            Parent::View(parent) => Some(parent),
-            Parent::None | Parent::Window => None,
-        };
+        // XML에 적어 둔 메서드 이름: 뷰를 만든 화면(Activity)의 메서드를 부른다.
+        if let (Some(name), Some(context)) = (name, data.context) {
+            let key = format!("{name}(Landroid/view/View;)V");
+            runtime.call_virtual(context, &key, &[Value::from(object)])?;
+            return Ok(true);
+        }
     }
     Ok(false)
 }

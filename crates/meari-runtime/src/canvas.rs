@@ -32,6 +32,19 @@ impl Rect {
     pub fn center(&self) -> (i32, i32) {
         (self.x + self.width / 2, self.y + self.height / 2)
     }
+
+    /// 두 사각형이 겹치는 곳. 겹치지 않으면 크기가 0이다.
+    pub fn intersect(&self, other: Rect) -> Rect {
+        let x = self.x.max(other.x);
+        let y = self.y.max(other.y);
+        let right = (self.x + self.width).min(other.x + other.width);
+        let bottom = (self.y + self.height).min(other.y + other.height);
+        Rect::new(x, y, (right - x).max(0), (bottom - y).max(0))
+    }
+
+    pub fn is_empty(&self) -> bool {
+        self.width <= 0 || self.height <= 0
+    }
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
@@ -62,6 +75,10 @@ pub trait Canvas {
     /// 아래에 있던 것이 보인다. 그림에 딸린 글자는 부르는 쪽이 따로 그린다.
     fn draw_image(&mut self, x: i32, y: i32, image: &Pixmap);
 
+    /// 그릴 수 있는 곳을 `rect` 안으로 좁힌다. `None`이면 다시 어디에나 그린다.
+    /// 좁힌 것은 겹쳐 쌓이지 않는다: 부를 때마다 그 사각형 하나로 바뀐다.
+    fn clip(&mut self, rect: Option<Rect>);
+
     /// `(x, y)`를 왼쪽 위로 해서 글자를 그린다.
     fn draw_text(&mut self, text: &str, x: i32, y: i32, font_px: i32, color: Color);
 }
@@ -77,6 +94,10 @@ pub enum DrawCommand {
         rect: Rect,
         color: Color,
         alpha: u8,
+    },
+    /// 그릴 수 있는 곳을 좁히거나(`Some`) 풀었다(`None`).
+    Clip {
+        rect: Option<Rect>,
     },
     /// 앱이 직접 그린 그림.
     Image {
@@ -137,6 +158,10 @@ impl Canvas for HeadlessCanvas {
     fn blend_rect(&mut self, rect: Rect, color: Color, alpha: u8) {
         self.commands
             .push(DrawCommand::BlendRect { rect, color, alpha });
+    }
+
+    fn clip(&mut self, rect: Option<Rect>) {
+        self.commands.push(DrawCommand::Clip { rect });
     }
 
     fn draw_image(&mut self, x: i32, y: i32, image: &Pixmap) {

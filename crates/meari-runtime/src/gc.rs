@@ -85,8 +85,27 @@ impl Runtime {
         for (intent, _) in &self.activity_requests {
             visit(*intent);
         }
-        if let Some((Some(view), _)) = self.touch {
-            visit(view);
+        if let Some(press) = &self.touch {
+            let crate::android::screens::Press {
+                target,
+                down_time: _,
+                start: _,
+                last_y: _,
+                scroller,
+                scrolling: _,
+                outside: _,
+            } = press;
+            target.iter().chain(scroller).for_each(|view| visit(*view));
+        }
+        for window in &self.dialogs {
+            let crate::android::screens::DialogWindow {
+                dialog,
+                view,
+                owner,
+            } = window;
+            visit(*dialog);
+            visit(*view);
+            owner.iter().for_each(|owner| visit(*owner));
         }
         self.threads.trace(&mut visit);
         roots

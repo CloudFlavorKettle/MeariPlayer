@@ -171,6 +171,83 @@ fn time_keys_and_screens_reach_the_app() {
     );
 }
 
+/// 설정 화면을 열어 휠로 밀고, 맨 아래 항목을 눌러 대화 상자를 띄웠다가 닫는다.
+/// 윈도우에서는 진짜 창이 휠·끌기 메시지를 받아 앱에 전하는 길을 거친다.
+#[test]
+fn dialogs_and_scrolling_work_through_the_window() {
+    let apk = concat!(
+        env!("CARGO_MANIFEST_DIR"),
+        "/../../tests/fixtures/settings.apk"
+    );
+    let data = std::env::temp_dir().join(format!("meari-cli-settings-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&data);
+    let output = Command::new(env!("CARGO_BIN_EXE_meari"))
+        .args([
+            "run",
+            apk,
+            "--click",
+            "240,335",
+            "--click",
+            "100,40",
+            "--wheel",
+            "100,100,20",
+            "--drag",
+            "100,100,100,200",
+            "--wheel",
+            "100,100,20",
+            "--click",
+            "100,330",
+            "--keydown",
+            "back",
+            "--keyup",
+            "back",
+        ])
+        .env("MEARI_DATA_DIR", &data)
+        .output()
+        .unwrap();
+    let text = String::from_utf8(output.stdout).unwrap();
+    let errors = String::from_utf8_lossy(&output.stderr);
+    assert!(output.status.success(), "{text}\n{errors}");
+    let screens = screens(&text);
+    assert_eq!(screens.len(), 9, "{text}");
+    let has = |screen: usize, wanted: &str| screens[screen].iter().any(|text| text == wanted);
+    // 설정 화면이 열리고, "소리"를 누르면 꺼진다.
+    assert!(has(1, "효과음을 낸다"), "{text}");
+    assert_eq!(
+        screens[1].iter().filter(|text| *text == "켜짐").count(),
+        1,
+        "{text}"
+    );
+    assert_eq!(
+        screens[2].iter().filter(|text| *text == "켜짐").count(),
+        0,
+        "{text}"
+    );
+    assert!(
+        text.contains("(100, 100)에서 휠 20칸 → 화면이 밀렸습니다."),
+        "{text}"
+    );
+    assert!(
+        text.contains("(100, 100)에서 (100, 200)까지 끌기 → 앱이 처리했습니다."),
+        "{text}"
+    );
+    // 끝까지 민 화면의 맨 아래 항목이 화면 XML로 만든 대화 상자를 띄운다.
+    assert!(!has(5, "메아리 설정 1.0"), "{text}");
+    assert!(has(6, "메아리 설정 1.0"), "{text}");
+    assert!(text.contains("비치는 사각형 (0, 0)"), "{text}");
+    // 뒤로 가기는 대화 상자만 닫는다.
+    assert!(!has(8, "메아리 설정 1.0"), "{text}");
+    assert!(has(8, "이 앱은"), "{text}");
+    // 바꾼 값이 저장됐다.
+    let saved = data.join("dev.meari.settings/shared_prefs/dev.meari.settings_preferences.xml");
+    let saved = std::fs::read_to_string(saved).unwrap();
+    assert!(
+        saved.contains("<boolean name=\"sound\" value=\"false\" />"),
+        "{saved}"
+    );
+    let _ = std::fs::remove_dir_all(&data);
+}
+
 /// `--memory`는 끝낼 때 앱의 객체 수와 쓰레기 수집 횟수를 알려 준다.
 #[test]
 fn memory_report_is_printed_on_request() {

@@ -22,6 +22,112 @@ pub enum Touch {
     Move = 2,
 }
 
+/// 누르고 있는 터치 (마우스 왼쪽 단추).
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct Press {
+    /// 터치를 직접 받는 뷰. 없으면 뗄 때 클릭이 된다.
+    pub target: Option<ObjRef>,
+    /// 누른 시각 (밀리초).
+    pub down_time: i64,
+    /// 누른 자리.
+    pub start: (i32, i32),
+    /// 마지막으로 본 세로 자리.
+    pub last_y: i32,
+    /// 누른 자리를 담고 있는 ScrollView. 끌면 이것이 밀린다.
+    pub scroller: Option<ObjRef>,
+    /// 끌어서 밀기 시작했다 (떼어도 클릭이 아니다).
+    pub scrolling: bool,
+    /// 대화 상자의 바깥을 눌렀다.
+    pub outside: bool,
+}
+
+/// 떠 있는 대화 상자 하나.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct DialogWindow {
+    /// `android.app.Dialog` 객체.
+    pub dialog: ObjRef,
+    /// 대화 상자의 내용 (뿌리 뷰).
+    pub view: ObjRef,
+    /// 띄울 때 맨 위에 있던 화면. 그 화면이 보일 때만 대화 상자도 보인다.
+    pub owner: Option<ObjRef>,
+}
+
+/// 이만큼 끌어야 밀기로 본다 (그보다 적게 움직이면 클릭이다).
+const SCROLL_SLOP: i32 = 8;
+
+/// 맨 위 화면이 띄운 대화 상자들의 뿌리 뷰. 나중에 띄운 것이 뒤에 온다.
+pub(crate) fn shown_dialogs(runtime: &Runtime) -> Vec<ObjRef> {
+    let owner = top(runtime);
+    runtime
+        .dialogs
+        .iter()
+        .filter(|window| window.owner == owner)
+        .map(|window| window.view)
+        .collect()
+}
+
+/// 입력을 받는 맨 위 대화 상자.
+fn top_dialog(runtime: &Runtime) -> Option<DialogWindow> {
+    let owner = top(runtime);
+    runtime
+        .dialogs
+        .iter()
+        .rev()
+        .find(|window| window.owner == owner)
+        .copied()
+}
+
+/// 대화 상자를 띄운다 (`Dialog.show`).
+fn show_dialog(runtime: &mut Runtime, dialog: ObjRef, view: ObjRef) -> Result<()> {
+    if runtime.dialogs.iter().any(|window| window.dialog == dialog) {
+        return Ok(());
+    }
+    super::attach(runtime, view, super::Parent::Window)?;
+    let owner = top(runtime);
+    runtime.dialogs.push(DialogWindow {
+        dialog,
+        view,
+        owner,
+    });
+    runtime.touch = None;
+    runtime.request_redraw();
+    Ok(())
+}
+
+/// 대화 상자를 내린다 (`Dialog.dismiss`). 떠 있지 않았으면 아무 일도 없다.
+fn hide_dialog(runtime: &mut Runtime, dialog: ObjRef) -> Result<()> {
+    let Some(index) = runtime.dialogs.iter().position(|w| w.dialog == dialog) else {
+        return Ok(());
+    };
+    let window = runtime.dialogs.remove(index);
+    super::view_mut(runtime, window.view)?.parent = super::Parent::None;
+    runtime.touch = None;
+    runtime.request_redraw();
+    Ok(())
+}
+
+/// `(x, y)`의 뷰에서 위로 올라가며 만나는 첫 ScrollView.
+fn scroller_at(runtime: &Runtime, root: ObjRef, x: i32, y: i32) -> Result<Option<ObjRef>> {
+    let mut current = ui::view_at(runtime, root, x, y, 0)?;
+    while let Some(object) = current {
+        let data = super::view(runtime, object)?;
+        if matches!(
+            data.widget,
+            super::Widget::Group {
+                kind: super::GroupKind::Scroll,
+                ..
+            }
+        ) {
+            return Ok(Some(object));
+        }
+        current = match data.parent {
+            super::Parent::View(parent) => Some(parent),
+            _ => None,
+        };
+    }
+    Ok(None)
+}
+
 fn activity_mut(runtime: &mut Runtime, object: ObjRef) -> Option<&mut super::ActivityData> {
     match &mut runtime.object_mut(object).native {
         Native::Activity(data) => Some(data),
@@ -90,6 +196,14 @@ pub(crate) fn settle(runtime: &mut Runtime) -> Result<()> {
 fn close_top(runtime: &mut Runtime, closing: ObjRef) -> Result<()> {
     runtime.call_virtual(closing, "onPause()V", &[])?;
     runtime.activities.pop();
+    // 닫히는 화면이 띄워 둔 대화 상자도 함께 사라진다.
+    let (gone, kept): (Vec<_>, Vec<_>) = std::mem::take(&mut runtime.dialogs)
+        .into_iter()
+        .partition(|window| window.owner == Some(closing));
+    runtime.dialogs = kept;
+    for window in gone {
+        super::view_mut(runtime, window.view)?.parent = super::Parent::None;
+    }
     runtime.set_focused_view(None);
     let (request, code, data) = {
         let data = activity(runtime, closing)?;
@@ -170,6 +284,123 @@ pub(crate) fn shut_down(runtime: &mut Runtime) -> Result<()> {
     Ok(())
 }
 
+/// 자바로 쓴 대화 상자·알림·설정 화면이 런타임에 부탁하는 것들 (`Host`의 네이티브).
+pub(crate) fn register_host(runtime: &mut Runtime) {
+    const HOST: &str = "Ldev/meari/android/Host;";
+    runtime.register_intrinsic(
+        HOST,
+        "showDialog",
+        "(Landroid/app/Dialog;Landroid/view/View;)V",
+        |runtime, args| {
+            if let (Some(dialog), Some(view)) = (reference(args, 0), reference(args, 1)) {
+                show_dialog(runtime, dialog, view)?;
+            }
+            Ok(None)
+        },
+    );
+    runtime.register_intrinsic(
+        HOST,
+        "hideDialog",
+        "(Landroid/app/Dialog;)V",
+        |runtime, args| {
+            if let Some(dialog) = reference(args, 0) {
+                hide_dialog(runtime, dialog)?;
+            }
+            Ok(None)
+        },
+    );
+    runtime.register_intrinsic(HOST, "toast", "(Ljava/lang/String;)V", |runtime, args| {
+        runtime.toast = reference(args, 0).and_then(|text| runtime.string_value(text));
+        runtime.request_redraw();
+        Ok(None)
+    });
+    runtime.register_intrinsic(HOST, "darkTheme", "()Z", |runtime, _| {
+        Ok(Some(Value::Int(runtime.dark_theme() as i32)))
+    });
+    runtime.register_intrinsic(
+        HOST,
+        "inflate",
+        "(Landroid/content/Context;I)Landroid/view/View;",
+        |runtime, args| {
+            let Some(context) = reference(args, 0) else {
+                return Err(runtime.throw(crate::java::NULL_POINTER_EXCEPTION, "context == null"));
+            };
+            let view = super::inflate::inflate(runtime, context, int(args, 1) as u32)?;
+            Ok(Some(view.into()))
+        },
+    );
+    runtime.register_intrinsic(
+        HOST,
+        "inflatePreferences",
+        "(Landroid/content/Context;ILandroid/preference/PreferenceGroup;)V",
+        |runtime, args| {
+            let (Some(context), Some(root)) = (reference(args, 0), reference(args, 2)) else {
+                return Err(runtime.throw(crate::java::NULL_POINTER_EXCEPTION, "context == null"));
+            };
+            super::inflate::inflate_preferences(runtime, context, int(args, 1) as u32, root)?;
+            Ok(None)
+        },
+    );
+    // 뷰가 부모에게 바라는 크기(-1: 부모만큼, -2: 내용만큼)와 남는 자리의 몫, 정렬.
+    runtime.register_intrinsic(
+        HOST,
+        "layout",
+        "(Landroid/view/View;IIFI)V",
+        |runtime, args| {
+            let Some(object) = reference(args, 0) else {
+                return Ok(None);
+            };
+            let dim = |value: i32| match value {
+                -1 => super::Dim::Match,
+                -2 => super::Dim::Wrap,
+                size => super::Dim::Exact(size.max(0)),
+            };
+            let (width, height) = (dim(int(args, 1)), dim(int(args, 2)));
+            let data = super::view_mut(runtime, object)?;
+            let mut layout = data
+                .layout
+                .unwrap_or(super::LayoutParams::new(width, height));
+            layout.width = width;
+            layout.height = height;
+            layout.weight = crate::native::float(args, 3);
+            layout.gravity = int(args, 4);
+            data.layout = Some(layout);
+            runtime.request_redraw();
+            Ok(None)
+        },
+    );
+    runtime.register_intrinsic(
+        HOST,
+        "attr",
+        "(Landroid/util/AttributeSet;Ljava/lang/String;)Ljava/lang/String;",
+        |runtime, args| {
+            let (Some(attributes), Some(name)) = (reference(args, 0), reference(args, 1)) else {
+                return Ok(Some(Value::NULL));
+            };
+            let name = runtime.string_value(name).unwrap_or_default();
+            match super::inflate::attribute_text(runtime, attributes, &name) {
+                Some(text) => Ok(Some(runtime.new_string(&text)?.into())),
+                None => Ok(Some(Value::NULL)),
+            }
+        },
+    );
+    runtime.register_intrinsic(
+        HOST,
+        "attrArray",
+        "(Landroid/util/AttributeSet;Ljava/lang/String;)[Ljava/lang/String;",
+        |runtime, args| {
+            let (Some(attributes), Some(name)) = (reference(args, 0), reference(args, 1)) else {
+                return Ok(Some(Value::NULL));
+            };
+            let name = runtime.string_value(name).unwrap_or_default();
+            match super::inflate::attribute_texts(runtime, attributes, &name) {
+                Some(texts) => Ok(Some(super::string_array(runtime, &texts)?.into())),
+                None => Ok(Some(Value::NULL)),
+            }
+        },
+    );
+}
+
 // ---- 입력 ----
 
 fn motion_event(
@@ -231,9 +462,9 @@ fn deliver(
     )?))
 }
 
-/// 누르기 시작한 터치를 받을 뷰를 찾는다. `(x, y)`의 가장 안쪽 뷰부터 부모 쪽으로
-/// 올라가며, 터치를 직접 다루는 뷰가 처리했다고 하면 그 뷰다. 클릭 처리기가 있는 뷰를
-/// 먼저 만나면 터치를 받는 뷰는 없다 (뗄 때 클릭이 된다).
+/// 누르기 시작한 터치를 받을 뷰를 찾는다. `(x, y)`의 뷰들을 차례로([`ui::views_at`]) 보며,
+/// 터치를 직접 다루는 뷰가 처리했다고 하면 그 뷰다. 클릭 처리기가 있는 뷰를 먼저 만나면
+/// 터치를 받는 뷰는 없다 (뗄 때 클릭이 된다).
 fn find_touch_target(
     runtime: &mut Runtime,
     root: ObjRef,
@@ -241,27 +472,24 @@ fn find_touch_target(
     y: i32,
     down_time: i64,
 ) -> Result<Option<ObjRef>> {
-    let mut current = ui::view_at(runtime, root, x, y, 0)?;
-    while let Some(object) = current {
+    for object in ui::views_at(runtime, root, x, y)? {
         let data = super::view(runtime, object)?;
+        let (handles, clickable) = (
+            data.on_touch.is_some() || data.touch_hook,
+            data.clickable && (data.on_click.is_some() || data.click_method.is_some()),
+        );
+        if !handles && !clickable {
+            continue;
+        }
         if !data.enabled {
             return Ok(None);
         }
-        let (handles, clickable, parent) = (
-            data.on_touch.is_some() || data.touch_hook,
-            data.on_click.is_some(),
-            data.parent,
-        );
         if handles && deliver(runtime, object, Touch::Down, x, y, down_time)? {
             return Ok(Some(object));
         }
         if clickable {
             return Ok(None);
         }
-        current = match parent {
-            super::Parent::View(parent) => Some(parent),
-            _ => None,
-        };
     }
     Ok(None)
 }
@@ -274,37 +502,108 @@ pub(crate) fn touch(runtime: &mut Runtime, action: Touch, x: i32, y: i32) -> Res
     let Some(current) = top(runtime) else {
         return Ok(false);
     };
-    let Some(root) = activity(runtime, current)?.content else {
-        return Ok(false);
+    // 대화 상자가 떠 있으면 맨 위 대화 상자만 입력을 받는다.
+    let dialog = top_dialog(runtime);
+    let root = match dialog {
+        Some(window) => window.view,
+        None => match activity(runtime, current)?.content {
+            Some(root) => root,
+            None => return Ok(false),
+        },
     };
     let handled = match action {
         Touch::Down => {
             let down_time = now_millis(runtime);
-            let target = find_touch_target(runtime, root, x, y, down_time)?;
-            runtime.touch = Some((target, down_time));
-            target.is_some()
+            let outside = dialog.is_some() && !super::view(runtime, root)?.frame.contains(x, y);
+            let target = match outside {
+                true => None,
+                false => find_touch_target(runtime, root, x, y, down_time)?,
+            };
+            let scroller = match target {
+                None => scroller_at(runtime, root, x, y)?,
+                Some(_) => None,
+            };
+            runtime.touch = Some(Press {
+                target,
+                down_time,
+                start: (x, y),
+                last_y: y,
+                scroller,
+                scrolling: false,
+                outside,
+            });
+            target.is_some() || outside
         }
         Touch::Move | Touch::Up => {
-            let Some((target, down_time)) = runtime.touch else {
+            let Some(mut press) = runtime.touch else {
                 return Ok(false);
             };
             if action == Touch::Up {
                 runtime.touch = None;
             }
-            match target {
+            match (press.target, press.scroller) {
                 // 받던 뷰가 그사이 화면에서 떨어졌으면 보내지 않는다.
-                Some(target) if ui::is_under(runtime, target, root)? => {
-                    deliver(runtime, target, action, x, y, down_time)?;
+                (Some(target), _) if ui::is_under(runtime, target, root)? => {
+                    deliver(runtime, target, action, x, y, press.down_time)?;
                     true
                 }
-                Some(_) => false,
-                None if action == Touch::Up => ui::click(runtime, root, x, y)?,
-                None => false,
+                (Some(_), _) => false,
+                // 끌면 ScrollView의 내용이 손가락을 따라간다.
+                (None, Some(scroller))
+                    if press.scrolling || (y - press.start.1).abs() > SCROLL_SLOP =>
+                {
+                    let moved = y - press.last_y;
+                    press.scrolling = true;
+                    press.last_y = y;
+                    if action == Touch::Move {
+                        runtime.touch = Some(press);
+                    }
+                    if ui::is_under(runtime, scroller, root)? {
+                        let data = super::view_mut(runtime, scroller)?;
+                        data.scroll = (data.scroll - moved).max(0);
+                        runtime.request_redraw();
+                    }
+                    true
+                }
+                (None, _) if action == Touch::Up && press.outside => {
+                    // 바깥을 눌렀다 뗐다: 대화 상자가 스스로 닫을지 정한다.
+                    match dialog {
+                        Some(window) if !super::view(runtime, root)?.frame.contains(x, y) => {
+                            runtime.call_virtual(window.dialog, "touchedOutside()V", &[])?;
+                            true
+                        }
+                        _ => false,
+                    }
+                }
+                (None, _) if action == Touch::Up => ui::click(runtime, root, x, y)?,
+                (None, _) => false,
             }
         }
     };
     settle(runtime)?;
     Ok(handled)
+}
+
+/// 마우스 휠을 굴렸다: `(x, y)` 아래의 ScrollView를 `amount` 픽셀만큼 민다 (양수면 아래쪽
+/// 내용이 올라온다). 밀 것이 있었으면 `true`.
+pub(crate) fn wheel(runtime: &mut Runtime, x: i32, y: i32, amount: i32) -> Result<bool> {
+    let Some(current) = top(runtime) else {
+        return Ok(false);
+    };
+    let root = match top_dialog(runtime) {
+        Some(window) => window.view,
+        None => match activity(runtime, current)?.content {
+            Some(root) => root,
+            None => return Ok(false),
+        },
+    };
+    let Some(scroller) = scroller_at(runtime, root, x, y)? else {
+        return Ok(false);
+    };
+    let data = super::view_mut(runtime, scroller)?;
+    data.scroll = (data.scroll + amount).max(0);
+    runtime.request_redraw();
+    Ok(true)
 }
 
 /// 키 하나를 누르거나(`down`) 뗀 것을 전한다. `code`는 안드로이드의 키 번호
@@ -341,13 +640,18 @@ pub(crate) fn key(runtime: &mut Runtime, down: bool, code: i32, repeat: i32) -> 
     };
     let args = [Value::Int(code), event.into()];
     let mut handled = false;
-    if let Some(root) = activity(runtime, current)?.content {
+    // 대화 상자가 떠 있으면 키도 대화 상자가 받는다 (안의 뷰가 먼저, 다음이 대화 상자).
+    let (root, owner) = match top_dialog(runtime) {
+        Some(window) => (Some(window.view), window.dialog),
+        None => (activity(runtime, current)?.content, current),
+    };
+    if let Some(root) = root {
         if let Some(target) = ui::key_target(runtime, root, runtime.focused_view())? {
             handled = truthy(runtime.call_virtual(target, method, &args)?);
         }
     }
     if !handled {
-        handled = truthy(runtime.call_virtual(current, method, &args)?);
+        handled = truthy(runtime.call_virtual(owner, method, &args)?);
     }
     settle(runtime)?;
     Ok(handled)
@@ -450,5 +754,59 @@ pub(crate) fn activity_methods(class: NativeClass) -> NativeClass {
         })
         .method("onBackPressed", "()V", |runtime, args| {
             runtime.call_virtual(this(args), "finish()V", &[])
+        })
+        // 번호로 부르는 대화 상자: 처음에 onCreateDialog로 만들어 두고 다시 쓴다.
+        .method("showDialog", "(I)V", |runtime, args| {
+            let (object, id) = (this(args), int(args, 1));
+            let known = activity(runtime, object)?
+                .dialogs
+                .iter()
+                .find(|(other, _)| *other == id)
+                .map(|(_, dialog)| *dialog);
+            let dialog = match known {
+                Some(dialog) => dialog,
+                None => {
+                    let key = "onCreateDialog(I)Landroid/app/Dialog;";
+                    let made = runtime.call_virtual(object, key, &[Value::Int(id)])?;
+                    let Some(Value::Ref(Some(dialog))) = made else {
+                        return Ok(None);
+                    };
+                    if let Some(data) = activity_mut(runtime, object) {
+                        data.dialogs.push((id, dialog));
+                    }
+                    dialog
+                }
+            };
+            runtime.call_virtual(
+                object,
+                "onPrepareDialog(ILandroid/app/Dialog;)V",
+                &[Value::Int(id), dialog.into()],
+            )?;
+            runtime.call_virtual(dialog, "show()V", &[])
+        })
+        .method("onCreateDialog", "(I)Landroid/app/Dialog;", |_, _| {
+            Ok(Some(Value::NULL))
+        })
+        .method("onPrepareDialog", "(ILandroid/app/Dialog;)V", |_, _| {
+            Ok(None)
+        })
+        .method("dismissDialog", "(I)V", |runtime, args| {
+            let id = int(args, 1);
+            let dialogs = activity(runtime, this(args))?.dialogs.clone();
+            match dialogs.iter().find(|(other, _)| *other == id) {
+                Some((_, dialog)) => runtime.call_virtual(*dialog, "dismiss()V", &[]),
+                None => Ok(None),
+            }
+        })
+        .method("removeDialog", "(I)V", |runtime, args| {
+            let id = int(args, 1);
+            let dialogs = activity(runtime, this(args))?.dialogs.clone();
+            if let Some(data) = activity_mut(runtime, this(args)) {
+                data.dialogs.retain(|(other, _)| *other != id);
+            }
+            match dialogs.iter().find(|(other, _)| *other == id) {
+                Some((_, dialog)) => runtime.call_virtual(*dialog, "dismiss()V", &[]),
+                None => Ok(None),
+            }
         })
 }

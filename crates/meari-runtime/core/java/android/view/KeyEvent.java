@@ -107,6 +107,34 @@ public class KeyEvent {
         return 0;
     }
 
+    /** 이 키가 찍는 글자. 글자를 찍지 않는 키면 0. Shift 같은 보조 키는 아직 보지 않는다. */
+    public int getUnicodeChar() {
+        if (code >= KEYCODE_0 && code <= KEYCODE_9) {
+            return '0' + (code - KEYCODE_0);
+        }
+        if (code >= KEYCODE_A && code <= 54) {
+            return 'a' + (code - KEYCODE_A);
+        }
+        // 숫자판의 0~9.
+        if (code >= 144 && code <= 153) {
+            return '0' + (code - 144);
+        }
+        switch (code) {
+            case KEYCODE_COMMA:
+                return ',';
+            case KEYCODE_PERIOD:
+            case 158:
+                return '.';
+            case KEYCODE_SPACE:
+                return ' ';
+            case 69:
+            case 156:
+                return '-';
+            default:
+                return 0;
+        }
+    }
+
     public final boolean isShiftPressed() {
         return false;
     }

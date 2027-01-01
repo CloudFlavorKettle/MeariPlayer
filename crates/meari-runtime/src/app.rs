@@ -202,13 +202,12 @@ impl App {
         self.runtime.take_redraw_request();
         self.runtime.set_window_size(width, height);
         match self.content()? {
-            Some(root) => ui::render(&mut self.runtime, root, canvas, width, height),
+            Some(root) => ui::render(&mut self.runtime, root, canvas, width, height)?,
             // setContentView를 부르지 않은 앱은 빈 화면이다.
-            None => {
-                canvas.fill_rect(Rect::new(0, 0, width, height), Color::WHITE);
-                Ok(())
-            }
+            None => canvas.fill_rect(Rect::new(0, 0, width, height), Color::WHITE),
         }
+        // 대화 상자와 잠깐 뜨는 알림은 화면 위에 덧그린다.
+        ui::render_overlays(&mut self.runtime, canvas, width, height)
     }
 
     /// 마지막으로 그린 화면의 `(x, y)`를 클릭한다 (눌렀다 뗀다). 앱이 처리했으면 `true`.
@@ -224,6 +223,12 @@ impl App {
         let handled = screens::touch(&mut self.runtime, action, x, y);
         self.runtime.collect_garbage_if_due();
         handled
+    }
+
+    /// 마우스 휠을 굴린 것을 전한다. `(x, y)` 아래에 밀 수 있는 것(ScrollView)이 있으면
+    /// `amount` 픽셀만큼 밀고 `true`.
+    pub fn wheel(&mut self, x: i32, y: i32, amount: i32) -> Result<bool> {
+        screens::wheel(&mut self.runtime, x, y, amount)
     }
 
     /// 키를 누르거나(`down`) 뗀 것을 앱에 전한다. `code`는 안드로이드의 키 번호

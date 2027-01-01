@@ -1,0 +1,59 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- 서로에게 맞춰 놓기(RelativeLayout)와, 눌렸을 때 부를 메서드를 XML에 적기(onClick). -->
+<RelativeLayout xmlns:android="http://schemas.android.com/apk/res/android"
+    android:layout_width="match_parent"
+    android:layout_height="match_parent">
+    <Button
+        android:id="@+id/ask"
+        android:text="묻기"
+        android:onClick="ask"
+        android:layout_width="wrap_content"
+        android:layout_height="wrap_content"
+        android:layout_alignParentLeft="true"
+        android:layout_alignParentTop="true" />
+    <Button
+        android:id="@+id/pick"
+        android:text="고르기"
+        android:onClick="pick"
+        android:layout_width="wrap_content"
+        android:layout_height="wrap_content"
+        android:layout_toRightOf="@id/ask"
+        android:layout_alignTop="@id/ask" />
+    <Button
+        android:id="@+id/toast"
+        android:text="알림"
+        android:onClick="toast"
+        android:layout_width="wrap_content"
+        android:layout_height="wrap_content"
+        android:layout_alignParentRight="true"
+        android:layout_alignParentTop="true" />
+    <TextView
+        android:id="@+id/status"
+        android:text="대기"
+        android:textSize="24sp"
+        android:layout_width="wrap_content"
+        android:layout_height="wrap_content"
+        android:layout_centerInParent="true" />
+    <View
+        android:id="@+id/line"
+        android:background="@color/line"
+        android:layout_width="0dp"
+        android:layout_height="3dp"
+        android:layout_below="@id/status"
+        android:layout_alignLeft="@id/status"
+        android:layout_alignRight="@id/status" />
+    <Button
+        android:id="@+id/settings"
+        android:text="설정"
+        android:onClick="openSettings"
+        android:layout_width="wrap_content"
+        android:layout_height="wrap_content"
+        android:layout_alignParentBottom="true"
+        android:layout_centerHorizontal="true" />
+    <TextView
+        android:id="@+id/values"
+        android:layout_width="wrap_content"
+        android:layout_height="wrap_content"
+        android:layout_above="@id/settings"
+        android:layout_centerHorizontal="true" />
+</RelativeLayout>

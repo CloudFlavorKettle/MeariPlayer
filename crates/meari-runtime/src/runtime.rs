@@ -94,8 +94,12 @@ pub struct Runtime {
     pub(crate) activities: Vec<ObjRef>,
     /// 앱이 열어 달라고 한 화면들: (Intent, 요청 번호. 결과를 바라지 않으면 음수).
     pub(crate) activity_requests: Vec<(ObjRef, i32)>,
-    /// 누르고 있는 터치: (받는 뷰, 누른 시각).
-    pub(crate) touch: Option<(Option<ObjRef>, i64)>,
+    /// 누르고 있는 터치.
+    pub(crate) touch: Option<crate::android::screens::Press>,
+    /// 떠 있는 대화 상자들. 마지막이 맨 위다.
+    pub(crate) dialogs: Vec<crate::android::screens::DialogWindow>,
+    /// 잠깐 뜨는 알림(Toast)의 글자.
+    pub(crate) toast: Option<String>,
     /// 마지막으로 키를 누른 시각.
     pub(crate) key_down_time: i64,
     /// 자바 스레드들과 시계, main의 할 일 줄.
@@ -196,6 +200,8 @@ impl Runtime {
             activities: Vec::new(),
             activity_requests: Vec::new(),
             touch: None,
+            dialogs: Vec::new(),
+            toast: None,
             key_down_time: 0,
             threads: crate::threads::Threads::new(),
         };

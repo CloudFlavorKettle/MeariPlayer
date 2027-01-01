@@ -1,11 +1,11 @@
-//! 뷰 클래스들: View, ViewGroup, LinearLayout, FrameLayout, TableLayout, TableRow,
-//! TextView, Button.
+//! 뷰 클래스들: View, ViewGroup, LinearLayout, FrameLayout, RelativeLayout, ScrollView,
+//! TableLayout, TableRow, TextView, Button.
 
 use super::inflate;
 use super::{
     attach, view, view_mut, Dim, GroupKind, LayoutParams, Parent, ViewData, Visibility, Widget,
-    ATTRIBUTE_SET, BUTTON, FRAME_LAYOUT, LINEAR_LAYOUT, ON_CLICK_LISTENER, TABLE_LAYOUT, TABLE_ROW,
-    TEXT_VIEW, VIEW, VIEW_GROUP,
+    ATTRIBUTE_SET, BUTTON, FRAME_LAYOUT, LINEAR_LAYOUT, ON_CLICK_LISTENER, RELATIVE_LAYOUT,
+    SCROLL_VIEW, TABLE_LAYOUT, TABLE_ROW, TEXT_VIEW, VIEW, VIEW_GROUP,
 };
 use crate::java::{NULL_POINTER_EXCEPTION, OBJECT};
 use crate::native::{float, int, reference, this};
@@ -71,6 +71,29 @@ pub(crate) fn add_child(runtime: &mut Runtime, parent: ObjRef, child: ObjRef) ->
         children.push(child);
     }
     runtime.request_redraw();
+    Ok(())
+}
+
+/// 자식을 담는 뷰의 자식들. 자식을 담지 않는 뷰면 비어 있다.
+fn children_of(runtime: &Runtime, parent: ObjRef) -> Result<Vec<ObjRef>> {
+    Ok(match &view(runtime, parent)?.widget {
+        Widget::Group { children, .. } => children.clone(),
+        _ => Vec::new(),
+    })
+}
+
+/// 자식 뷰를 부모에서 뗀다. 그 부모의 자식이 아니면 아무 일도 없다.
+fn remove_child(runtime: &mut Runtime, parent: ObjRef, child: ObjRef) -> Result<()> {
+    let mut removed = false;
+    if let Widget::Group { children, .. } = &mut view_mut(runtime, parent)?.widget {
+        let before = children.len();
+        children.retain(|other| *other != child);
+        removed = children.len() != before;
+    }
+    if removed {
+        view_mut(runtime, child)?.parent = Parent::None;
+        runtime.request_redraw();
+    }
     Ok(())
 }
 
@@ -277,6 +300,60 @@ pub(crate) fn register(runtime: &mut Runtime) -> Result<()> {
                     Ok(None)
                 },
             )
+            .method(
+                "setClickable",
+                "(Z)V",
+                change(|data, args| data.clickable = int(args, 1) != 0),
+            )
+            .method("isClickable", "()Z", |runtime, args| {
+                let data = view(runtime, this(args))?;
+                let handler = data.on_click.is_some() || data.click_method.is_some();
+                Ok(Some(Value::Int((data.clickable && handler) as i32)))
+            })
+            // 눌린 것처럼 클릭 처리기를 부른다. 처리기가 있었으면 참.
+            .method("performClick", "()Z", |runtime, args| {
+                let object = this(args);
+                let data = view(runtime, object)?;
+                let (listener, name, context) =
+                    (data.on_click, data.click_method.clone(), data.context);
+                if let Some(listener) = listener {
+                    let key = "onClick(Landroid/view/View;)V";
+                    runtime.call_virtual(listener, key, &[object.into()])?;
+                    return Ok(Some(Value::Int(1)));
+                }
+                if let (Some(name), Some(context)) = (name, context) {
+                    let key = format!("{name}(Landroid/view/View;)V");
+                    runtime.call_virtual(context, &key, &[object.into()])?;
+                    return Ok(Some(Value::Int(1)));
+                }
+                Ok(Some(Value::Int(0)))
+            })
+            // 진동으로 알려 주는 것: 이 컴퓨터에는 진동이 없다. 안 했다고 대답한다.
+            .method("performHapticFeedback", "(I)Z", |_, _| {
+                Ok(Some(Value::Int(0)))
+            })
+            .method("performHapticFeedback", "(II)Z", |_, _| {
+                Ok(Some(Value::Int(0)))
+            })
+            .method("setHapticFeedbackEnabled", "(Z)V", |_, _| Ok(None))
+            // 화면이 꺼지지 않게 해 달라는 부탁: 창은 스스로 꺼지지 않는다.
+            .method("setKeepScreenOn", "(Z)V", |_, _| Ok(None))
+            .method("setBackgroundResource", "(I)V", |runtime, args| {
+                let id = int(args, 1);
+                let background = match id {
+                    0 => None,
+                    _ => match super::resource(runtime, id)? {
+                        meari_apk::ResValue::Color(color) => Some(color),
+                        _ => {
+                            runtime.notice("View.setBackgroundResource (그림 바탕은 아직 없음)");
+                            None
+                        }
+                    },
+                };
+                view_mut(runtime, this(args))?.background = background;
+                runtime.request_redraw();
+                Ok(None)
+            })
             // 화면 XML을 다 읽은 뒤 불린다. 앱이 재정의해서 쓴다.
             .method("onFinishInflate", "()V", |_, _| Ok(None))
             // 아래 셋도 앱이 재정의해서 쓴다. 뷰 자체는 할 일이 없다.
@@ -285,17 +362,39 @@ pub(crate) fn register(runtime: &mut Runtime) -> Result<()> {
             .method("onMeasure", "(II)V", |_, _| Ok(None)),
     )?;
 
-    runtime.define_class(NativeClass::new(VIEW_GROUP, Some(VIEW)).method(
-        "addView",
-        "(Landroid/view/View;)V",
-        |runtime, args| {
-            let Some(child) = reference(args, 1) else {
-                return Err(runtime.throw(NULL_POINTER_EXCEPTION, "addView(null)"));
-            };
-            add_child(runtime, this(args), child)?;
-            Ok(None)
-        },
-    ))?;
+    runtime.define_class(
+        NativeClass::new(VIEW_GROUP, Some(VIEW))
+            .method("addView", "(Landroid/view/View;)V", |runtime, args| {
+                let Some(child) = reference(args, 1) else {
+                    return Err(runtime.throw(NULL_POINTER_EXCEPTION, "addView(null)"));
+                };
+                add_child(runtime, this(args), child)?;
+                Ok(None)
+            })
+            .method("removeAllViews", "()V", |runtime, args| {
+                for child in children_of(runtime, this(args))? {
+                    remove_child(runtime, this(args), child)?;
+                }
+                Ok(None)
+            })
+            .method("removeView", "(Landroid/view/View;)V", |runtime, args| {
+                if let Some(child) = reference(args, 1) {
+                    remove_child(runtime, this(args), child)?;
+                }
+                Ok(None)
+            })
+            .method("getChildCount", "()I", |runtime, args| {
+                let count = children_of(runtime, this(args))?.len();
+                Ok(Some(Value::Int(count as i32)))
+            })
+            .method("getChildAt", "(I)Landroid/view/View;", |runtime, args| {
+                let children = children_of(runtime, this(args))?;
+                let child = usize::try_from(int(args, 1))
+                    .ok()
+                    .and_then(|index| children.get(index).copied());
+                Ok(Some(Value::Ref(child)))
+            }),
+    )?;
     let set_group_gravity = change(|data, args| {
         if let Widget::Group { gravity, .. } = &mut data.widget {
             *gravity = int(args, 1);
@@ -323,6 +422,28 @@ pub(crate) fn register(runtime: &mut Runtime) -> Result<()> {
         NativeClass::new(FRAME_LAYOUT, Some(VIEW_GROUP)),
         || Widget::group(GroupKind::Frame),
     ))?;
+    runtime.define_class(with_constructors(
+        NativeClass::new(RELATIVE_LAYOUT, Some(VIEW_GROUP)),
+        || Widget::group(GroupKind::Relative),
+    ))?;
+    runtime.define_class(
+        with_constructors(NativeClass::new(SCROLL_VIEW, Some(FRAME_LAYOUT)), || {
+            Widget::group(GroupKind::Scroll)
+        })
+        .method("getScrollY", "()I", |runtime, args| {
+            Ok(Some(Value::Int(view(runtime, this(args))?.scroll)))
+        })
+        .method(
+            "scrollTo",
+            "(II)V",
+            change(|data, args| data.scroll = int(args, 2).max(0)),
+        )
+        .method(
+            "scrollBy",
+            "(II)V",
+            change(|data, args| data.scroll = (data.scroll + int(args, 2)).max(0)),
+        ),
+    )?;
     // 표는 세로로 쌓인 줄들이고, 줄은 가로로 놓인 칸들이다. 줄끼리 칸의 너비를
     // 맞추는 일은 아직 하지 않는다.
     runtime.define_class(with_constructors(
@@ -407,6 +528,8 @@ pub(crate) fn default_layout(kind: GroupKind) -> LayoutParams {
         GroupKind::Linear { vertical: true } => LayoutParams::new(Dim::Match, Dim::Wrap),
         GroupKind::Linear { vertical: false } => LayoutParams::new(Dim::Wrap, Dim::Wrap),
         GroupKind::Frame => LayoutParams::new(Dim::Match, Dim::Match),
+        GroupKind::Relative => LayoutParams::new(Dim::Wrap, Dim::Wrap),
+        GroupKind::Scroll => LayoutParams::new(Dim::Match, Dim::Wrap),
     }
 }
 

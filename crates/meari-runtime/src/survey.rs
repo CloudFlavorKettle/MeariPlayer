@@ -105,6 +105,22 @@ impl Surveyor<'_> {
         }
     }
 
+    /// 이 클래스가 물려받는 첫 바깥(앱의 것이 아닌) 클래스의 이름표.
+    fn first_outside(&self, class: ClassId, own: &std::collections::HashSet<String>) -> String {
+        let mut current = class;
+        for _ in 0..64 {
+            let info = self.runtime.class(current);
+            if !own.contains(&info.descriptor) {
+                break;
+            }
+            match info.superclass {
+                Some(parent) => current = parent,
+                None => break,
+            }
+        }
+        self.runtime.class(current).descriptor.clone()
+    }
+
     fn has_field(&self, class: ClassId, key: &str) -> bool {
         self.runtime.find_field(class, key).is_some()
             || self.runtime.find_static_field(class, key).is_some()
@@ -242,8 +258,8 @@ pub(crate) fn survey(runtime: &mut Runtime, dexes: Vec<LoadedDex>) -> crate::Res
             let Some(descriptor) = class_part(class) else {
                 continue;
             };
-            // 배열의 메서드(clone 등)와 앱 자신의 클래스는 보지 않는다.
-            if class.starts_with('[') || own.contains(descriptor) {
+            // 배열의 메서드(clone 등)는 보지 않는다.
+            if class.starts_with('[') {
                 continue;
             }
             let display = if is_method {
@@ -251,6 +267,29 @@ pub(crate) fn survey(runtime: &mut Runtime, dexes: Vec<LoadedDex>) -> crate::Res
             } else {
                 field_display(key)
             };
+            // 앱 자신의 클래스를 거쳐 부른 것: 앱에 없으면 물려받은 것이어야 한다
+            // (`this.showDialog(…)` 같은 것). 그것이 메아리에 없으면, 앱의 클래스가 물려받는
+            // 첫 바깥 클래스의 것으로 적는다.
+            if own.contains(descriptor) {
+                let Ok(id) = surveyor.class(descriptor) else {
+                    continue;
+                };
+                let found = if is_method {
+                    surveyor.has_method(id, key)
+                } else {
+                    surveyor.has_field(id, key)
+                };
+                if !found {
+                    let outside = surveyor.first_outside(id, &own);
+                    outside_members.insert((outside.clone(), key.clone()));
+                    survey
+                        .missing_members
+                        .entry(binary_name(&outside))
+                        .or_default()
+                        .insert(display);
+                }
+                continue;
+            }
             outside_members.insert((descriptor.to_string(), key.clone()));
             outside_classes.insert(descriptor.to_string());
             match surveyor.class(descriptor) {

@@ -18,15 +18,17 @@ use meari_runtime::{App, Touch};
 use crate::input::android_key;
 use crate::journal::Journal;
 use crate::manager::library::Library;
-use windows_sys::Win32::Foundation::{GetLastError, HWND, LPARAM, LRESULT, RECT, SIZE, WPARAM};
+use windows_sys::Win32::Foundation::{
+    GetLastError, HWND, LPARAM, LRESULT, POINT, RECT, SIZE, WPARAM,
+};
 use windows_sys::Win32::Graphics::Gdi::{
-    AlphaBlend, BeginPaint, BitBlt, CreateCompatibleBitmap, CreateCompatibleDC, CreateDIBSection,
-    CreateFontW, CreateSolidBrush, DeleteDC, DeleteObject, EndPaint, FillRect,
-    GetTextExtentPoint32W, InvalidateRect, RedrawWindow, SelectObject, SetBkMode, SetPixel,
-    SetTextColor, TextOutW, AC_SRC_ALPHA, AC_SRC_OVER, BITMAPINFO, BITMAPINFOHEADER, BI_RGB,
-    BLENDFUNCTION, CLEARTYPE_QUALITY, CLIP_DEFAULT_PRECIS, DEFAULT_CHARSET, DEFAULT_PITCH,
-    DIB_RGB_COLORS, FW_NORMAL, HDC, HFONT, HGDIOBJ, OUT_DEFAULT_PRECIS, PAINTSTRUCT,
-    RDW_INVALIDATE, RDW_UPDATENOW, SRCCOPY, TRANSPARENT,
+    AlphaBlend, BeginPaint, BitBlt, ClientToScreen, CreateCompatibleBitmap, CreateCompatibleDC,
+    CreateDIBSection, CreateFontW, CreateSolidBrush, DeleteDC, DeleteObject, EndPaint, FillRect,
+    GetTextExtentPoint32W, IntersectClipRect, InvalidateRect, RedrawWindow, ScreenToClient,
+    SelectClipRgn, SelectObject, SetBkMode, SetPixel, SetTextColor, TextOutW, AC_SRC_ALPHA,
+    AC_SRC_OVER, BITMAPINFO, BITMAPINFOHEADER, BI_RGB, BLENDFUNCTION, CLEARTYPE_QUALITY,
+    CLIP_DEFAULT_PRECIS, DEFAULT_CHARSET, DEFAULT_PITCH, DIB_RGB_COLORS, FW_NORMAL, HDC, HFONT,
+    HGDIOBJ, OUT_DEFAULT_PRECIS, PAINTSTRUCT, RDW_INVALIDATE, RDW_UPDATENOW, SRCCOPY, TRANSPARENT,
 };
 use windows_sys::Win32::Media::{timeBeginPeriod, timeEndPeriod};
 use windows_sys::Win32::System::LibraryLoader::GetModuleHandleW;
@@ -38,8 +40,9 @@ use windows_sys::Win32::UI::WindowsAndMessaging::{
     MsgWaitForMultipleObjects, PeekMessageW, PostQuitMessage, RegisterClassW, SendMessageW,
     SetWindowLongPtrW, ShowWindow, TranslateMessage, CREATESTRUCTW, CS_HREDRAW, CS_VREDRAW,
     CW_USEDEFAULT, GWLP_USERDATA, IDC_ARROW, MB_ICONERROR, MB_OK, MSG, PM_REMOVE, QS_ALLINPUT,
-    SW_SHOW, WM_DESTROY, WM_ERASEBKGND, WM_KEYDOWN, WM_KEYUP, WM_LBUTTONDOWN, WM_LBUTTONUP,
-    WM_MOUSEMOVE, WM_NCCREATE, WM_PAINT, WM_QUIT, WNDCLASSW, WS_OVERLAPPEDWINDOW,
+    SW_SHOW, WHEEL_DELTA, WM_DESTROY, WM_ERASEBKGND, WM_KEYDOWN, WM_KEYUP, WM_LBUTTONDOWN,
+    WM_LBUTTONUP, WM_MOUSEMOVE, WM_MOUSEWHEEL, WM_NCCREATE, WM_PAINT, WM_QUIT, WNDCLASSW,
+    WS_OVERLAPPEDWINDOW,
 };
 
 /// 한글이 들어 있는 윈도우 기본 글꼴. 없으면 윈도우가 다른 글꼴로 대신한다.
@@ -125,6 +128,8 @@ struct State {
     commands: Vec<DrawCommand>,
     /// 마지막 클릭을 앱이 처리했는가.
     last_click: Option<bool>,
+    /// 마지막 휠 굴림으로 밀린 것이 있었는가.
+    last_wheel: Option<bool>,
     /// 지금 누르고 있는 마우스를 누를 때 앱이 처리했는가.
     press_handled: bool,
     /// 마지막 키 입력을 앱이 처리했는가.
@@ -155,6 +160,7 @@ impl Window {
             app,
             commands: Vec::new(),
             last_click: None,
+            last_wheel: None,
             press_handled: false,
             last_key: None,
             error: None,
@@ -275,6 +281,48 @@ impl Window {
         }
         self.check_error()?;
         let handled = self.state.borrow_mut().last_click.take().unwrap_or(false);
+        self.paint_now()?;
+        Ok(handled)
+    }
+
+    /// 창의 `from`을 누른 채 `to`까지 끌고 가서 뗀 것과 같은 메시지를 보내고 화면을 다시
+    /// 그린다. 앱이 처리했으면 `true`.
+    pub fn drag(&mut self, from: (i32, i32), to: (i32, i32)) -> Result<bool, String> {
+        let position = |(x, y): (i32, i32)| ((y as u16 as LPARAM) << 16) | (x as u16 as LPARAM);
+        let middle = ((from.0 + to.0) / 2, (from.1 + to.1) / 2);
+        self.state.borrow_mut().last_click = None;
+        // SAFETY: 창이 살아 있을 때만 메시지를 보낸다.
+        unsafe {
+            if IsWindow(self.hwnd) != 0 {
+                SendMessageW(self.hwnd, WM_LBUTTONDOWN, MK_LBUTTON, position(from));
+                SendMessageW(self.hwnd, WM_MOUSEMOVE, MK_LBUTTON, position(middle));
+                SendMessageW(self.hwnd, WM_MOUSEMOVE, MK_LBUTTON, position(to));
+                SendMessageW(self.hwnd, WM_LBUTTONUP, 0, position(to));
+            }
+        }
+        self.check_error()?;
+        let handled = self.state.borrow_mut().last_click.take().unwrap_or(false);
+        self.paint_now()?;
+        Ok(handled)
+    }
+
+    /// 창의 `(x, y)`에서 마우스 휠을 `notches`칸 굴린 것과 같은 메시지를 보내고 화면을 다시
+    /// 그린다 (양수면 아래로). 밀린 것이 있으면 `true`.
+    pub fn wheel(&mut self, x: i32, y: i32, notches: i32) -> Result<bool, String> {
+        self.state.borrow_mut().last_wheel = None;
+        // SAFETY: 창이 살아 있을 때만 메시지를 보낸다. 휠 메시지의 좌표는 화면 기준이다.
+        unsafe {
+            if IsWindow(self.hwnd) != 0 {
+                let mut point = POINT { x, y };
+                ClientToScreen(self.hwnd, &mut point);
+                let position = ((point.y as u16 as LPARAM) << 16) | (point.x as u16 as LPARAM);
+                // 윈도우의 휠 값은 위로 굴릴 때 양수이고, 한 칸이 120이다.
+                let delta = (-notches * WHEEL_DELTA as i32) as i16 as u16 as WPARAM;
+                SendMessageW(self.hwnd, WM_MOUSEWHEEL, delta << 16, position);
+            }
+        }
+        self.check_error()?;
+        let handled = self.state.borrow_mut().last_wheel.take().unwrap_or(false);
         self.paint_now()?;
         Ok(handled)
     }
@@ -486,6 +534,30 @@ unsafe extern "system" fn window_proc(
                 }
             }
             // 창을 없애면 이 프로시저가 다시 불리므로, 상태를 놓은 뒤에 없앤다.
+            if failed {
+                DestroyWindow(hwnd);
+            }
+            0
+        }
+        // 마우스 휠: 그 자리의 밀 수 있는 것(ScrollView)을 민다.
+        WM_MOUSEWHEEL => {
+            // wParam의 위 16비트가 굴린 양(위로 굴리면 양수), lParam이 화면 기준 좌표다.
+            let delta = ((wparam >> 16) & 0xFFFF) as u16 as i16 as i32;
+            let mut point = POINT {
+                x: (lparam & 0xFFFF) as u16 as i16 as i32,
+                y: ((lparam >> 16) & 0xFFFF) as u16 as i16 as i32,
+            };
+            ScreenToClient(hwnd, &mut point);
+            let mut failed = false;
+            if let Ok(mut state) = state.try_borrow_mut() {
+                let state = &mut *state;
+                let amount = -delta * crate::input::WHEEL_STEP / WHEEL_DELTA as i32;
+                let result = state.app.wheel(point.x, point.y, amount);
+                match after_input(hwnd, state, result) {
+                    Some(handled) => state.last_wheel = Some(handled),
+                    None => failed = true,
+                }
+            }
             if failed {
                 DestroyWindow(hwnd);
             }
@@ -759,6 +831,23 @@ impl Canvas for GdiCanvas {
             y,
             image: image.clone(),
         });
+    }
+
+    fn clip(&mut self, rect: Option<Rect>) {
+        // SAFETY: DC는 이 캔버스가 사는 동안 살아 있다. 먼저 좁힌 것을 풀고 새로 좁힌다.
+        unsafe {
+            SelectClipRgn(self.dc, null_mut());
+            if let Some(rect) = rect {
+                IntersectClipRect(
+                    self.dc,
+                    rect.x,
+                    rect.y,
+                    rect.x + rect.width,
+                    rect.y + rect.height,
+                );
+            }
+        }
+        self.commands.push(DrawCommand::Clip { rect });
     }
 
     fn draw_text(&mut self, text: &str, x: i32, y: i32, font_px: i32, color: Color) {

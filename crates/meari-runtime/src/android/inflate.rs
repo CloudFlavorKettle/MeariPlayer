@@ -44,6 +44,16 @@ const ATTR_LAYOUT_MARGIN_BOTTOM: u32 = 0x0101_00fa;
 const ATTR_TEXT: u32 = 0x0101_014f;
 const ATTR_LINES: u32 = 0x0101_0154;
 const ATTR_LAYOUT_WEIGHT: u32 = 0x0101_0181;
+// RelativeLayout의 규칙들: 형제를 가리키는 것(toLeftOf … alignBottom)과 부모에 맞추는 것
+// (alignParentLeft … centerVertical). 번호가 규칙 번호와 같은 순서로 이어져 있다.
+const ATTR_LAYOUT_TO_LEFT_OF: u32 = 0x0101_0182;
+const ATTR_LAYOUT_ALIGN_BOTTOM: u32 = 0x0101_018a;
+const ATTR_LAYOUT_ALIGN_PARENT_LEFT: u32 = 0x0101_018b;
+const ATTR_LAYOUT_CENTER_VERTICAL: u32 = 0x0101_0191;
+const ATTR_HEIGHT: u32 = 0x0101_0155;
+const ATTR_WIDTH: u32 = 0x0101_0159;
+const ATTR_KEEP_SCREEN_ON: u32 = 0x0101_0216;
+const ATTR_ON_CLICK: u32 = 0x0101_026f;
 
 /// 이름만 있고 번호가 없는 속성(일부 도구가 만든 파일)을 위한 이름표.
 const NAMES: &[(&str, u32)] = &[
@@ -71,28 +81,169 @@ const NAMES: &[(&str, u32)] = &[
     ("text", ATTR_TEXT),
     ("lines", ATTR_LINES),
     ("layout_weight", ATTR_LAYOUT_WEIGHT),
+    ("layout_toLeftOf", ATTR_LAYOUT_TO_LEFT_OF),
+    ("layout_toRightOf", ATTR_LAYOUT_TO_LEFT_OF + 1),
+    ("layout_above", ATTR_LAYOUT_TO_LEFT_OF + 2),
+    ("layout_below", ATTR_LAYOUT_TO_LEFT_OF + 3),
+    ("layout_alignBaseline", ATTR_LAYOUT_TO_LEFT_OF + 4),
+    ("layout_alignLeft", ATTR_LAYOUT_TO_LEFT_OF + 5),
+    ("layout_alignTop", ATTR_LAYOUT_TO_LEFT_OF + 6),
+    ("layout_alignRight", ATTR_LAYOUT_TO_LEFT_OF + 7),
+    ("layout_alignBottom", ATTR_LAYOUT_ALIGN_BOTTOM),
+    ("layout_alignParentLeft", ATTR_LAYOUT_ALIGN_PARENT_LEFT),
+    ("layout_alignParentTop", ATTR_LAYOUT_ALIGN_PARENT_LEFT + 1),
+    ("layout_alignParentRight", ATTR_LAYOUT_ALIGN_PARENT_LEFT + 2),
+    (
+        "layout_alignParentBottom",
+        ATTR_LAYOUT_ALIGN_PARENT_LEFT + 3,
+    ),
+    ("layout_centerInParent", ATTR_LAYOUT_ALIGN_PARENT_LEFT + 4),
+    ("layout_centerHorizontal", ATTR_LAYOUT_ALIGN_PARENT_LEFT + 5),
+    ("layout_centerVertical", ATTR_LAYOUT_CENTER_VERTICAL),
+    ("height", ATTR_HEIGHT),
+    ("width", ATTR_WIDTH),
+    ("keepScreenOn", ATTR_KEEP_SCREEN_ON),
+    ("onClick", ATTR_ON_CLICK),
 ];
 
 fn unsupported(what: String) -> crate::Error {
     ErrorKind::Unsupported(what).into()
 }
 
-/// 화면 리소스(`R.layout.*`)를 읽어 뷰들을 만들고 뿌리 뷰를 돌려준다.
-pub fn inflate(runtime: &mut Runtime, context: ObjRef, layout: u32) -> Result<ObjRef> {
+/// 리소스 번호가 가리키는 XML 파일을 읽는다. `what`은 오류에 적을 파일의 종류.
+fn read_xml(runtime: &mut Runtime, id: u32, what: &str) -> Result<axml::Document> {
     let resources = runtime.resources();
-    let path = match resources.resolve(layout) {
+    let path = match resources.resolve(id) {
         Some(ResValue::String(path)) => path.clone(),
         Some(_) => {
-            return Err(super::wrong_resource(runtime, layout as i32, "화면 파일"));
+            return Err(super::wrong_resource(runtime, id as i32, what));
         }
         None => {
-            let message = format!("Resource ID #0x{layout:x}");
+            let message = format!("Resource ID #0x{id:x}");
             return Err(runtime.throw(super::RESOURCES_NOT_FOUND, &message));
         }
     };
     let bytes = runtime.read_app_file(&path)?;
-    let document = axml::parse(&bytes)?;
+    Ok(axml::parse(&bytes)?)
+}
+
+/// 화면 리소스(`R.layout.*`)를 읽어 뷰들을 만들고 뿌리 뷰를 돌려준다.
+pub fn inflate(runtime: &mut Runtime, context: ObjRef, layout: u32) -> Result<ObjRef> {
+    let document = read_xml(runtime, layout, "화면 파일")?;
     inflate_element(runtime, context, &document.root, 0)
+}
+
+const PREFERENCE: &str = "Landroid/preference/Preference;";
+const ADD_PREFERENCE: &str = "addPreference(Landroid/preference/Preference;)Z";
+
+/// 설정 화면 리소스(`R.xml.*`)를 읽어 설정 항목들을 만들고 `root`(묶음)에 넣는다.
+/// 요소 하나가 항목 하나이고, 폰에서처럼 `(Context, AttributeSet)` 생성자로 만든다.
+pub fn inflate_preferences(
+    runtime: &mut Runtime,
+    context: ObjRef,
+    xml: u32,
+    root: ObjRef,
+) -> Result<()> {
+    let document = read_xml(runtime, xml, "설정 화면 파일")?;
+    // 뿌리 요소(PreferenceScreen)는 `root`가 대신한다.
+    for child in &document.root.children {
+        let child = inflate_preference(runtime, context, child, 1)?;
+        runtime.call_virtual(root, ADD_PREFERENCE, &[child.into()])?;
+    }
+    Ok(())
+}
+
+fn inflate_preference(
+    runtime: &mut Runtime,
+    context: ObjRef,
+    element: &Element,
+    depth: usize,
+) -> Result<ObjRef> {
+    if depth > MAX_DEPTH {
+        return Err(unsupported(
+            "설정 화면의 요소가 너무 깊게 중첩되어 있습니다".into(),
+        ));
+    }
+    let tag = element.name.as_str();
+    let descriptor = match tag.contains('.') {
+        true => format!("L{};", tag.replace('.', "/")),
+        false => format!("Landroid/preference/{tag};"),
+    };
+    let class = runtime.find_class(&descriptor)?;
+    let base = runtime.find_class(PREFERENCE)?;
+    if !runtime.is_subclass(class, base) {
+        return Err(ErrorKind::InvalidCode(format!(
+            "설정 화면의 <{tag}>는 설정 항목 클래스가 아닙니다"
+        ))
+        .into());
+    }
+    let object = runtime.new_object(class)?;
+    let attributes_class = runtime.find_class(ATTRIBUTES_IMPL)?;
+    let attributes = runtime.new_object(attributes_class)?;
+    runtime.object_mut(attributes).native = Native::Attributes(Rc::new(element.attributes.clone()));
+    runtime.call(
+        &descriptor,
+        "<init>(Landroid/content/Context;Landroid/util/AttributeSet;)V",
+        &[object.into(), context.into(), attributes.into()],
+    )?;
+    for child in &element.children {
+        let child = inflate_preference(runtime, context, child, depth + 1)?;
+        runtime.call_virtual(object, ADD_PREFERENCE, &[child.into()])?;
+    }
+    Ok(object)
+}
+
+/// 속성 묶음에서 이름이 `name`인 속성의 값. 리소스를 가리키면 따라간다.
+fn attribute_value(runtime: &Runtime, attributes: ObjRef, name: &str) -> Option<ResValue> {
+    let Native::Attributes(attributes) = &runtime.object(attributes).native else {
+        return None;
+    };
+    let attribute = attributes.iter().find(|attribute| attribute.name == name)?;
+    match &attribute.value {
+        // 묶음(배열)은 따라가지 않고 그대로 꺼낸다.
+        XmlValue::Reference(id) => match runtime.resources().get(*id) {
+            Some(bag @ ResValue::Bag { .. }) => Some(bag.clone()),
+            _ => value_of(runtime, &attribute.value),
+        },
+        value => value_of(runtime, value),
+    }
+}
+
+/// 값을 글자로. 글자로 나타낼 수 없는 값은 `None`.
+fn value_text(runtime: &Runtime, value: &ResValue) -> Option<String> {
+    Some(match value {
+        ResValue::String(text) => text.clone(),
+        ResValue::Int(number) => number.to_string(),
+        ResValue::Bool(flag) => flag.to_string(),
+        ResValue::Float(number) => number.to_string(),
+        ResValue::Reference(id) => return value_text(runtime, runtime.resources().resolve(*id)?),
+        _ => return None,
+    })
+}
+
+/// `Host.attr`: 속성 하나를 글자로. 없으면 `None`.
+pub(crate) fn attribute_text(runtime: &Runtime, attributes: ObjRef, name: &str) -> Option<String> {
+    value_text(runtime, &attribute_value(runtime, attributes, name)?)
+}
+
+/// `Host.attrArray`: 글자 배열 리소스를 가리키는 속성의 글자들.
+pub(crate) fn attribute_texts(
+    runtime: &Runtime,
+    attributes: ObjRef,
+    name: &str,
+) -> Option<Vec<String>> {
+    match attribute_value(runtime, attributes, name)? {
+        ResValue::Bag { items, .. } => Some(bag_texts(runtime, &items)),
+        _ => None,
+    }
+}
+
+/// 묶음(배열 리소스)의 값들을 글자로.
+pub(crate) fn bag_texts(runtime: &Runtime, items: &[(u32, ResValue)]) -> Vec<String> {
+    items
+        .iter()
+        .map(|(_, value)| value_text(runtime, value).unwrap_or_default())
+        .collect()
 }
 
 fn inflate_element(
@@ -218,17 +369,36 @@ pub(crate) fn apply_attributes(
     let mut layout = LayoutParams::new(Dim::Wrap, Dim::Wrap);
     let mut has_layout = false;
     for attribute in attributes.iter() {
-        let id = attribute.resource_id.filter(|id| *id != 0).or_else(|| {
-            NAMES
-                .iter()
-                .find(|(name, _)| *name == attribute.name)
-                .map(|(_, id)| *id)
-        });
+        // 이름이 있으면 이름으로 찾는다 (번호는 이름이 없는 파일에서만 쓴다).
+        let id = NAMES
+            .iter()
+            .find(|(name, _)| *name == attribute.name)
+            .map(|(_, id)| *id)
+            .or(attribute.resource_id.filter(|id| *id != 0));
         // 뷰의 번호는 리소스를 가리키는 것이 아니라 번호 그 자체다.
         if id == Some(ATTR_ID) {
             if let XmlValue::Reference(view_id) = attribute.value {
                 view_mut(runtime, object)?.id = view_id as i32;
             }
+            continue;
+        }
+        // 형제 뷰를 가리키는 규칙의 값도 뷰의 번호다.
+        if let (
+            Some(id @ ATTR_LAYOUT_TO_LEFT_OF..=ATTR_LAYOUT_ALIGN_BOTTOM),
+            XmlValue::Reference(view_id),
+        ) = (id, &attribute.value)
+        {
+            layout.rules[(id - ATTR_LAYOUT_TO_LEFT_OF) as usize] = *view_id as i32;
+            has_layout = true;
+            continue;
+        }
+        // 눌렸을 때 부를 메서드의 이름.
+        if let (Some(ATTR_ON_CLICK), XmlValue::String(name)) = (id, &attribute.value) {
+            view_mut(runtime, object)?.click_method = Some(name.clone());
+            continue;
+        }
+        // 화면이 꺼지지 않게 해 달라는 부탁: 창은 스스로 꺼지지 않는다.
+        if id == Some(ATTR_KEEP_SCREEN_ON) {
             continue;
         }
         let value = value_of(runtime, &attribute.value);
@@ -272,6 +442,13 @@ fn apply_layout(layout: &mut LayoutParams, id: u32, value: &ResValue) -> Option<
             ResValue::Int(gravity) => layout.gravity = *gravity,
             _ => return None,
         },
+        ATTR_LAYOUT_ALIGN_PARENT_LEFT..=ATTR_LAYOUT_CENTER_VERTICAL => match value {
+            ResValue::Bool(on) => {
+                let rule = super::RULE_PARENT_LEFT + (id - ATTR_LAYOUT_ALIGN_PARENT_LEFT) as usize;
+                layout.rules[rule] = if *on { -1 } else { 0 };
+            }
+            _ => return None,
+        },
         _ => return None,
     }
     Some(())
@@ -311,8 +488,11 @@ fn apply_view(data: &mut super::ViewData, id: u32, value: &ResValue) -> Option<(
                 color: text_color,
                 gravity,
                 lines,
+                fixed,
                 ..
             } => match id {
+                ATTR_WIDTH => fixed.0 = Some(pixels(value)?.max(0)),
+                ATTR_HEIGHT => fixed.1 = Some(pixels(value)?.max(0)),
                 ATTR_TEXT => match value {
                     ResValue::String(new_text) => *text = new_text.clone(),
                     _ => return None,
@@ -327,7 +507,7 @@ fn apply_view(data: &mut super::ViewData, id: u32, value: &ResValue) -> Option<(
                 ATTR_GRAVITY => *gravity = int(value)?,
                 ATTR_ORIENTATION => match kind {
                     GroupKind::Linear { vertical } => *vertical = int(value)? == 1,
-                    GroupKind::Frame => return None,
+                    GroupKind::Frame | GroupKind::Relative | GroupKind::Scroll => return None,
                 },
                 _ => return None,
             },

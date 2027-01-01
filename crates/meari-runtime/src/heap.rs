@@ -191,6 +191,10 @@ impl Native {
                     focusable: _,
                     on_touch,
                     touch_hook: _,
+                    scroll: _,
+                    slot: _,
+                    click_method: _,
+                    clickable: _,
                 } = &**view;
                 maybe(on_click);
                 maybe(context);
@@ -208,6 +212,7 @@ impl Native {
                         color: _,
                         gravity: _,
                         lines: _,
+                        fixed: _,
                     } => {}
                     Widget::Group {
                         kind: _,
@@ -227,7 +232,11 @@ impl Native {
                     result_data,
                     saved_focus,
                     back_pressed: _,
+                    dialogs,
                 } = activity;
+                for (_id, dialog) in dialogs {
+                    maybe(&Some(*dialog));
+                }
                 maybe(content);
                 maybe(window);
                 maybe(intent);

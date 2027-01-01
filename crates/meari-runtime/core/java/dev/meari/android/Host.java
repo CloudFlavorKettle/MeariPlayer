@@ -81,4 +81,56 @@ public final class Host {
 
     /** 앱의 저장 폴더 경로 (/data/data/패키지). */
     public static native String dataDir();
+
+    /** 대화 상자를 화면 위에 띄운다. root가 그 내용이다. */
+    public static native void showDialog(android.app.Dialog dialog, android.view.View root);
+
+    /** 띄운 대화 상자를 내린다. */
+    public static native void hideDialog(android.app.Dialog dialog);
+
+    /** 잠깐 뜨는 알림의 글자를 정한다. null이면 지운다. */
+    public static native void toast(String text);
+
+    /** 앱의 테마가 어두운 바탕인가. */
+    public static native boolean darkTheme();
+
+    /** 화면 XML(R.layout.*)로 뷰들을 만든다. */
+    public static native android.view.View inflate(android.content.Context context, int layout);
+
+    /** 설정 화면 XML(R.xml.*)의 항목들을 만들어 root에 넣는다. */
+    public static native void inflatePreferences(
+            android.content.Context context, int xml, android.preference.PreferenceGroup root);
+
+    /**
+     * 뷰가 부모에게 바라는 크기(-1: 부모만큼, -2: 내용만큼, 그 밖: 픽셀)와
+     * 남는 자리의 몫(weight), 부모 안에서의 정렬(gravity).
+     */
+    public static native void layout(
+            android.view.View view, int width, int height, float weight, int gravity);
+
+    /** XML 속성 하나를 글자로. 리소스를 가리키면 따라간다. 없으면 null. */
+    public static native String attr(android.util.AttributeSet attributes, String name);
+
+    /** 글자 배열 리소스를 가리키는 XML 속성의 글자들. 없으면 null. */
+    public static native String[] attrArray(android.util.AttributeSet attributes, String name);
+
+    /** 대화 상자와 설정 화면의 판 색. */
+    public static int panelColor() {
+        return darkTheme() ? 0xFF424242 : 0xFFFFFFFF;
+    }
+
+    /** 덜 중요한 글자(설명)의 색. */
+    public static int dimTextColor() {
+        return darkTheme() ? 0xFFBDBDBD : 0xFF757575;
+    }
+
+    /** 강조하는 색 (묶음 제목, 켜진 항목). */
+    public static int accentColor() {
+        return darkTheme() ? 0xFF80CBC4 : 0xFF00796B;
+    }
+
+    /** 구분선의 색. */
+    public static int dividerColor() {
+        return darkTheme() ? 0xFF616161 : 0xFFE0E0E0;
+    }
 }

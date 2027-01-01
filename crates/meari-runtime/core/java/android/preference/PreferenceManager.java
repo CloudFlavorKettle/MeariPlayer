@@ -8,7 +8,22 @@ import android.content.Context;
 import android.content.SharedPreferences;
 
 public class PreferenceManager {
-    private PreferenceManager() {
+    private final Context context;
+
+    private PreferenceManager(Context context) {
+        this.context = context;
+    }
+
+    static PreferenceManager of(Context context) {
+        return new PreferenceManager(context);
+    }
+
+    public SharedPreferences getSharedPreferences() {
+        return getDefaultSharedPreferences(context);
+    }
+
+    public PreferenceScreen createPreferenceScreen(Context context) {
+        return new PreferenceScreen(context, null);
     }
 
     /** 앱의 기본 설정 저장소. 이름은 "패키지_preferences"다. */

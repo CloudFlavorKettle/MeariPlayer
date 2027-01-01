@@ -64,6 +64,9 @@ pub fn virtual_key_named(name: &str) -> Option<u32> {
     })
 }
 
+/// 마우스 휠 한 칸에 화면이 밀리는 양 (픽셀).
+pub const WHEEL_STEP: i32 = 48;
+
 #[cfg(test)]
 mod tests {
     use super::*;

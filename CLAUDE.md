@@ -78,17 +78,19 @@ crates/
                      안드로이드 부품 가운데 자바로 쓰는 편이 쉬운 것도 여기 있다 (android/:
                      Bundle, Handler, Message, Looper, Intent, MotionEvent, KeyEvent,
                      SurfaceView, Display, SharedPreferences, SensorManager,
+                     app/의 Dialog·AlertDialog, widget/Toast, preference/의 설정 화면,
                      graphics/의 Canvas·Bitmap·Path·Paint·Rect·RectF·Color 등.
                      java/lang/Thread도 여기 있다.
                      dev/meari/android/: 그 구현과, 런타임에 묻는 창구 Host)
     android/         Context(저장 폴더, 리소스, 설정 저장소), Resources, Activity, Log
       views.rs         뷰 클래스들: View, ViewGroup, LinearLayout, FrameLayout, TableLayout,
-                       TableRow, TextView, Button
+                       TableRow, RelativeLayout, ScrollView, TextView, Button
       inflate.rs       화면 XML(res/layout)을 읽어 뷰 만들기, XML 속성 적용
       graphics.rs      앱이 직접 그리는 길: Canvas·Bitmap·Path의 Rust 구현, SurfaceView의
                        그릴 곳, onDraw 부르기
       ui.rs            뷰 트리의 측정·배치, 그리기, 눌린 뷰·키 받을 뷰 찾기
-      screens.rs       화면(Activity) 쌓기와 생명주기, 다른 화면 열고 닫기, 터치·키 전달
+      screens.rs       화면(Activity) 쌓기와 생명주기, 다른 화면 열고 닫기, 터치·키·휠 전달,
+                       화면 위에 뜨는 대화 상자와 잠깐 뜨는 알림(Toast)
     canvas.rs        Canvas 트레이트(그리기 인터페이스) + 기록용 HeadlessCanvas
     pixmap.rs        점으로 된 그림(Pixmap)과 그 위에 도형 그리기. 앱이 직접 그리는 것은
                      모두 여기서 점 단위로 그려진다
@@ -119,11 +121,13 @@ testapps/menu/     화면 XML 테스트 앱 (화면을 res/layout/main.xml로 �
 testapps/draw/     직접 그리기 테스트 앱 (onDraw로 그리는 뷰와, Canvas를 빌려 그리는 SurfaceView)
 testapps/motion/   스레드·입력 테스트 앱 (스레드가 공을 굴리고, Handler가 1초마다 글자를 바꾸고,
                    터치·방향키를 받고, 두 번째 화면을 열었다 닫는다)
+testapps/settings/ 대화 상자·설정 화면 테스트 앱 (AlertDialog, Toast, PreferenceActivity,
+                   RelativeLayout, ScrollView, XML의 onClick)
 testapps/interp/   해석기 검사용 자바 프로그램(Cases.java)과 build.sh
 testapps/corelib/  자바 기본 부품 검사용 자바 프로그램(Cases.java)과 build.sh
 third_party/aosp-libcore/  AOSP 6.0.1에서 가져온 자바 소스(src/, 원본 그대로), NOTICE,
                    add.sh(파일 가져오기), build.sh(core.dex 만들기), README.md
-tests/fixtures/    빌드된 hello.apk, counter.apk, memo.apk, label.apk, menu.apk, draw.apk, motion.apk, interp*.dex, corelib.dex, *.expected.txt (커밋됨)
+tests/fixtures/    빌드된 hello.apk, counter.apk, memo.apk, label.apk, menu.apk, draw.apk, motion.apk, settings.apk, interp*.dex, corelib.dex, *.expected.txt (커밋됨)
 docs/THIRD-PARTY.md  외부 코드·도구 라이선스 기록
 ```
 
@@ -146,12 +150,14 @@ cargo run -- run tests/fixtures/motion.apk --headless --wait 5000 --keydown left
                                                            # --wait가 있으면 진짜로 기다리지 않는다
 cargo run -- run tests/fixtures/motion.apk --headless --wait 60000 --memory
                                                            # 끝낼 때 객체 수와 쓰레기 수집 횟수를 출력
+cargo run -- run tests/fixtures/settings.apk --headless --click 240,335 --wheel 100,100,5 --drag 100,300,100,100
+                                                           # 휠을 굴리고(칸 수, 양수면 아래로), 누른 채 끌고 가서 뗀다
 MEARI_GC_STRESS=1 cargo test                 # 쓰레기 수집을 기회마다 돌리며 테스트 (=reuse도 있다)
 cargo build && target\debug\meariw                        # 관리 창 (윈도우). `meari manager`도 같다
 cargo build && target\debug\meari register                 # .apk 더블클릭 등록 (윈도우)
 target\debug\meari unregister                              # 등록 해제
 ```
-테스트 앱을 고쳤을 때만 `testapps/hello/build.sh`로 hello.apk를 다시 만든다 (`testapps/counter`, `testapps/memo`, `testapps/label`, `testapps/menu`, `testapps/draw`, `testapps/motion`도 같다)
+테스트 앱을 고쳤을 때만 `testapps/hello/build.sh`로 hello.apk를 다시 만든다 (`testapps/counter`, `testapps/memo`, `testapps/label`, `testapps/menu`, `testapps/draw`, `testapps/motion`, `testapps/settings`도 같다)
 (필요한 도구는 스크립트 머리말 참고). `testapps/interp/build.sh`도 같다: Cases.java를
 고쳤을 때만 돌리며, DEX 둘과 함께 진짜 자바에서 돌린 기대 결과도 다시 만든다.
 
@@ -309,6 +315,54 @@ ARM 번역, .so 로딩, OpenGL ES, 구글 플레이 서비스, 게임 호환, �
   옵션 메뉴 `Menu`(4, Dodge 포함), `Toast`(4), 설정 화면 `PreferenceActivity`(3, Dodge 포함),
   `RelativeLayout`(3), `ScrollView`(2), `ImageView`(2), `Timer`(2), 클립보드(2), `Build.VERSION`(2).
 
+- 그 뒤 대화 상자·설정 화면을 만들고 나서: Simple Chess Clock은 없는 것이 0/30이 되어
+  실제로 동작한다 (아래 "대화 상자와 설정 화면"). 조사는 앱이 자기 클래스를 거쳐 부른
+  물려받은 메서드(`this.showDialog(…)` 등)도 보게 고쳤다.
+
+### 대화 상자와 설정 화면 (완료)
+- 목표였던 Simple Chess Clock(`com.chessclock.android`, GPL-3.0. 저장소에 넣지 않는다)이
+  된다: 두 시계가 번갈아 흐르고, 멈추고, "Reset both clocks?" 대화 상자로 되돌리고, 설정
+  화면에서 시간·방식 등을 바꾸면 저장되고, "About" 대화 상자를 밀어 가며 읽는다. Wine의
+  창에서 직접 눌러 확인했다. 안 되는 것: 메뉴·멈춤 단추의 그림(그림 리소스를 못 읽어
+  회색 네모로 나온다), 시간이 다 됐을 때의 벨소리(소리 기능 없음. 고르는 항목은 "소리
+  없음"만 보여 준다), 진동, 화면을 돌려 놓는 `rotation` 속성(위쪽 시계가 뒤집히지 않는다).
+- Dodge의 "Preferences"도 열리고 값이 저장된다. "Select Background..."(사진 고르기)는
+  다른 앱을 여는 일이라 알림만 남긴다.
+- 대화 상자 (`android.app.Dialog`, `AlertDialog`와 `Builder`; 자바로 썼다): 내용은 보통
+  뷰들로 만들고, 런타임이 맨 위 화면 위에 어둡게 덮고 가운데에 그린다 (`screens.rs`의
+  `DialogWindow`, `ui::render_overlays`). 떠 있는 동안에는 맨 위 대화 상자만 입력을 받고,
+  바깥을 누르거나 뒤로 가기를 하면 취소된다. 제목, 글, 목록(하나 고르기 포함), 단추 셋,
+  직접 넣은 뷰, 화면 XML(`setContentView(int)`). Activity의 `showDialog(int)`·
+  `onCreateDialog`·`onPrepareDialog`·`dismissDialog`·`removeDialog`. 화면이 닫히면 그
+  화면이 띄운 대화 상자도 사라진다.
+- 잠깐 뜨는 알림 (`Toast`): 화면 아래쪽에 글자 상자로 뜨고 2초(길게는 3.5초) 뒤에 사라진다.
+  한 번에 하나만 보인다. 윈도우의 알림과는 잇지 않았다.
+- 설정 화면 (`android.preference`; 자바로 썼다): `PreferenceActivity`의
+  `addPreferencesFromResource`가 `res/xml`을 읽어 항목을 만들고(항목마다 폰에서처럼
+  `(Context, AttributeSet)` 생성자. 앱이 만든 항목 클래스도 된다) 밀어 볼 수 있는 목록으로
+  보여 준다. 항목: `Preference`, `PreferenceCategory`, `CheckBoxPreference`,
+  `SwitchPreference`, `ListPreference`, `EditTextPreference`, `RingtonePreference`.
+  `dependency`(다른 항목이 꺼져 있으면 못 누름), `defaultValue`, 바뀔 때·눌릴 때 알려 주기.
+  값은 기본 설정 저장소(`<패키지>_preferences.xml`)에 적힌다. 켜고 끄는 항목은 네모 표시
+  대신 "켜짐"·"꺼짐" 글자로 보여 준다. `EditTextPreference`의 입력은 런타임 안쪽의 한 줄
+  입력칸(`dev.meari.android.TextField`: 영문자·숫자·지우기만)이고, 앱이 쓸 수 있는
+  `EditText`는 아직 없다.
+- 배치: `RelativeLayout`(부모의 모서리·가운데, 형제의 옆·위·아래·같은 선에 맞추기. 글자
+  밑줄(baseline) 맞추기는 없음), `ScrollView`(세로로 넘치는 내용을 마우스 휠이나 끌기로
+  민다. 끌기는 8픽셀을 넘게 움직여야 시작되고, 그 뒤에 떼는 것은 클릭이 아니다. 보이는
+  곳 밖은 `Canvas::clip`으로 잘라 그리지 않는다). 가로로 미는 것, 미는 막대, 관성은 없다.
+- 그 밖: XML의 `onClick`(화면의 메서드를 이름으로 부름), `width`·`height` 속성,
+  `View.setClickable`·`performClick`, `ViewGroup.removeAllViews` 등, `Resources.getStringArray`.
+  클릭은 폰에서처럼 위에 놓인 뷰가 받지 않으면 그 아래에 깔린 뷰로 넘어간다.
+- 명령줄: `--drag X1,Y1,X2,Y2`, `--wheel X,Y,칸`. 창은 `WM_MOUSEWHEEL`을 받는다.
+- 확인: `testapps/settings`와 `crates/meari-runtime/tests/settings.rs`(대화 상자의 대답,
+  목록 고르기, 알림이 사라지는 때, 설정 값이 파일에 적히고 다시 읽히는지, 휠·끌기, 닫은
+  화면의 대화 상자가 수집으로 지워지는지), 진짜 창이 휠·끌기 메시지를 받는 길은
+  `tests/cli.rs`(윈도우 CI와 Wine). 캡처는 `docs/screenshots/settings.png`.
+- 아직 없는 것: 입력창(`EditText`), 옵션 메뉴, `ProgressDialog`·날짜 고르기 등 다른 대화
+  상자, 여러 개 고르기 목록, `PreferenceFragment`, 설정 화면 안의 설정 화면, 그림 바탕
+  (`drawable`의 XML·PNG), 소리.
+
 ### 쓰레기 수집 (완료)
 - 쓰이지 않는 객체를 지운다. 방식은 "표시하고 쓸어 내기"(`heap.rs`, `gc.rs`): 뿌리에서
   닿는 객체에 표시하고 나머지를 지운다. 객체는 자리를 옮기지 않아 번호(핸들)가 그대로이고,
@@ -366,7 +420,7 @@ ARM 번역, .so 로딩, OpenGL ES, 구글 플레이 서비스, 게임 호환, �
 - 아직 없는 것: 공유 저장소(`/sdcard`, `getExternalFilesDir`), `SharedPreferences`,
   데이터베이스, 남은 용량 묻기, `deleteOnExit`, 심볼릭 링크.
 
-### 첫 진짜 앱: Dodge (게임은 됨, 설정 화면은 안 됨)
+### 첫 진짜 앱: Dodge (됨)
 - 목표: F-Droid의 오픈소스 게임 Dodge(`com.dozingcatsoftware.dodge`, GPL-3.0)를 고치지
   않고 실행한다. 공을 움직여 적을 피하는 게임으로, 자바로 화면을 직접 그린다.
   APK는 GPL이라 저장소에 넣지 않는다. 시험할 때만 f-droid.org에서 받아 쓴다.
@@ -380,7 +434,7 @@ ARM 번역, .so 로딩, OpenGL ES, 구글 플레이 서비스, 게임 호환, �
 | 2 | XML 화면 읽기(`setContentView(int)`, `findViewById`)와 Dodge가 쓰는 뷰들 | 완료 |
 | 3 | 직접 그리기: `Canvas`, `Paint`, `Path`, `Bitmap`, `SurfaceView` | 완료 |
 | 4 | 스레드와 `Handler`(게임이 스스로 움직이게) | 완료 |
-| 5 | 터치·키보드 입력, 설정 저장(`SharedPreferences`), 나머지 자잘한 것 | 완료 (설정 화면 빼고) |
+| 5 | 터치·키보드 입력, 설정 저장(`SharedPreferences`), 나머지 자잘한 것 | 완료 |
 
 - 2단계 뒤의 Dodge: 메뉴 화면이 폰에서와 같은 배치로 뜬다 (Wine에서 창으로 확인).
   "Free Play"를 누르면 메뉴가 사라지고 게임이 시작되지만 게임판은 아직 그려지지 않는다
@@ -395,8 +449,8 @@ ARM 번역, .so 로딩, OpenGL ES, 구글 플레이 서비스, 게임 호환, �
   넘어간다. 목숨·판 숫자가 바뀌고, 최고 기록이 설정 저장소에 남아 다시 켜도 보인다.
   Esc(뒤로 가기)는 게임을 멈추고 메뉴를 보여 준다. "Help/About"은 두 번째 화면으로 열린다.
   Wine의 창에서 직접 눌러 확인했고, 릴리스 빌드로 CPU의 10~16%쯤을 쓴다.
-  - 안 되는 것: "Preferences"(`android.preference.PreferenceActivity`가 없어 멈춘다),
-    기울여서 조종하기(센서 없음), 메뉴 키의 옵션 메뉴.
+  - "Preferences"는 그 뒤 설정 화면을 만들면서 열리게 됐다.
+  - 안 되는 것: 기울여서 조종하기(센서 없음), 메뉴 키의 옵션 메뉴, 배경 사진 고르기.
 - 스레드 (`threads.rs`, `exec/`):
   - 운영체제의 스레드를 쓰지 않는다. 자바 스레드 하나는 "멈췄다 이어 갈 수 있는 실행"
     (`exec::Task`: 해석기의 호출 기록 묶음)이고, 런타임이 한 번에 하나씩 차례를 준다.
@@ -440,9 +494,9 @@ ARM 번역, .so 로딩, OpenGL ES, 구글 플레이 서비스, 게임 호환, �
     글자·숫자 등) 키를 받을 뷰의 `onKeyDown`·`onKeyUp`으로, 받지 않으면 Activity로 보낸다.
     키를 받을 뷰는 앱이 `requestFocus`한 뷰, 없으면 화면에 보이는 첫 focusable 뷰다.
   - 글자가 뷰의 너비를 넘으면 낱말 사이에서 줄을 바꾼다.
-  - 아직 없는 것: 다른 앱 열기(웹 주소 등. 알림만 남긴다), 여러 손가락, 마우스 휠,
+  - 아직 없는 것: 다른 앱 열기(웹 주소 등. 알림만 남긴다), 여러 손가락,
     글자 입력(EditText, IME), Tab·방향키로 초점 옮기기, XML의 `focusable` 속성,
-    옵션 메뉴(`Menu`), 대화 상자, `PreferenceActivity`, 센서(없다고 대답한다).
+    옵션 메뉴(`Menu`), 센서(없다고 대답한다).
 - 확인: `testapps/motion`과 `crates/meari-runtime/tests/motion.rs`(손으로 돌리는 시계로
   공의 자리와 글자를 확인), 진짜 자바와 비교하는 스레드 검사 7개(`testapps/corelib`),
   스레드의 오류·서로 기다림이 멈춤이 아니라 오류가 되는지 보는 테스트, 윈도우 CI의
@@ -486,7 +540,7 @@ ARM 번역, .so 로딩, OpenGL ES, 구글 플레이 서비스, 게임 호환, �
   - 받아 주기만 하고 하는 일이 없는 것은 `Runtime::notice`로 이름을 적어 둔다 (모르는 XML
     속성, 키보드 초점, 없는 시스템 서비스). `meari run`은 표준 오류에 알리고, 앱 창은
     기록에 적는다.
-  - 아직 없는 것: `<include>`·`<merge>`, RelativeLayout 등 다른 배치, ScrollView, 그림 바탕, `LayoutParams`를 코드로 바꾸기, `LayoutInflater`.
+  - 아직 없는 것: `<include>`·`<merge>`, GridLayout 등 다른 배치, 그림 바탕, `LayoutParams`를 코드로 바꾸기, `LayoutInflater`.
 - 자바로 쓴 안드로이드 부품 (`core/java/android`): `Bundle`, `Message`, `Handler`, `Looper`,
   `SystemClock`, `Intent`, `Uri`, `MotionEvent`, `KeyEvent`, `Window`, `SensorManager`, `SurfaceView`·`SurfaceHolder`, `android.graphics`의
   클래스들, `Display`·`WindowManager`·`DisplayMetrics`(화면 = 앱 창), `SharedPreferences`와
