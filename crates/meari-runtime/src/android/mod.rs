@@ -6,6 +6,7 @@
 //! 뷰의 상태([`ViewData`])는 자바 객체의 네이티브 데이터에 들어 있고, 배치와
 //! 그리기는 [`ui`]가 맡는다.
 
+pub(crate) mod db;
 pub(crate) mod edit;
 pub mod graphics;
 pub mod inflate;
@@ -475,6 +476,28 @@ fn file_name(runtime: &mut Runtime, args: &[Value], index: usize) -> Result<Stri
     Ok(name)
 }
 
+/// 앱의 `databases` 폴더 안에 있는 데이터베이스 파일의 `java.io.File`.
+fn database_file(runtime: &mut Runtime, args: &[Value]) -> Result<Value> {
+    let name = file_name(runtime, args, 1)?;
+    app_dir(runtime, "databases")?;
+    let path = format!("{}/databases/{name}", data_dir(&package(runtime)?));
+    Ok(crate::files::new_file(runtime, &path)?.into())
+}
+
+/// `Context.openOrCreateDatabase(이름, 방식, …)`.
+fn open_database(runtime: &mut Runtime, args: &[Value]) -> Result<Option<Value>> {
+    let file = database_file(runtime, args)?;
+    runtime.call(
+        "Landroid/database/sqlite/SQLiteDatabase;",
+        concat!(
+            "openOrCreateDatabase(Ljava/io/File;",
+            "Landroid/database/sqlite/SQLiteDatabase$CursorFactory;)",
+            "Landroid/database/sqlite/SQLiteDatabase;"
+        ),
+        &[file, Value::NULL],
+    )
+}
+
 /// 앱의 `files` 폴더 안에 있는 파일의 `java.io.File`.
 fn app_file(runtime: &mut Runtime, name: &str) -> Result<Value> {
     app_dir(runtime, "files")?;
@@ -908,6 +931,43 @@ pub fn register(runtime: &mut Runtime) -> Result<()> {
             })
             .method("fileList", "()[Ljava/lang/String;", |runtime, _| {
                 let Some(Value::Ref(Some(dir))) = app_dir(runtime, "files")? else {
+                    return Ok(Some(Value::NULL));
+                };
+                runtime.call_virtual(dir, "list()[Ljava/lang/String;", &[])
+            })
+            // 데이터베이스: 폰에서처럼 앱 폴더의 databases 안에 둔다.
+            .method(
+                "getDatabasePath",
+                "(Ljava/lang/String;)Ljava/io/File;",
+                |runtime, args| Ok(Some(database_file(runtime, args)?)),
+            )
+            .method(
+                "openOrCreateDatabase",
+                concat!(
+                    "(Ljava/lang/String;ILandroid/database/sqlite/SQLiteDatabase$CursorFactory;)",
+                    "Landroid/database/sqlite/SQLiteDatabase;"
+                ),
+                open_database,
+            )
+            .method(
+                "openOrCreateDatabase",
+                concat!(
+                    "(Ljava/lang/String;ILandroid/database/sqlite/SQLiteDatabase$CursorFactory;",
+                    "Landroid/database/DatabaseErrorHandler;)",
+                    "Landroid/database/sqlite/SQLiteDatabase;"
+                ),
+                open_database,
+            )
+            .method("deleteDatabase", "(Ljava/lang/String;)Z", |runtime, args| {
+                let file = database_file(runtime, args)?;
+                runtime.call(
+                    "Landroid/database/sqlite/SQLiteDatabase;",
+                    "deleteDatabase(Ljava/io/File;)Z",
+                    &[file],
+                )
+            })
+            .method("databaseList", "()[Ljava/lang/String;", |runtime, _| {
+                let Some(Value::Ref(Some(dir))) = app_dir(runtime, "databases")? else {
                     return Ok(Some(Value::NULL));
                 };
                 runtime.call_virtual(dir, "list()[Ljava/lang/String;", &[])

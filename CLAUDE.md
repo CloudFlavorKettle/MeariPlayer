@@ -99,6 +99,7 @@ crates/
                        그릴 것(도형 등), 메뉴 XML, 값 묶음(TypedArray), 클립보드, 그리고
                        Context·Resources·Activity의 나머지 메서드
       sound.rs         자바로 쓴 소리 부품이 런타임의 믹서에 묻는 창구
+      db.rs            자바로 쓴 데이터베이스 부품이 SQLite에 묻는 창구
       graphics.rs      앱이 직접 그리는 길: Canvas·Bitmap·Path의 Rust 구현, SurfaceView의
                        그릴 곳, onDraw 부르기
       ui.rs            뷰 트리의 측정·배치, 그리기, 눌린 뷰·키 받을 뷰 찾기
@@ -149,11 +150,12 @@ testapps/sound/    소리 테스트 앱 (신호음, 효과음, 소리 파일, �
                    소리 크기. res/raw의 소리 파일 둘은 직접 만든 것)
 testapps/stack/    격자·저장 테스트 앱 (쌓아 두고 셈하는 계산기: 격자 배치, 앱이 정하는 크기,
                    가로로 밀어 보기, 큰 수 계산, 정규식, 닫을 때 상태를 통째로 저장)
+testapps/ledger/   데이터베이스 테스트 앱 (장부: 줄을 넣고 고치고 지우고, 묶어 넣었다 되돌린다)
 testapps/interp/   해석기 검사용 자바 프로그램(Cases.java)과 build.sh
 testapps/corelib/  자바 기본 부품 검사용 자바 프로그램(Cases.java)과 build.sh
 third_party/aosp-libcore/  AOSP 6.0.1에서 가져온 자바 소스(src/, 원본 그대로), NOTICE,
                    add.sh(파일 가져오기), build.sh(core.dex 만들기), README.md
-tests/fixtures/    빌드된 hello.apk, counter.apk, memo.apk, label.apk, menu.apk, draw.apk, motion.apk, settings.apk, widgets.apk, sound.apk, stack.apk, web.apk, interp*.dex, corelib.dex, *.expected.txt (커밋됨)
+tests/fixtures/    빌드된 hello.apk, counter.apk, memo.apk, label.apk, menu.apk, draw.apk, motion.apk, settings.apk, widgets.apk, sound.apk, stack.apk, ledger.apk, web.apk, interp*.dex, corelib.dex, *.expected.txt (커밋됨)
 docs/THIRD-PARTY.md  외부 코드·도구 라이선스 기록
 ```
 
@@ -417,6 +419,28 @@ ARM 번역, .so 로딩, OpenGL ES, 구글 플레이 서비스, 게임 호환, �
   `java.util.concurrent`·`java.nio`(3), 창 가장자리 알림(`OnApplyWindowInsetsListener`, 3).
   다음에 넓힌다면 `org.json`·날짜·`ViewTreeObserver`·`GridView`가 값이 싸고, WebView·
   데이터베이스·`Fragment`는 큰 일이다.
+
+### 데이터베이스 (완료)
+- 밑에서 일하는 것은 폰에서처럼 진짜 SQLite다 (`rusqlite` 크레이트에 담긴 SQLite 소스를 함께
+  빌드한다. SQLite는 저작권이 없는 공개 코드다). 그래서 SQL 문법과 파일 형식이 폰과 같고,
+  파일도 같은 자리(`<앱 폴더>/databases/이름`)에 생긴다. 폰에서 가져온 데이터베이스 파일도 읽힌다.
+- 자바 쪽은 직접 썼다 (`core/java/android/database`): `SQLiteDatabase`(`execSQL`, `rawQuery`,
+  `query`, `insert`·`update`·`delete`·`replace`와 겹칠 때 방식, 트랜잭션(겹쳐 열기 포함), 판 번호,
+  `compileStatement`), `SQLiteOpenHelper`(처음 만들기·판 올리기·내리기), `SQLiteStatement`,
+  `SQLiteQueryBuilder`, `Cursor`·`AbstractCursor`·`MatrixCursor`·`CursorWrapper`, `ContentValues`,
+  `DatabaseUtils`(일부). `Context`의 `openOrCreateDatabase`·`getDatabasePath`·`deleteDatabase`·
+  `databaseList`. 런타임 쪽 창구는 `android/db.rs`.
+- 오류는 자바 예외다: 틀린 명령·망가진 파일은 `SQLiteException`, 표의 조건을 어기면
+  `SQLiteConstraintException`, 열 수 없으면 `SQLiteCantOpenDatabaseException`.
+- 폰과 다른 점: 찾은 줄들은 찾을 때 한꺼번에 가져와 들고 있는다 (아주 많은 줄을 찾으면
+  느리고 메모리를 쓴다). 글 비교 방식 `LOCALIZED`·`UNICODE`는 글자 번호순이다. 미리 쓰기
+  기록(WAL)은 켜지 않는다. 앱이 닫지 않고 버린 데이터베이스는 열린 채 남는다 (64개까지).
+  커서가 바뀐 것을 알려 주는 일(`ContentObserver`, `requery`가 다시 찾기)은 없다.
+- 아직 없는 것: `ContentProvider`·`ContentResolver`(다른 앱과 자료 주고받기), `CursorAdapter`·
+  `SimpleCursorAdapter`(커서를 목록에 잇기), `SQLiteDatabase.query`의 취소, Room(AndroidX).
+- 확인: `testapps/ledger`와 `crates/meari-runtime/tests/ledger.rs`(6개: 넣고 고치고 지우기와
+  정수·실수·바이트들이 그대로 나오는지, 묶음의 확정과 되돌리기, 오류가 자바 예외인지, 다시
+  켜도 남는지와 파일이 진짜 SQLite 파일인지, 망가진 파일, 수집 뒤에도 도는지).
 
 ### 큰 수, 정규식, 객체 저장, 격자 배치 (완료)
 - 목표였던 RPN(`com.ath0.rpn`, GPL-3.0. 저장소에 넣지 않는다)이 된다: 처음 켜면 라이선스
@@ -707,8 +731,7 @@ ARM 번역, .so 로딩, OpenGL ES, 구글 플레이 서비스, 게임 호환, �
   보는 테스트, `counter.apk`를 두 번 실행해 숫자가 이어지는지 보는 테스트
   (`crates/meari-player/tests/cli.rs`. 윈도우 CI에서는 진짜 창을 거친다). Wine에서
   `AppData\Local\Meari\dev.meari.counter\files\count.txt`가 생기는 것도 확인했다.
-- 아직 없는 것: 공유 저장소(`/sdcard`, `getExternalFilesDir`), `SharedPreferences`,
-  데이터베이스, 남은 용량 묻기, `deleteOnExit`, 심볼릭 링크.
+- 아직 없는 것: 공유 저장소(`/sdcard`, `getExternalFilesDir`), 남은 용량 묻기, `deleteOnExit`, 심볼릭 링크.
 
 ### 첫 진짜 앱: Dodge (됨)
 - 목표: F-Droid의 오픈소스 게임 Dodge(`com.dozingcatsoftware.dodge`, GPL-3.0)를 고치지

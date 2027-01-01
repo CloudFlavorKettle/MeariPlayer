@@ -13,6 +13,21 @@ public final class Host {
     /** 맨 위 화면의 내용 뷰. 없으면 빈 뷰. */
     public static native android.view.View decorView();
 
+    // ---- 데이터베이스 (값의 모양: null, String, byte[], 길이 1인 long[]·double[]) ----
+
+    /** 데이터베이스를 연다. path가 null이면 메모리 안에만 있는 것. 돌려주는 것은 번호. */
+    public static native int dbOpen(String path, boolean create, boolean readOnly);
+
+    public static native void dbClose(int handle);
+
+    /** 명령을 돌리고 바뀐 줄 수를 돌려준다. */
+    public static native int dbExec(int handle, String sql, Object[] args);
+
+    public static native long dbLastInsert(int handle);
+
+    /** 찾는다. 첫 칸은 칸 이름들(String[]), 그 뒤는 줄마다 Object[]. */
+    public static native Object[] dbQuery(int handle, String sql, Object[] args);
+
     public static native int windowWidth();
 
     public static native int windowHeight();

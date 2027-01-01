@@ -25,6 +25,7 @@ DEX 파서(`crates/meari-dex`)도 AOSP 문서 "Dalvik Executable format"에 공�
 | num-bigint, num-integer, num-traits (와 빌드 때만 쓰는 autocfg) | 큰 수 계산 (`BigInteger`·`BigDecimal`의 밑) | MIT 또는 Apache-2.0 |
 | fancy-regex와 그 하위 의존성(regex-automata, regex-syntax, bit-set, bit-vec 등) | 정규식 | fancy-regex: MIT. 나머지: MIT 또는 Apache-2.0 |
 | lewton과 그 하위 의존성(ogg, byteorder, tinyvec) | 앱의 소리 파일(Ogg Vorbis) 풀기 | lewton: MIT 또는 Apache-2.0. ogg: BSD-3-Clause. byteorder: Unlicense 또는 MIT. tinyvec: Zlib, Apache-2.0 또는 MIT |
+| rusqlite, libsqlite3-sys와 그 하위 의존성(hashlink, hashbrown, foldhash, fallible-iterator, fallible-streaming-iterator, smallvec, bitflags 등. 빌드 때만 쓰는 cc 등) | 데이터베이스 (`SQLiteDatabase`의 밑). libsqlite3-sys에 담긴 SQLite 3.55.0의 C 소스를 함께 빌드해 실행 파일에 넣는다 | rusqlite·libsqlite3-sys: MIT. SQLite 자체: 저작권 없음(public domain). foldhash: Zlib. 나머지: MIT 또는 Apache-2.0 |
 | windows-sys (윈도우에서만) | Win32 API 호출 | MIT 또는 Apache-2.0 |
 
 정확한 목록과 버전은 `Cargo.lock`과 `cargo tree`로 확인한다.

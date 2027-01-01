@@ -87,6 +87,8 @@ pub struct Runtime {
     pub(crate) audio: crate::audio::Mixer,
     /// 앱이 만든 정규식들.
     pub(crate) regexes: crate::regex::Regexes,
+    /// 앱이 열어 둔 데이터베이스들.
+    pub(crate) databases: crate::android::db::Databases,
     /// 앱 전체에 하나 있는 객체 (`android.app.Application`). 매니페스트에 클래스가 적혀
     /// 있을 때만 있다.
     pub(crate) application: Option<ObjRef>,
@@ -215,6 +217,7 @@ impl Runtime {
             clipboard: Box::new(crate::android::parts::MemoryClipboard::default()),
             audio: crate::audio::Mixer::default(),
             regexes: Default::default(),
+            databases: Default::default(),
             application: None,
             app_version: (0, None),
             dark_theme: false,
