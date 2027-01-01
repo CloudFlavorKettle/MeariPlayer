@@ -48,8 +48,10 @@ crates/
     exec/            Executor 트레이트 + 해석기 (JIT 교체 지점)
     heap.rs          객체 저장소 (핸들 방식)
     java.rs          java.lang.* 최소 구현 (Object, String, StringBuilder)
-    android/         Activity, View, TextView, Button …          (5단계에서 추가)
-    host/            창·그리기·입력 트레이트 + 헤드리스 구현       (5~6단계에서 추가)
+    android/         Activity, View, LinearLayout, TextView, Button
+      ui.rs            뷰 트리의 배치, 그리기, 클릭 전달
+    canvas.rs        Canvas 트레이트(그리기 인터페이스) + 기록용 HeadlessCanvas
+    app.rs           App: APK를 열어 실행. 플레이어는 render와 click만 부른다
   meari-player/    `meari` 실행 파일, Win32 구현                 (있음)
   meari-link/      메아리 링크                                   (나중에)
 testapps/hello/    테스트 앱 자바 소스와 build.sh
@@ -64,7 +66,7 @@ cargo clippy --all-targets -- -D warnings    # 린트 (CI에서 경고는 실패
 cargo fmt                                    # 포맷
 cargo run -- manifest tests/fixtures/hello.apk
 cargo run -- dex tests/fixtures/hello.apk --code   # 명령어까지
-cargo run -- run tests/fixtures/hello.apk          # 아직 없는 것에서 멈추고 이름을 알려 준다
+cargo run -- run tests/fixtures/hello.apk --click 200,50   # 창 없이 실행, 화면 내용을 글로 출력
 ```
 테스트 앱을 고쳤을 때만 `testapps/hello/build.sh`로 hello.apk를 다시 만든다
 (필요한 도구는 스크립트 머리말 참고).
@@ -80,7 +82,7 @@ cargo run -- run tests/fixtures/hello.apk          # 아직 없는 것에서 멈
 | 2 | classes.dex 파싱 | `meari dex hello.apk`가 클래스·메서드 목록 출력 | 완료 |
 | 3 | `Executor` 트레이트와 해석기 (hello.apk가 쓰는 명령어 17종만) | 미지원 명령어는 이름을 찍고 중단 | 완료 |
 | 4 | `Object`, `String`, `StringBuilder` 등 자바 기본 클래스 | 미구현 메서드는 `클래스->메서드`를 담은 오류로 멈춤 | 완료 |
-| 5 | `Activity`, `TextView`, `Button`, `OnClickListener` | 헤드리스 테스트: onCreate → 클릭 → 글자 변경 | |
+| 5 | `Activity`, `TextView`, `Button`, `OnClickListener` | 헤드리스 테스트: onCreate → 클릭 → 글자 변경 | 완료 |
 | 6 | Win32 창, 그리기, 클릭을 onClick으로 전달 | `meari run hello.apk` | |
 
 완료 기준: `meari run hello.apk`로 창이 뜨고 버튼이 동작한다.
@@ -98,6 +100,10 @@ ARM 번역, .so 로딩, OpenGL ES, 구글 플레이 서비스, 게임 호환, �
 - 런타임에서 미뤄 둔 것 (만나면 이름을 담은 오류로 멈춘다): 자바 예외(throw,
   try/catch), long·double 값, static 필드와 정적 초기화(`<clinit>`), 배열,
   분기·반복 명령어, 인터페이스의 default 메서드, 쓰레기 수집(지금은 객체가 계속 남음).
+- 안드로이드 쪽에서 미뤄 둔 것: Activity 생명주기는 onCreate만 부른다(onStart,
+  onResume 없음). 배치는 안드로이드의 측정 규칙을 크게 줄인 것이다(LayoutParams,
+  여백, 정렬, 글자 크기 지정 없음). 뷰의 그리기는 Rust 쪽에 고정되어 있어 앱이
+  onDraw를 재정의하는 커스텀 뷰는 아직 안 된다.
 - 해석기는 자바 호출마다 Rust 스택을 쓴다. 호출 깊이를 256으로 제한해 두었으니,
   실제 앱을 돌릴 때는 큰 스택을 가진 전용 스레드에서 실행하고 한도를 올린다.
 - 검토 후보로만 기록: 윈도우 커널 드라이버로 안드로이드(리눅스)의 요청을 직접

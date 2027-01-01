@@ -7,7 +7,5 @@ license.workspace = true
 repository.workspace = true
 
 [dependencies]
-meari-dex.workspace = true
-
-[dev-dependencies]
 meari-apk.workspace = true
+meari-dex.workspace = true

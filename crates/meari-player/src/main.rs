@@ -6,7 +6,8 @@ use meari_apk::axml::Value as XmlValue;
 use meari_apk::Apk;
 use meari_dex::access::{self, Kind};
 use meari_dex::{insn, Dex, EncodedMethod};
-use meari_runtime::{Runtime, Value};
+use meari_runtime::canvas::{DrawCommand, HeadlessCanvas};
+use meari_runtime::App;
 
 const USAGE: &str = "\
 메아리 플레이어 — 윈도우에서 안드로이드 앱 실행
@@ -15,7 +16,8 @@ const USAGE: &str = "\
   meari manifest <apk>   패키지와 시작 Activity 출력
   meari dex <apk>        클래스·메서드 목록 출력
   meari dex <apk> --code 명령어까지 출력
-  meari run <apk>        앱 실행 (만드는 중: 아직 화면이 없어 도중에 멈춥니다)
+  meari run <apk> [--click X,Y]...
+                         앱 실행 (만드는 중: 아직 창이 없어 화면 내용을 글로 출력)
 ";
 
 fn main() -> ExitCode {
@@ -25,7 +27,13 @@ fn main() -> ExitCode {
         ["manifest", apk] => cmd_manifest(apk),
         ["dex", apk] => cmd_dex(apk, false),
         ["dex", apk, "--code"] | ["dex", "--code", apk] => cmd_dex(apk, true),
-        ["run", apk] => cmd_run(apk),
+        ["run", apk, rest @ ..] => match parse_clicks(rest) {
+            Some(clicks) => cmd_run(apk, &clicks),
+            None => {
+                eprint!("{USAGE}");
+                return ExitCode::from(2);
+            }
+        },
         [] | ["help" | "--help" | "-h"] => {
             print!("{USAGE}");
             return ExitCode::SUCCESS;
@@ -85,27 +93,9 @@ fn cmd_manifest(path: &str) -> Result<(), Box<dyn std::error::Error>> {
     Ok(())
 }
 
-/// APK 안의 DEX 파일 이름들: classes.dex, classes2.dex, classes3.dex …
-fn dex_file_names(apk: &Apk<std::fs::File>) -> Vec<String> {
-    let number = |name: &str| -> Option<u32> {
-        let digits = name.strip_prefix("classes")?.strip_suffix(".dex")?;
-        match digits {
-            "" => Some(1),
-            _ if digits.bytes().all(|b| b.is_ascii_digit()) => digits.parse().ok(),
-            _ => None,
-        }
-    };
-    let mut names: Vec<(u32, String)> = apk
-        .file_names()
-        .filter_map(|name| Some((number(name)?, name.to_string())))
-        .collect();
-    names.sort();
-    names.into_iter().map(|(_, name)| name).collect()
-}
-
 fn cmd_dex(path: &str, show_code: bool) -> Result<(), Box<dyn std::error::Error>> {
     let mut apk = Apk::open(path)?;
-    let names = dex_file_names(&apk);
+    let names = apk.dex_file_names();
     if names.is_empty() {
         return Err("APK 안에 classes.dex가 없습니다".into());
     }
@@ -187,29 +177,55 @@ fn print_class(dex: &Dex, class: &meari_dex::ClassDef, show_code: bool) {
     class.virtual_methods.iter().for_each(print_method);
 }
 
-/// 앱을 실행한다. 지금은 시작 Activity를 만들고 onCreate를 부르는 데까지다.
-fn cmd_run(path: &str) -> Result<(), Box<dyn std::error::Error>> {
-    let mut apk = Apk::open(path)?;
-    let manifest = apk.manifest()?;
-    let launcher = manifest
-        .launcher_activity()
-        .ok_or("시작 Activity(MAIN + LAUNCHER)를 찾지 못했습니다")?;
-    let descriptor = format!("L{};", launcher.class_name.replace('.', "/"));
+/// 창 없이 실행할 때 쓰는 화면 크기.
+const HEADLESS_SIZE: (i32, i32) = (400, 300);
 
-    let mut runtime = Runtime::new()?;
-    let names = dex_file_names(&apk);
-    if names.is_empty() {
-        return Err("APK 안에 classes.dex가 없습니다".into());
+/// 앱을 실행한다. 아직 창이 없으므로, 화면에 그려질 내용을 글로 출력한다.
+/// `clicks`의 좌표를 차례로 클릭하고 그때마다 화면을 다시 출력한다.
+fn cmd_run(path: &str, clicks: &[(i32, i32)]) -> Result<(), Box<dyn std::error::Error>> {
+    let mut app = App::open(path)?;
+    println!("앱: {} ({})", app.title(), app.package());
+    println!("창 표시는 아직 구현되지 않았습니다. 그려질 내용을 글로 보여 줍니다.");
+    print_screen(&mut app)?;
+    for &(x, y) in clicks {
+        println!();
+        if app.click(x, y)? {
+            println!("({x}, {y}) 클릭 → 앱이 처리했습니다.");
+        } else {
+            println!("({x}, {y}) 클릭 → 그 자리에 누를 수 있는 것이 없습니다.");
+        }
+        print_screen(&mut app)?;
     }
-    for name in names {
-        runtime.load_dex(Dex::parse(&apk.read_file(&name)?)?)?;
-    }
-
-    println!("시작 Activity: {}", launcher.class_name);
-    let class = runtime.find_class(&descriptor)?;
-    let activity = runtime.new_object(class)?;
-    runtime.call(&descriptor, "<init>()V", &[activity.into()])?;
-    runtime.call_virtual(activity, "onCreate(Landroid/os/Bundle;)V", &[Value::NULL])?;
-    println!("onCreate까지 실행했습니다. 화면 표시는 아직 구현되지 않았습니다.");
     Ok(())
+}
+
+fn print_screen(app: &mut App) -> Result<(), Box<dyn std::error::Error>> {
+    let (width, height) = HEADLESS_SIZE;
+    let mut canvas = HeadlessCanvas::new();
+    app.render(&mut canvas, width, height)?;
+    println!("화면 {width}x{height}:");
+    // 첫 명령은 창 전체를 지우는 것이라 생략한다.
+    for command in canvas.commands.iter().skip(1) {
+        match command {
+            DrawCommand::FillRect { rect, color } => println!(
+                "  사각형 ({}, {}) {}x{} 색 #{:06X}",
+                rect.x, rect.y, rect.width, rect.height, color.0
+            ),
+            DrawCommand::Text { text, x, y, .. } => println!("  글자 ({x}, {y}) {text:?}"),
+        }
+    }
+    Ok(())
+}
+
+/// `--click X,Y` 인자들을 좌표 목록으로 읽는다.
+fn parse_clicks(args: &[&str]) -> Option<Vec<(i32, i32)>> {
+    let mut clicks = Vec::new();
+    for pair in args.chunks(2) {
+        let ["--click", position] = pair else {
+            return None;
+        };
+        let (x, y) = position.split_once(',')?;
+        clicks.push((x.trim().parse().ok()?, y.trim().parse().ok()?));
+    }
+    Some(clicks)
 }

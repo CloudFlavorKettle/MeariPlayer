@@ -17,6 +17,14 @@ fn lists_files_in_apk() {
 }
 
 #[test]
+fn finds_dex_files() {
+    assert_eq!(
+        Apk::open(HELLO_APK).unwrap().dex_file_names(),
+        ["classes.dex"]
+    );
+}
+
+#[test]
 fn reads_manifest() {
     let manifest = Apk::open(HELLO_APK).unwrap().manifest().unwrap();
     assert_eq!(manifest.package, "dev.meari.hello");

@@ -50,6 +50,27 @@ impl<R: Read + Seek> Apk<R> {
         self.zip.file_names()
     }
 
+    /// APK 안의 DEX 파일 이름들을 순서대로: classes.dex, classes2.dex, classes3.dex …
+    pub fn dex_file_names(&self) -> Vec<String> {
+        let number = |name: &str| -> Option<u32> {
+            let digits = name.strip_prefix("classes")?.strip_suffix(".dex")?;
+            match digits {
+                "" => Some(1),
+                _ if digits.bytes().all(|b| b.is_ascii_digit()) => digits.parse().ok(),
+                _ => None,
+            }
+        };
+        let mut names: Vec<(u32, &str)> = self
+            .file_names()
+            .filter_map(|name| Some((number(name)?, name)))
+            .collect();
+        names.sort();
+        names
+            .into_iter()
+            .map(|(_, name)| name.to_string())
+            .collect()
+    }
+
     /// APK 안의 파일 하나를 통째로 읽는다.
     pub fn read_file(&mut self, name: &str) -> Result<Vec<u8>> {
         let entry = match self.zip.by_name(name) {

@@ -3,6 +3,7 @@
 //! 테스트 앱에 필요한 것부터 최소한으로 채운다. 여기에 없는 메서드를 앱이 부르면
 //! `MethodNotFound` 오류에 클래스와 메서드 이름이 담겨 나오므로, 그때 더한다.
 
+use crate::native::{int, reference, this};
 use crate::{ErrorKind, Native, NativeClass, ObjRef, Result, Runtime, Value};
 
 pub const OBJECT: &str = "Ljava/lang/Object;";
@@ -139,31 +140,6 @@ pub(crate) fn register(runtime: &mut Runtime) -> Result<()> {
             }),
     )?;
     Ok(())
-}
-
-// 아래 도우미들은 Runtime::invoke가 인자의 개수와 종류를 이미 검사했다는 데 기댄다.
-
-/// 인스턴스 메서드의 `this`. invoke가 null이 아님을 보장한다.
-fn this(args: &[Value]) -> ObjRef {
-    match args[0] {
-        Value::Ref(Some(object)) => object,
-        _ => unreachable!("invoke가 this를 검사한다"),
-    }
-}
-
-/// `index`번째 인자를 참조로 읽는다. null이면 `None`.
-fn reference(args: &[Value], index: usize) -> Option<ObjRef> {
-    match args[index] {
-        Value::Ref(object) => object,
-        _ => unreachable!("invoke가 인자 종류를 검사한다"),
-    }
-}
-
-fn int(args: &[Value], index: usize) -> i32 {
-    match args[index] {
-        Value::Int(value) => value,
-        _ => unreachable!("invoke가 인자 종류를 검사한다"),
-    }
 }
 
 fn utf16(text: &str) -> Vec<u16> {

@@ -30,6 +30,8 @@ pub struct Runtime {
     executor: Rc<dyn Executor>,
     call_depth: usize,
     link_depth: usize,
+    /// 화면을 다시 그려야 하는 변화가 있었는가.
+    redraw_requested: bool,
 }
 
 impl Runtime {
@@ -49,6 +51,7 @@ impl Runtime {
             executor,
             call_depth: 0,
             link_depth: 0,
+            redraw_requested: false,
         };
         java::register(&mut runtime)?;
         Ok(runtime)
@@ -372,6 +375,23 @@ impl Runtime {
     /// 문자열 객체의 내용. 문자열이 아니면 `None`.
     pub fn string_value(&self, object: ObjRef) -> Option<String> {
         self.string_units(object).map(String::from_utf16_lossy)
+    }
+
+    // ---- 화면 ----
+
+    /// 화면에 보이는 것이 바뀌었음을 알린다 (안드로이드의 `invalidate`).
+    pub fn request_redraw(&mut self) {
+        self.redraw_requested = true;
+    }
+
+    /// 다시 그리기 요청이 있는가.
+    pub fn redraw_requested(&self) -> bool {
+        self.redraw_requested
+    }
+
+    /// 다시 그리기 요청이 있었는지 확인하고 지운다.
+    pub fn take_redraw_request(&mut self) -> bool {
+        std::mem::take(&mut self.redraw_requested)
     }
 
     // ---- 호출 ----

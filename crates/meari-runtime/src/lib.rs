@@ -4,15 +4,23 @@
 //! - [`exec::Executor`]: 바이트코드를 실제로 실행하는 부품. 지금은 해석기
 //!   ([`exec::Interpreter`]) 하나뿐이고, 나중에 JIT/AOT로 바꿔 끼울 수 있다.
 //! - [`java`]: 자바 기본 클래스의 네이티브 구현.
+//! - [`android`]: 안드로이드 API(Activity, View …)의 네이티브 구현.
+//! - [`canvas`]: 화면 그리기 인터페이스. 창이 있는 쪽(플레이어)이 구현한다.
+//! - [`App`]: APK 하나를 열어 실행하는 가장 바깥의 창구.
 
+pub mod android;
+mod app;
+pub mod canvas;
 mod class;
 mod error;
 pub mod exec;
 mod heap;
 pub mod java;
+mod native;
 mod runtime;
 mod value;
 
+pub use app::App;
 pub use class::{Body, Class, ClassId, Kind, Method, MethodId, NativeClass, NativeFn};
 pub use error::{Error, ErrorKind, Result};
 pub use heap::{Native, Object};

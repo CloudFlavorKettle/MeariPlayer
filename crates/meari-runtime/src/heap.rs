@@ -1,5 +1,6 @@
 use std::num::NonZeroU32;
 
+use crate::android::{ActivityData, ViewData};
 use crate::{ClassId, ObjRef, Value};
 
 /// 힙에 있는 객체 하나.
@@ -19,6 +20,10 @@ pub enum Native {
     String(Box<[u16]>),
     /// `java.lang.StringBuilder`가 모으고 있는 글자들.
     StringBuilder(Vec<u16>),
+    /// `android.view.View`와 그 하위 클래스의 상태.
+    View(Box<ViewData>),
+    /// `android.app.Activity`의 상태.
+    Activity(ActivityData),
 }
 
 /// 객체들이 사는 곳. 객체는 번호(핸들)로 가리킨다.

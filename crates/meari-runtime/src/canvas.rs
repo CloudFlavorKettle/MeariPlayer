@@ -1,0 +1,126 @@
+//! 화면 그리기 인터페이스.
+//!
+//! 뷰는 윈도우의 기본 컨트롤을 쓰지 않고 [`Canvas`]에 직접 그린다. 실제 창에서는
+//! 플레이어가 Win32로 구현하고, 테스트에서는 [`HeadlessCanvas`]가 그리기 명령을
+//! 기록만 한다.
+
+/// 왼쪽 위 모서리와 크기. 단위는 픽셀.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub struct Rect {
+    pub x: i32,
+    pub y: i32,
+    pub width: i32,
+    pub height: i32,
+}
+
+impl Rect {
+    pub fn new(x: i32, y: i32, width: i32, height: i32) -> Rect {
+        Rect {
+            x,
+            y,
+            width,
+            height,
+        }
+    }
+
+    pub fn contains(&self, x: i32, y: i32) -> bool {
+        x >= self.x && y >= self.y && x - self.x < self.width && y - self.y < self.height
+    }
+
+    pub fn center(&self) -> (i32, i32) {
+        (self.x + self.width / 2, self.y + self.height / 2)
+    }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub struct Size {
+    pub width: i32,
+    pub height: i32,
+}
+
+/// 색. `0xRRGGBB`.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Color(pub u32);
+
+impl Color {
+    pub const WHITE: Color = Color(0xFFFFFF);
+    pub const BLACK: Color = Color(0x000000);
+}
+
+pub trait Canvas {
+    /// 글자를 그렸을 때 차지할 크기. `font_px`는 글자 높이(픽셀).
+    fn text_size(&mut self, text: &str, font_px: i32) -> Size;
+
+    fn fill_rect(&mut self, rect: Rect, color: Color);
+
+    /// `(x, y)`를 왼쪽 위로 해서 글자를 그린다.
+    fn draw_text(&mut self, text: &str, x: i32, y: i32, font_px: i32, color: Color);
+}
+
+/// [`HeadlessCanvas`]가 기록한 그리기 명령.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum DrawCommand {
+    FillRect {
+        rect: Rect,
+        color: Color,
+    },
+    Text {
+        text: String,
+        x: i32,
+        y: i32,
+        font_px: i32,
+        color: Color,
+    },
+}
+
+/// 실제로 그리지 않고 명령을 기록하는 캔버스. 글자 크기는 글꼴 없이 정해진
+/// 규칙으로 계산한다: 높이는 `font_px`, 너비는 ASCII 글자가 `font_px / 2`,
+/// 그 밖의 글자(한글 등)가 `font_px`.
+#[derive(Debug, Default)]
+pub struct HeadlessCanvas {
+    pub commands: Vec<DrawCommand>,
+}
+
+impl HeadlessCanvas {
+    pub fn new() -> Self {
+        Self::default()
+    }
+
+    /// 그려진 글자들만 순서대로.
+    pub fn texts(&self) -> Vec<&str> {
+        self.commands
+            .iter()
+            .filter_map(|command| match command {
+                DrawCommand::Text { text, .. } => Some(text.as_str()),
+                _ => None,
+            })
+            .collect()
+    }
+}
+
+impl Canvas for HeadlessCanvas {
+    fn text_size(&mut self, text: &str, font_px: i32) -> Size {
+        let width = text
+            .chars()
+            .map(|c| if c.is_ascii() { font_px / 2 } else { font_px })
+            .sum();
+        Size {
+            width,
+            height: font_px,
+        }
+    }
+
+    fn fill_rect(&mut self, rect: Rect, color: Color) {
+        self.commands.push(DrawCommand::FillRect { rect, color });
+    }
+
+    fn draw_text(&mut self, text: &str, x: i32, y: i32, font_px: i32, color: Color) {
+        self.commands.push(DrawCommand::Text {
+            text: text.to_string(),
+            x,
+            y,
+            font_px,
+            color,
+        });
+    }
+}
