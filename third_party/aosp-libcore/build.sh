@@ -6,14 +6,18 @@
 # 이 파일들은 가져오지 않은 다른 libcore 클래스들도 참조한다. 컴파일할 때만 그
 # 소스가 필요하고(LIBCORE_SRC), core.dex에는 위 두 폴더에 있는 클래스만 들어간다.
 #
-# 필요한 것: JDK, R8/D8 jar, libcore 소스 (README.md 참고)
-# 사용법: R8_JAR=/path/r8lib.jar LIBCORE_SRC=/path/libcore ./build.sh
+# 직접 쓴 부품에는 안드로이드 부품(android.*)도 있다. 이들은 런타임이 Rust로 구현한
+# 클래스(View 등)를 참조하므로, 컴파일할 때만 android.jar에서 그 모양을 읽는다.
+#
+# 필요한 것: JDK, R8/D8 jar, libcore 소스 (README.md 참고), android.jar (API 23)
+# 사용법: R8_JAR=/path/r8lib.jar LIBCORE_SRC=/path/libcore [ANDROID_JAR=/path/android.jar] ./build.sh
 set -euo pipefail
 
 here="$(cd "$(dirname "$0")" && pwd)"
 own="$here/../../crates/meari-runtime/core/java"
 out="$here/../../crates/meari-runtime/core/core.dex"
 : "${R8_JAR:?R8_JAR에 r8lib.jar 경로를 지정하세요}"
+android_jar="${ANDROID_JAR:-/usr/lib/android-sdk/platforms/android-23/android.jar}"
 : "${LIBCORE_SRC:?LIBCORE_SRC에 libcore 소스 경로를 지정하세요}"
 
 work="$(mktemp -d)"
@@ -36,7 +40,8 @@ sed "s#^#$own/#" "$work/own.txt" >> "$work/paths.txt"
 # 경고는 많으므로 숨기고, 컴파일이 실패했을 때만 내용을 보여 준다.
 # -implicit:none: 이름만 참조되는 다른 libcore 소스는 모양(선언)만 읽고 컴파일하지 않는다.
 if ! javac -nowarn -Xlint:none -implicit:none -encoding UTF-8 -source 8 -target 8 \
-    -bootclasspath "$work/empty" -sourcepath "$sourcepath" -d "$work/classes" \
+    -bootclasspath "$work/empty" -cp "$android_jar" -Xprefer:source \
+    -sourcepath "$sourcepath" -d "$work/classes" \
     @"$work/paths.txt" > "$work/javac.log" 2>&1; then
     grep -v -e '^warning:' -e '^Note:' "$work/javac.log" >&2
     exit 1

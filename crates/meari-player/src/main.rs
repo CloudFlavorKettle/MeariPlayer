@@ -16,6 +16,7 @@ const USAGE: &str = "\
 사용법:
   meari manifest <apk>   패키지와 시작 Activity 출력
   meari resources <apk>  리소스(글자·색·파일 등) 목록 출력
+  meari xml <apk> <파일> APK 안의 바이너리 XML(화면 등)을 글로 출력
   meari dex <apk>        클래스·메서드 목록 출력
   meari dex <apk> --code 명령어까지 출력
   meari run <apk>        앱을 창에 띄워 실행 (윈도우)
@@ -34,6 +35,7 @@ fn main() -> ExitCode {
     let result = match args.as_slice() {
         ["manifest", apk] => cmd_manifest(apk),
         ["resources", apk] => cmd_resources(apk),
+        ["xml", apk, file] => cmd_xml(apk, file),
         ["dex", apk] => cmd_dex(apk, false),
         ["dex", apk, "--code"] | ["dex", "--code", apk] => cmd_dex(apk, true),
         ["run", apk, rest @ ..] => match parse_run_options(rest) {
@@ -78,7 +80,7 @@ fn cmd_resources(path: &str) -> Result<(), Box<dyn std::error::Error>> {
             Some(ResValue::String(text)) => format!("{text:?}"),
             Some(ResValue::Color(color)) => format!("#{color:08x}"),
             Some(ResValue::Reference(to)) => format!("→ {}", resources.describe(*to)),
-            Some(ResValue::Bag(items)) => format!("(묶음 {}개)", items.len()),
+            Some(ResValue::Bag { items, .. }) => format!("(묶음 {}개)", items.len()),
             Some(ResValue::Dimension { value, unit }) => format!("{value}{unit:?}").to_lowercase(),
             Some(ResValue::Int(n)) => n.to_string(),
             Some(ResValue::Bool(b)) => b.to_string(),
@@ -97,6 +99,46 @@ fn cmd_resources(path: &str) -> Result<(), Box<dyn std::error::Error>> {
         };
         println!("{id:#010x}  {kind}/{name} = {value}{more}");
     }
+    Ok(())
+}
+
+/// APK 안의 바이너리 XML 파일을 들여쓰기한 글로 보여 준다.
+fn cmd_xml(path: &str, file: &str) -> Result<(), Box<dyn std::error::Error>> {
+    fn show(element: &meari_apk::axml::Element, resources: &meari_apk::Resources, depth: usize) {
+        let pad = "  ".repeat(depth);
+        println!("{pad}<{}>", element.name);
+        for attribute in &element.attributes {
+            let value = match &attribute.value {
+                XmlValue::String(text) => format!("{text:?}"),
+                XmlValue::Int(number) => number.to_string(),
+                XmlValue::Bool(flag) => flag.to_string(),
+                XmlValue::Reference(id) => resources.describe(*id),
+                XmlValue::Other { data_type, data } => {
+                    match meari_apk::resources::decode_value(*data_type, *data, &[]) {
+                        meari_apk::ResValue::Dimension { value, unit } => {
+                            format!("{value}{unit:?}").to_lowercase()
+                        }
+                        meari_apk::ResValue::Color(color) => format!("#{color:08x}"),
+                        meari_apk::ResValue::Float(number) => number.to_string(),
+                        _ => format!("(종류 {data_type:#04x}, 값 {data:#010x})"),
+                    }
+                }
+            };
+            let name = if attribute.name.is_empty() {
+                format!("{:#010x}", attribute.resource_id.unwrap_or(0))
+            } else {
+                attribute.name.clone()
+            };
+            println!("{pad}    {name} = {value}");
+        }
+        for child in &element.children {
+            show(child, resources, depth + 1);
+        }
+    }
+    let mut apk = Apk::open(path)?;
+    let resources = apk.resources()?;
+    let document = meari_apk::axml::parse(&apk.read_file(file)?)?;
+    show(&document.root, &resources, 0);
     Ok(())
 }
 
@@ -332,6 +374,15 @@ fn cmd_run(path: &str, options: RunOptions) -> Result<(), Box<dyn std::error::Er
 }
 
 fn print_screen(screen: &mut Screen) -> Result<(), Box<dyn std::error::Error>> {
+    // 받아 주기만 하고 하는 일이 없는 기능이 있었으면 알린다.
+    let notices = match screen {
+        Screen::Headless(app) => app.take_notices(),
+        #[cfg(windows)]
+        Screen::Window(window) => window.take_notices(),
+    };
+    for notice in notices {
+        eprintln!("알림: 받기만 하고 아직 하는 일이 없는 기능: {notice}");
+    }
     println!("화면:");
     // 첫 명령은 창 전체를 지우는 것이라 생략한다.
     for command in screen.draw()?.iter().skip(1) {
@@ -339,6 +390,10 @@ fn print_screen(screen: &mut Screen) -> Result<(), Box<dyn std::error::Error>> {
             DrawCommand::FillRect { rect, color } => println!(
                 "  사각형 ({}, {}) {}x{} 색 #{:06X}",
                 rect.x, rect.y, rect.width, rect.height, color.0
+            ),
+            DrawCommand::BlendRect { rect, color, alpha } => println!(
+                "  비치는 사각형 ({}, {}) {}x{} 색 #{:06X} 진하기 {}/255",
+                rect.x, rect.y, rect.width, rect.height, color.0, alpha
             ),
             DrawCommand::Text { text, x, y, .. } => println!("  글자 ({x}, {y}) {text:?}"),
         }

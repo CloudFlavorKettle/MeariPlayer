@@ -30,6 +30,15 @@ Wine처럼 앱의 요청을 가로채 윈도우 기능으로 대답한다.
 - AOSP 등 외부 코드를 가져올 때는 라이선스를 먼저 확인하고
   `docs/THIRD-PARTY.md`에 기록한다.
 
+## 지키는 선 (저작권과 보호 장치)
+- 남의 앱 파일(APK)을 저장소에 넣거나 메아리와 함께 배포하지 않는다. 사용자가 자기 앱을
+  가져온다. 시험용으로 받은 앱은 작업 폴더에만 두고 커밋하지 않는다. 저장소의 테스트 앱은
+  직접 만든 것만이다.
+- 복제 방지, 부정행위 방지, 기기 인증 같은 보호 장치를 뚫거나 속이는 기능을 만들지 않는다.
+  그런 검사에 걸리는 앱은 "안 됨"으로 둔다.
+- 구글 플레이 서비스 등 남의 소유인 부품을 함께 배포하지 않는다.
+- 남의 이름과 로고를 메아리의 것처럼 쓰지 않는다 ("안드로이드 앱을 실행한다"는 설명만).
+
 ## 확정된 결정
 - 구현 언어: Rust (stable). 라이선스: Apache-2.0.
 - 화면: 윈도우 기본 컨트롤을 쓰지 않는다. 뷰가 `Canvas` 인터페이스에 직접 그리고,
@@ -61,9 +70,15 @@ crates/
     files.rs         앱이 보는 경로를 이 컴퓨터의 폴더로 잇기, 파일 읽고 쓰기
     intrinsics.rs    가져온 클래스의 메서드 중 Rust로 대신 구현하는 것 (Math, Character 등의 네이티브)
     core/core.dex    AOSP에서 가져온 자바 기본 부품을 변환한 것. 실행 파일에 담긴다 (커밋됨)
-    core/java/       AOSP 것을 쓸 수 없어 메아리가 자바로 직접 쓴 부품. core.dex에 함께 들어간다
-    android/         Context(저장 폴더, 리소스), Resources, Activity, View, LinearLayout, TextView, Button
-      ui.rs            뷰 트리의 배치, 그리기, 클릭 전달
+    core/java/       AOSP 것을 쓸 수 없어 메아리가 자바로 직접 쓴 부품. core.dex에 함께 들어간다.
+                     안드로이드 부품 가운데 자바로 쓰는 편이 쉬운 것도 여기 있다 (android/:
+                     Bundle, Handler, Message, Paint, SurfaceView, Display, SharedPreferences 등.
+                     dev/meari/android/: 그 구현과, 런타임에 묻는 창구 Host)
+    android/         Context(저장 폴더, 리소스, 설정 저장소), Resources, Activity, Log
+      views.rs         뷰 클래스들: View, ViewGroup, LinearLayout, FrameLayout, TableLayout,
+                       TableRow, TextView, Button
+      inflate.rs       화면 XML(res/layout)을 읽어 뷰 만들기, XML 속성 적용
+      ui.rs            뷰 트리의 측정·배치, 그리기, 클릭 전달
     canvas.rs        Canvas 트레이트(그리기 인터페이스) + 기록용 HeadlessCanvas
     app.rs           App: APK를 열어 실행. 플레이어는 render와 click만 부른다
   meari-player/    실행 파일 둘                                  (있음)
@@ -84,11 +99,12 @@ testapps/hello/    테스트 앱 자바 소스와 build.sh
 testapps/counter/  파일 저장 테스트 앱 (누른 횟수를 저장해 두고 다시 켜면 이어서 센다)
 testapps/memo/     글자 입력 테스트 앱. 입력창(EditText)이 없는 동안은 "켜지지 않는 앱"의 본보기
 testapps/label/    리소스 테스트 앱 (앱 이름·글자·색을 리소스 번호로 꺼낸다)
+testapps/menu/     화면 XML 테스트 앱 (화면을 res/layout/main.xml로 만들고, 설정 저장소를 쓴다)
 testapps/interp/   해석기 검사용 자바 프로그램(Cases.java)과 build.sh
 testapps/corelib/  자바 기본 부품 검사용 자바 프로그램(Cases.java)과 build.sh
 third_party/aosp-libcore/  AOSP 6.0.1에서 가져온 자바 소스(src/, 원본 그대로), NOTICE,
                    add.sh(파일 가져오기), build.sh(core.dex 만들기), README.md
-tests/fixtures/    빌드된 hello.apk, counter.apk, memo.apk, label.apk, interp*.dex, corelib.dex, *.expected.txt (커밋됨)
+tests/fixtures/    빌드된 hello.apk, counter.apk, memo.apk, label.apk, menu.apk, interp*.dex, corelib.dex, *.expected.txt (커밋됨)
 docs/THIRD-PARTY.md  외부 코드·도구 라이선스 기록
 ```
 
@@ -99,6 +115,7 @@ cargo clippy --all-targets -- -D warnings    # 린트 (CI에서 경고는 실패
 cargo fmt                                    # 포맷
 cargo run -- manifest tests/fixtures/hello.apk
 cargo run -- resources tests/fixtures/label.apk    # 리소스(글자·색·파일) 목록
+cargo run -- xml tests/fixtures/menu.apk res/layout/main.xml   # 화면 XML을 글로
 cargo run -- dex tests/fixtures/hello.apk --code   # 명령어까지
 cargo run -- run tests/fixtures/hello.apk                  # 창을 띄운다 (윈도우)
 cargo run -- run tests/fixtures/hello.apk --click 200,45   # 클릭하고 화면 내용을 글로 출력한 뒤 끝냄
@@ -108,7 +125,7 @@ cargo build && target\debug\meariw                        # 관리 창 (윈도�
 cargo build && target\debug\meari register                 # .apk 더블클릭 등록 (윈도우)
 target\debug\meari unregister                              # 등록 해제
 ```
-테스트 앱을 고쳤을 때만 `testapps/hello/build.sh`로 hello.apk를 다시 만든다 (`testapps/counter`, `testapps/memo`, `testapps/label`도 같다)
+테스트 앱을 고쳤을 때만 `testapps/hello/build.sh`로 hello.apk를 다시 만든다 (`testapps/counter`, `testapps/memo`, `testapps/label`, `testapps/menu`도 같다)
 (필요한 도구는 스크립트 머리말 참고). `testapps/interp/build.sh`도 같다: Cases.java를
 고쳤을 때만 돌리며, DEX 둘과 함께 진짜 자바에서 돌린 기대 결과도 다시 만든다.
 
@@ -274,11 +291,40 @@ ARM 번역, .so 로딩, OpenGL ES, 구글 플레이 서비스, 게임 호환, �
 | 단계 | 내용 | 상태 |
 |---|---|---|
 | 1 | 리소스 표 읽기: 앱 이름, 글자, 색, 숫자 (`Resources`, `Context.getString`) | 완료 |
-| 2 | XML 화면 읽기(`setContentView(int)`, `findViewById`)와 Dodge가 쓰는 뷰들 | |
+| 2 | XML 화면 읽기(`setContentView(int)`, `findViewById`)와 Dodge가 쓰는 뷰들 | 완료 |
 | 3 | 직접 그리기: `Canvas`, `Paint`, `Path`, `Bitmap`, `SurfaceView` | |
 | 4 | 스레드와 `Handler`(게임이 스스로 움직이게) | |
 | 5 | 터치·키보드 입력, 설정 저장(`SharedPreferences`), 나머지 자잘한 것 | |
 
+- 2단계 뒤의 Dodge: 메뉴 화면이 폰에서와 같은 배치로 뜬다 (Wine에서 창으로 확인).
+  "Free Play"를 누르면 메뉴가 사라지고 게임이 시작되지만 게임판은 아직 그려지지 않는다
+  (SurfaceView가 자리만 차지한다). "Help/About"과 "Preferences"는 `android.content.Intent`가
+  없어 멈춘다 (다른 화면으로 넘어가기).
+- 화면 XML과 배치:
+  - 요소 하나가 뷰 하나다. 이름에 점이 없으면 `android.widget`·`android.view`의 뷰, 있으면
+    앱의 클래스이고, 폰에서처럼 `(Context, AttributeSet)` 생성자로 만든다. 속성은 뷰의
+    생성자 안에서 적용된다.
+  - 아는 속성: `id`, `layout_width`·`height`·`weight`·`margin*`·`gravity`, `padding*`,
+    `orientation`, `gravity`, `visibility`, `enabled`, `background`(색만), `text`,
+    `textSize`, `textColor`, `lines`.
+  - 배치는 안드로이드의 측정·배치 규칙을 줄여 옮긴 것이다: 부모가 자리의 조건을 주고
+    자식이 크기를 정한다. LinearLayout(남는 자리를 weight로 나눔), FrameLayout(겹침),
+    TableLayout·TableRow(줄끼리 칸 너비를 맞추지는 않음).
+  - 크기 단위는 화면 밀도를 보지 않는다: 1dp = 1sp = 1픽셀.
+  - 테마: 매니페스트의 테마가 안드로이드의 밝은 테마를 물려받았는지만 본다. 어두우면
+    창 바탕·글자·버튼 색이 바뀐다. 테마를 정하지 않은 앱은 밝은 바탕으로 둔다 (폰에서는
+    안드로이드 버전에 따라 다르다). 스타일의 항목들은 아직 쓰지 않는다.
+  - 받아 주기만 하고 하는 일이 없는 것은 `Runtime::notice`로 이름을 적어 둔다 (모르는 XML
+    속성, 키보드 초점, 없는 시스템 서비스). `meari run`은 표준 오류에 알리고, 앱 창은
+    기록에 적는다.
+  - 아직 없는 것: `<include>`·`<merge>`, RelativeLayout 등 다른 배치, ScrollView, 글자
+    줄바꿈(줄바꿈 문자로만 나눈다), 그림 바탕, `LayoutParams`를 코드로 바꾸기, `LayoutInflater`.
+- 자바로 쓴 안드로이드 부품 (`core/java/android`): `Bundle`, `Message`, `Handler`(만들 수만
+  있다. 일을 맡기는 메서드는 4단계), `Paint`(값만 담는다), `SurfaceView`·`SurfaceHolder`(자리만
+  차지한다), `Display`·`WindowManager`·`DisplayMetrics`(화면 = 앱 창), `SharedPreferences`와
+  `PreferenceManager`. 설정 저장소는 폰과 같은 자리(`shared_prefs/이름.xml`)에 같은 모양의
+  XML로 적고, 읽을 때는 자기가 쓴 모양만 알아듣는다. `core.dex`를 만들 때 android.jar가
+  필요해졌다 (Rust로 구현한 클래스의 모양을 컴파일 때 읽는다. 결과물에는 들어가지 않는다).
 - 리소스에서 아직 없는 것: 언어·화면 밀도에 맞춰 고르기(지금은 조건 없는 기본값, 없으면
   밀도가 가장 높은 것), 스타일·배열·복수형(묶음으로 읽기만 함), 크기(`getDimension`),
   그림(`getDrawable`), 안드로이드 자체 리소스(`@android:...`, 번호가 `0x01`로 시작).
@@ -297,9 +343,8 @@ ARM 번역, .so 로딩, OpenGL ES, 구글 플레이 서비스, 게임 호환, �
   ISO-8859-1(문자열 변환은 UTF-16도)만 안다. 없는 클래스·메서드를 부르면 자바 예외가
   아니라 이름을 담은 런타임 오류로 멈추고, 앱이 catch할 수 없다.
 - 안드로이드 쪽에서 미뤄 둔 것: Activity 생명주기는 onCreate만 부른다(onStart,
-  onResume 없음). 배치는 안드로이드의 측정 규칙을 크게 줄인 것이다(LayoutParams,
-  여백, 정렬, 글자 크기 지정 없음). 뷰의 그리기는 Rust 쪽에 고정되어 있어 앱이
-  onDraw를 재정의하는 커스텀 뷰는 아직 안 된다.
+  onResume 없음). 뷰의 그리기는 Rust 쪽에 고정되어 있어 앱이 onDraw를 재정의하는
+  커스텀 뷰는 아직 안 된다. 다른 화면(Activity)으로 넘어가기(`Intent`)가 없다.
 - 창에서 미뤄 둔 것: 고해상도(DPI) 대응이 없어 배율이 높은 화면에서는 윈도우가
   확대해 보여 주므로 약간 흐리다. 키보드 입력, 창 아이콘 없음.
 - 해석기는 자바 메서드가 자바 메서드를 부를 때 Rust 스택을 쓰지 않는다 (호출 기록을

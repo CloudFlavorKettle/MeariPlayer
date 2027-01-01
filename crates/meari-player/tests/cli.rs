@@ -109,6 +109,16 @@ fn resources_are_listed_and_name_the_app() {
 }
 
 #[test]
+fn xml_shows_a_layout_file() {
+    let apk = concat!(env!("CARGO_MANIFEST_DIR"), "/../../tests/fixtures/menu.apk");
+    let output = stdout(&["xml", apk, "res/layout/main.xml"]);
+    assert!(output.starts_with("<FrameLayout>"), "{output}");
+    assert!(output.contains("<dev.meari.menu.Board>"), "{output}");
+    assert!(output.contains("layout_height = 0dp"), "{output}");
+    assert!(output.contains("background = @color/panel"), "{output}");
+}
+
+#[test]
 fn dex_lists_classes_and_code() {
     let output = stdout(&["dex", HELLO_APK, "--code"]);
     assert!(

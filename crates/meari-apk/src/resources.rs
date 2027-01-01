@@ -50,8 +50,12 @@ pub enum ResValue {
     Reference(u32),
     /// 값이 없다 (`@null`).
     Null,
-    /// 여러 값의 묶음 (스타일, 배열, 복수형). 이름 번호와 값의 쌍.
-    Bag(Vec<(u32, ResValue)>),
+    /// 여러 값의 묶음 (스타일, 배열, 복수형). 이름 번호와 값의 쌍. `parent`는 스타일이
+    /// 물려받는 스타일의 번호 (없으면 0).
+    Bag {
+        parent: u32,
+        items: Vec<(u32, ResValue)>,
+    },
     /// 아직 구분하지 않는 값.
     Other {
         data_type: u8,
@@ -376,6 +380,7 @@ fn read_entry(body: &[u8], at: usize, strings: &[String]) -> Result<(u32, ResVal
         return Ok((key, decode_value(data_type, data, strings)));
     }
     // 묶음: 부모(4) · 개수(4) 뒤에 (이름 번호(4) · 값(8))이 개수만큼.
+    let parent = res(read_u32(body, at + 8))?;
     let count = res(read_u32(body, at + 12))? as usize;
     let first = at + size as usize;
     count
@@ -391,7 +396,7 @@ fn read_entry(body: &[u8], at: usize, strings: &[String]) -> Result<(u32, ResVal
         let data = res(read_u32(body, item + 8))?;
         items.push((name, decode_value(data_type, data, strings)));
     }
-    Ok((key, ResValue::Bag(items)))
+    Ok((key, ResValue::Bag { parent, items }))
 }
 
 /// `Res_value`의 종류와 데이터를 값으로 바꾼다. 바이너리 XML의 속성 값도 같은 모양이다.

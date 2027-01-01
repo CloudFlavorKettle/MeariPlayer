@@ -40,6 +40,8 @@ pub enum Native {
     },
     /// `android.view.View`와 그 하위 클래스의 상태.
     View(Box<ViewData>),
+    /// XML 화면의 요소 하나에 적힌 속성들 (`android.util.AttributeSet`).
+    Attributes(std::rc::Rc<Vec<meari_apk::axml::Attribute>>),
     /// `android.app.Activity`의 상태.
     Activity(ActivityData),
 }

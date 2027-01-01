@@ -24,6 +24,8 @@ AOSP의 코드를 그대로 쓸 수 없는 클래스(기계어 라이브러리�
 git clone --depth 1 -b android-6.0.1_r81 https://android.googlesource.com/platform/libcore
 LIBCORE_SRC=/path/libcore ./add.sh java/util/BitSet.java        # src/로 복사
 R8_JAR=/path/r8lib.jar LIBCORE_SRC=/path/libcore ./build.sh     # core.dex 다시 만들기
+# 메아리가 직접 쓴 안드로이드 부품을 컴파일하려면 android.jar(API 23)도 있어야 한다
+# (우분투: apt install libandroid-23-java. 다른 곳에 있으면 ANDROID_JAR로 지정)
 cargo test
 ```
 

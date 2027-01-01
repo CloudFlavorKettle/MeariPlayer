@@ -1,0 +1,10 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="app_name">메아리 메뉴</string>
+    <string name="title">어서 오세요</string>
+    <string name="start">시작</string>
+    <color name="panel">#88444488</color>
+    <dimen name="gap">10dp</dimen>
+    <!-- 어두운 바탕의 테마를 물려받는다. -->
+    <style name="MenuTheme" parent="@android:style/Theme.NoTitleBar" />
+</resources>

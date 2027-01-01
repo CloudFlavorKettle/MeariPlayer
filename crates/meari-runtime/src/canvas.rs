@@ -53,6 +53,9 @@ pub trait Canvas {
 
     fn fill_rect(&mut self, rect: Rect, color: Color);
 
+    /// 비치는 색으로 사각형을 덧칠한다. `alpha`가 255면 완전히 덮고 0이면 그대로다.
+    fn blend_rect(&mut self, rect: Rect, color: Color, alpha: u8);
+
     /// `(x, y)`를 왼쪽 위로 해서 글자를 그린다.
     fn draw_text(&mut self, text: &str, x: i32, y: i32, font_px: i32, color: Color);
 }
@@ -63,6 +66,11 @@ pub enum DrawCommand {
     FillRect {
         rect: Rect,
         color: Color,
+    },
+    BlendRect {
+        rect: Rect,
+        color: Color,
+        alpha: u8,
     },
     Text {
         text: String,
@@ -112,6 +120,11 @@ impl Canvas for HeadlessCanvas {
 
     fn fill_rect(&mut self, rect: Rect, color: Color) {
         self.commands.push(DrawCommand::FillRect { rect, color });
+    }
+
+    fn blend_rect(&mut self, rect: Rect, color: Color, alpha: u8) {
+        self.commands
+            .push(DrawCommand::BlendRect { rect, color, alpha });
     }
 
     fn draw_text(&mut self, text: &str, x: i32, y: i32, font_px: i32, color: Color) {

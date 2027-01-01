@@ -6,9 +6,11 @@
 //! 뷰의 상태([`ViewData`])는 자바 객체의 네이티브 데이터에 들어 있고, 배치와
 //! 그리기는 [`ui`]가 맡는다.
 
+pub mod inflate;
 pub mod ui;
+mod views;
 
-use crate::canvas::Rect;
+use crate::canvas::{Rect, Size};
 use crate::java::{ILLEGAL_STATE_EXCEPTION, NULL_POINTER_EXCEPTION, OBJECT};
 use crate::native::{int, reference, this};
 use crate::{ErrorKind, Native, NativeClass, ObjRef, Result, Runtime, Value};
@@ -22,12 +24,12 @@ pub const VIEW: &str = "Landroid/view/View;";
 pub const ON_CLICK_LISTENER: &str = "Landroid/view/View$OnClickListener;";
 pub const VIEW_GROUP: &str = "Landroid/view/ViewGroup;";
 pub const LINEAR_LAYOUT: &str = "Landroid/widget/LinearLayout;";
+pub const FRAME_LAYOUT: &str = "Landroid/widget/FrameLayout;";
+pub const TABLE_LAYOUT: &str = "Landroid/widget/TableLayout;";
+pub const TABLE_ROW: &str = "Landroid/widget/TableRow;";
+pub const ATTRIBUTE_SET: &str = "Landroid/util/AttributeSet;";
 pub const TEXT_VIEW: &str = "Landroid/widget/TextView;";
 pub const BUTTON: &str = "Landroid/widget/Button;";
-
-/// `LinearLayout.VERTICAL`.
-const VERTICAL: i32 = 1;
-const VIEW_INIT: &str = "(Landroid/content/Context;)V";
 
 /// `android.app.Activity`의 상태.
 #[derive(Debug, Clone, PartialEq, Default)]
@@ -45,6 +47,63 @@ pub struct ViewData {
     pub parent: Parent,
     /// 마지막 배치에서 정해진 창 안의 자리.
     pub frame: Rect,
+    /// 마지막 측정에서 정해진 크기.
+    pub measured: Size,
+    /// `android:id`. 없으면 -1.
+    pub id: i32,
+    pub visibility: Visibility,
+    pub enabled: bool,
+    /// 안쪽 여백 (왼쪽, 위, 오른쪽, 아래). `None`이면 뷰 종류의 기본값.
+    pub padding: Option<[i32; 4]>,
+    /// 바탕색 (`0xAARRGGBB`).
+    pub background: Option<u32>,
+    /// 부모에게 바라는 크기와 자리. `None`이면 부모 종류의 기본값.
+    pub layout: Option<LayoutParams>,
+}
+
+/// `View.VISIBLE`(0), `INVISIBLE`(4), `GONE`(8).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Visibility {
+    Visible,
+    /// 보이지 않지만 자리는 차지한다.
+    Invisible,
+    /// 보이지 않고 자리도 차지하지 않는다.
+    Gone,
+}
+
+/// 가로나 세로 한쪽의 바라는 크기.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Dim {
+    /// 부모만큼 (`match_parent`).
+    Match,
+    /// 내용만큼 (`wrap_content`).
+    Wrap,
+    Exact(i32),
+}
+
+/// 뷰가 부모에게 바라는 것 (`layout_` 속성들).
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct LayoutParams {
+    pub width: Dim,
+    pub height: Dim,
+    /// 남는 자리를 나눠 갖는 비율 (`layout_weight`).
+    pub weight: f32,
+    /// 바깥 여백 (왼쪽, 위, 오른쪽, 아래).
+    pub margin: [i32; 4],
+    /// 부모 안에서의 정렬 (`layout_gravity`). 0이면 정하지 않음.
+    pub gravity: i32,
+}
+
+impl LayoutParams {
+    pub fn new(width: Dim, height: Dim) -> LayoutParams {
+        LayoutParams {
+            width,
+            height,
+            weight: 0.0,
+            margin: [0; 4],
+            gravity: 0,
+        }
+    }
 }
 
 /// 뷰의 종류와 종류별 상태.
@@ -53,12 +112,54 @@ pub enum Widget {
     /// 아무것도 그리지 않는 기본 뷰.
     Plain,
     /// TextView. `button`이면 Button.
-    Text { text: String, button: bool },
-    /// 자식들을 한 줄로 늘어놓는 LinearLayout.
-    Linear {
-        vertical: bool,
+    Text {
+        text: String,
+        button: bool,
+        /// 글자 높이(픽셀). `None`이면 기본 크기.
+        size: Option<i32>,
+        /// 글자색 (`0xAARRGGBB`). `None`이면 테마의 색.
+        color: Option<u32>,
+        /// 글자의 정렬. 0이면 종류의 기본값 (TextView는 왼쪽 위, Button은 가운데).
+        gravity: i32,
+        /// 줄 수를 고정한다 (`android:lines`).
+        lines: Option<i32>,
+    },
+    /// 자식을 담는 뷰.
+    Group {
+        kind: GroupKind,
+        /// 자식들의 정렬 (`android:gravity`).
+        gravity: i32,
         children: Vec<ObjRef>,
     },
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum GroupKind {
+    /// 자식들을 한 줄로 늘어놓는다 (LinearLayout, TableLayout, TableRow).
+    Linear { vertical: bool },
+    /// 자식들을 겹쳐 놓는다 (FrameLayout).
+    Frame,
+}
+
+impl Widget {
+    pub fn text(button: bool) -> Widget {
+        Widget::Text {
+            text: String::new(),
+            button,
+            size: None,
+            color: None,
+            gravity: 0,
+            lines: None,
+        }
+    }
+
+    pub fn group(kind: GroupKind) -> Widget {
+        Widget::Group {
+            kind,
+            gravity: 0,
+            children: Vec::new(),
+        }
+    }
 }
 
 /// 뷰가 어디에 붙어 있는가. 뷰는 한 곳에만 붙을 수 있다.
@@ -71,12 +172,19 @@ pub enum Parent {
 }
 
 impl ViewData {
-    fn new(widget: Widget) -> Box<ViewData> {
+    pub(crate) fn new(widget: Widget) -> Box<ViewData> {
         Box::new(ViewData {
             widget,
             on_click: None,
             parent: Parent::None,
             frame: Rect::default(),
+            measured: Size::default(),
+            id: -1,
+            visibility: Visibility::Visible,
+            enabled: true,
+            padding: None,
+            background: None,
+            layout: None,
         })
     }
 }
@@ -111,16 +219,8 @@ pub fn activity(runtime: &Runtime, object: ObjRef) -> Result<&ActivityData> {
     }
 }
 
-/// 뷰 생성자를 만든다: 객체에 주어진 종류의 뷰 상태를 붙인다.
-fn view_init(widget: fn() -> Widget) -> impl Fn(&mut Runtime, &[Value]) -> Result<Option<Value>> {
-    move |runtime, args| {
-        runtime.object_mut(this(args)).native = Native::View(ViewData::new(widget()));
-        Ok(None)
-    }
-}
-
 /// 자식 뷰를 부모에 붙일 수 있는지 확인하고 붙었다고 표시한다.
-fn attach(runtime: &mut Runtime, child: ObjRef, parent: Parent) -> Result<()> {
+pub(crate) fn attach(runtime: &mut Runtime, child: ObjRef, parent: Parent) -> Result<()> {
     if parent == Parent::View(child) {
         return Err(runtime.throw(ILLEGAL_STATE_EXCEPTION, "뷰를 자기 자신에 넣을 수 없습니다"));
     }
@@ -197,8 +297,106 @@ fn stream(
     Ok(Some(object.into()))
 }
 
+/// 이름으로 설정 저장소를 연다 (자바로 쓴 `SharedPreferencesImpl`).
+fn shared_preferences(runtime: &mut Runtime, name: &str) -> Result<Option<Value>> {
+    let name = runtime.new_string(name)?;
+    runtime.call(
+        "Ldev/meari/android/SharedPreferencesImpl;",
+        "open(Ljava/lang/String;)Landroid/content/SharedPreferences;",
+        &[name.into()],
+    )
+}
+
+/// `android.util.Log`: 앱의 기록을 이 프로그램의 표준 오류로 내보낸다.
+fn log_class() -> NativeClass {
+    let mut class = NativeClass::new("Landroid/util/Log;", Some(OBJECT));
+    for (name, letter) in [("v", 'V'), ("d", 'D'), ("i", 'I'), ("w", 'W'), ("e", 'E')] {
+        let write = move |runtime: &mut Runtime, args: &[Value]| -> Result<Option<Value>> {
+            let text = |runtime: &Runtime, index: usize| {
+                reference(args, index)
+                    .and_then(|text| runtime.string_value(text))
+                    .unwrap_or_else(|| "null".to_string())
+            };
+            let mut line = format!("{letter}/{}: {}", text(runtime, 0), text(runtime, 1));
+            // 예외가 함께 오면 그 내용도 적는다.
+            if let Some(Some(error)) = args.get(2).map(|_| reference(args, 2)) {
+                let key = "toString()Ljava/lang/String;";
+                if let Some(Value::Ref(Some(shown))) = runtime.call_virtual(error, key, &[])? {
+                    line = format!(
+                        "{line}\n{}",
+                        runtime.string_value(shown).unwrap_or_default()
+                    );
+                }
+            }
+            line.push('\n');
+            let length = line.len() as i32;
+            runtime.write_console(true, line.as_bytes());
+            Ok(Some(Value::Int(length)))
+        };
+        class = class
+            .static_method(name, "(Ljava/lang/String;Ljava/lang/String;)I", write)
+            .static_method(
+                name,
+                "(Ljava/lang/String;Ljava/lang/String;Ljava/lang/Throwable;)I",
+                write,
+            );
+    }
+    class
+}
+
+/// 자바로 쓴 안드로이드 부품이 런타임에 묻는 것들 (`dev.meari.android.Host`).
+fn register_host(runtime: &mut Runtime) {
+    const HOST: &str = "Ldev/meari/android/Host;";
+    runtime.register_intrinsic(HOST, "windowWidth", "()I", |runtime, _| {
+        Ok(Some(Value::Int(runtime.window_size().0)))
+    });
+    runtime.register_intrinsic(HOST, "windowHeight", "()I", |runtime, _| {
+        Ok(Some(Value::Int(runtime.window_size().1)))
+    });
+    runtime.register_intrinsic(HOST, "dataDir", "()Ljava/lang/String;", |runtime, _| {
+        let dir = data_dir(&package(runtime)?);
+        Ok(Some(runtime.new_string(&dir)?.into()))
+    });
+}
+
+/// 안드로이드에 들어 있는 밝은 테마들의 번호 (`android.R.style`에서 이름에 Light가 든
+/// 테마). 여기에 없는 테마는 어두운 바탕이다.
+const LIGHT_THEMES: &[u32] = &[
+    0x0103000c, 0x0103000d, 0x0103000e, 0x0103005a, 0x01030062, 0x0103006e, 0x01030073, 0x01030074,
+    0x01030075, 0x01030076, 0x01030079, 0x0103007a, 0x0103007c, 0x010300f0, 0x010300f1, 0x01030119,
+    0x0103012b, 0x0103012c, 0x0103012d, 0x01030132, 0x01030133, 0x01030134, 0x01030135, 0x01030138,
+    0x01030139, 0x0103013b, 0x0103013f, 0x010301de, 0x010301e0, 0x010301e2, 0x010301e4, 0x01030237,
+    0x01030238, 0x01030239, 0x0103023a, 0x0103023b, 0x0103023c, 0x0103023d, 0x0103023e, 0x0103023f,
+    0x01030240, 0x01030241, 0x01030242, 0x01030243, 0x01030244, 0x01030245, 0x01030246, 0x0103024a,
+    0x010302d2, 0x010302d5,
+];
+
+/// 매니페스트의 테마가 어두운 바탕인가. 앱의 스타일이면 물려받은 스타일을 따라
+/// 올라가 안드로이드의 테마를 찾는다. 테마를 정하지 않은 앱은 밝은 바탕으로 둔다
+/// (폰에서는 안드로이드 버전에 따라 다르다).
+pub fn theme_is_dark(
+    resources: &meari_apk::Resources,
+    theme: Option<&meari_apk::axml::Value>,
+) -> bool {
+    let Some(meari_apk::axml::Value::Reference(mut id)) = theme.cloned() else {
+        return false;
+    };
+    for _ in 0..16 {
+        // 안드로이드 자체의 리소스는 번호가 0x01로 시작한다.
+        if id >> 24 == 0x01 {
+            return !LIGHT_THEMES.contains(&id);
+        }
+        match resources.get(id) {
+            Some(meari_apk::ResValue::Bag { parent, .. }) if *parent != 0 => id = *parent,
+            Some(meari_apk::ResValue::Reference(next)) => id = *next,
+            _ => return false,
+        }
+    }
+    false
+}
+
 /// 리소스 번호로 값을 찾는다. 없으면 폰에서처럼 `Resources.NotFoundException`.
-fn resource(runtime: &mut Runtime, id: i32) -> Result<meari_apk::ResValue> {
+pub(crate) fn resource(runtime: &mut Runtime, id: i32) -> Result<meari_apk::ResValue> {
     let resources = runtime.resources();
     match resources.resolve(id as u32) {
         Some(value) => Ok(value.clone()),
@@ -210,7 +408,7 @@ fn resource(runtime: &mut Runtime, id: i32) -> Result<meari_apk::ResValue> {
 }
 
 /// 리소스가 기대한 종류가 아닐 때.
-fn wrong_resource(runtime: &mut Runtime, id: i32, wanted: &str) -> crate::Error {
+pub(crate) fn wrong_resource(runtime: &mut Runtime, id: i32, wanted: &str) -> crate::Error {
     let message = format!(
         "Resource ID #0x{:x} ({})은(는) {wanted}이(가) 아닙니다",
         id as u32,
@@ -230,6 +428,8 @@ fn resource_string(runtime: &mut Runtime, args: &[Value]) -> Result<Option<Value
 
 /// 안드로이드 클래스들을 런타임에 등록한다.
 pub fn register(runtime: &mut Runtime) -> Result<()> {
+    register_host(runtime);
+    runtime.define_class(log_class())?;
     runtime.define_class(NativeClass::new(
         RESOURCES_NOT_FOUND,
         Some(crate::java::RUNTIME_EXCEPTION),
@@ -320,6 +520,56 @@ pub fn register(runtime: &mut Runtime) -> Result<()> {
                     )
                 },
             )
+            .method(
+                "getFileStreamPath",
+                "(Ljava/lang/String;)Ljava/io/File;",
+                |runtime, args| {
+                    let name = file_name(runtime, args, 1)?;
+                    Ok(Some(app_file(runtime, &name)?))
+                },
+            )
+            // Context를 감싼 Context는 없다. 자기 자신이 바탕이다.
+            .method(
+                "getBaseContext",
+                "()Landroid/content/Context;",
+                |_, args| Ok(Some(args[0])),
+            )
+            .method(
+                "getApplicationContext",
+                "()Landroid/content/Context;",
+                |_, args| Ok(Some(args[0])),
+            )
+            .method(
+                "getSharedPreferences",
+                "(Ljava/lang/String;I)Landroid/content/SharedPreferences;",
+                |runtime, args| {
+                    let name = file_name(runtime, args, 1)?;
+                    shared_preferences(runtime, &name)
+                },
+            )
+            .method(
+                "getSystemService",
+                "(Ljava/lang/String;)Ljava/lang/Object;",
+                |runtime, args| {
+                    let name = reference(args, 1)
+                        .and_then(|name| runtime.string_value(name))
+                        .unwrap_or_default();
+                    match name.as_str() {
+                        "window" => {
+                            let class = "Ldev/meari/android/WindowManagerImpl;";
+                            let id = runtime.find_class(class)?;
+                            let object = runtime.new_object(id)?;
+                            runtime.call(class, "<init>()V", &[object.into()])?;
+                            Ok(Some(object.into()))
+                        }
+                        // 없는 서비스는 폰에서도 null이다. 어떤 것을 찾았는지는 적어 둔다.
+                        _ => {
+                            runtime.notice(format!("Context.getSystemService(\"{name}\")"));
+                            Ok(Some(Value::NULL))
+                        }
+                    }
+                },
+            )
             .method("deleteFile", "(Ljava/lang/String;)Z", |runtime, args| {
                 let name = file_name(runtime, args, 1)?;
                 let file = app_file(runtime, &name)?;
@@ -335,7 +585,6 @@ pub fn register(runtime: &mut Runtime) -> Result<()> {
                 runtime.call_virtual(dir, "list()[Ljava/lang/String;", &[])
             }),
     )?;
-    runtime.define_class(NativeClass::new(BUNDLE, Some(OBJECT)))?;
 
     runtime.define_class(
         NativeClass::new(ACTIVITY, Some(CONTEXT))
@@ -344,6 +593,21 @@ pub fn register(runtime: &mut Runtime) -> Result<()> {
                 Ok(None)
             })
             .method("onCreate", "(Landroid/os/Bundle;)V", |_, _| Ok(None))
+            // 이 Activity만의 설정 저장소. 이름은 Activity 클래스의 짧은 이름이다.
+            .method(
+                "getPreferences",
+                "(I)Landroid/content/SharedPreferences;",
+                |runtime, args| {
+                    let class = runtime.class_of(this(args));
+                    let name = crate::runtime::binary_name(&runtime.class(class).descriptor);
+                    let short = name.rsplit('.').next().unwrap_or(&name).to_string();
+                    shared_preferences(runtime, &short)
+                },
+            )
+            // 창의 제목 줄 같은 꾸밈은 윈도우의 것이라 앱이 바꿀 수 없다. 받아 주기만 한다.
+            .method("requestWindowFeature", "(I)Z", |_, _| {
+                Ok(Some(Value::Int(1)))
+            })
             .method(
                 "setContentView",
                 "(Landroid/view/View;)V",
@@ -351,118 +615,38 @@ pub fn register(runtime: &mut Runtime) -> Result<()> {
                     let Some(content) = reference(args, 1) else {
                         return Err(runtime.throw(NULL_POINTER_EXCEPTION, "setContentView(null)"));
                     };
-                    activity(runtime, this(args))?;
-                    attach(runtime, content, Parent::Window)?;
-                    if let Native::Activity(data) = &mut runtime.object_mut(this(args)).native {
-                        // 전에 있던 화면은 떼어 낸다.
-                        if let Some(old) = data.content.replace(content) {
-                            view_mut(runtime, old)?.parent = Parent::None;
-                        }
-                    }
-                    runtime.request_redraw();
-                    Ok(None)
+                    set_content(runtime, this(args), content)
                 },
-            ),
-    )?;
-
-    runtime.define_class(
-        NativeClass::interface(ON_CLICK_LISTENER)
-            .abstract_method("onClick", "(Landroid/view/View;)V"),
-    )?;
-    runtime.define_class(
-        NativeClass::new(VIEW, Some(OBJECT))
-            .method("<init>", VIEW_INIT, view_init(|| Widget::Plain))
-            .method(
-                "setOnClickListener",
-                "(Landroid/view/View$OnClickListener;)V",
-                |runtime, args| {
-                    view_mut(runtime, this(args))?.on_click = reference(args, 1);
-                    Ok(None)
-                },
-            ),
-    )?;
-
-    runtime.define_class(NativeClass::new(VIEW_GROUP, Some(VIEW)).method(
-        "addView",
-        "(Landroid/view/View;)V",
-        |runtime, args| {
-            let parent = this(args);
-            let Some(child) = reference(args, 1) else {
-                return Err(runtime.throw(NULL_POINTER_EXCEPTION, "addView(null)"));
-            };
-            if !matches!(view(runtime, parent)?.widget, Widget::Linear { .. }) {
-                return Err(ErrorKind::Unsupported(
-                    "LinearLayout이 아닌 ViewGroup의 addView".into(),
-                )
-                .into());
-            }
-            attach(runtime, child, Parent::View(parent))?;
-            if let Widget::Linear { children, .. } = &mut view_mut(runtime, parent)?.widget {
-                children.push(child);
-            }
-            runtime.request_redraw();
-            Ok(None)
-        },
-    ))?;
-    runtime.define_class(
-        NativeClass::new(LINEAR_LAYOUT, Some(VIEW_GROUP))
-            .method(
-                "<init>",
-                VIEW_INIT,
-                // LinearLayout은 따로 정하지 않으면 가로 방향이다.
-                view_init(|| Widget::Linear {
-                    vertical: false,
-                    children: Vec::new(),
-                }),
             )
-            .method("setOrientation", "(I)V", |runtime, args| {
-                if let Widget::Linear { vertical, .. } = &mut view_mut(runtime, this(args))?.widget
-                {
-                    *vertical = int(args, 1) == VERTICAL;
-                }
-                runtime.request_redraw();
-                Ok(None)
-            }),
-    )?;
-
-    runtime.define_class(
-        NativeClass::new(TEXT_VIEW, Some(VIEW))
-            .method(
-                "<init>",
-                VIEW_INIT,
-                view_init(|| Widget::Text {
-                    text: String::new(),
-                    button: false,
-                }),
-            )
-            .method("setText", "(Ljava/lang/CharSequence;)V", |runtime, args| {
-                // CharSequence는 String이 아닐 수도 있으므로 toString()을 거친다.
-                let new_text = match reference(args, 1) {
-                    Some(sequence) => {
-                        let key = "toString()Ljava/lang/String;";
-                        match runtime.call_virtual(sequence, key, &[])? {
-                            Some(Value::Ref(Some(string))) => {
-                                runtime.string_value(string).unwrap_or_default()
-                            }
-                            _ => String::new(),
-                        }
-                    }
-                    None => String::new(),
+            .method("setContentView", "(I)V", |runtime, args| {
+                let content = inflate::inflate(runtime, this(args), int(args, 1) as u32)?;
+                set_content(runtime, this(args), content)
+            })
+            .method("findViewById", "(I)Landroid/view/View;", |runtime, args| {
+                let found = match activity(runtime, this(args))?.content {
+                    Some(root) => ui::find_by_id(runtime, root, int(args, 1))?,
+                    None => None,
                 };
-                if let Widget::Text { text, .. } = &mut view_mut(runtime, this(args))?.widget {
-                    *text = new_text;
-                }
-                runtime.request_redraw();
-                Ok(None)
+                Ok(Some(Value::Ref(found)))
             }),
     )?;
-    runtime.define_class(NativeClass::new(BUTTON, Some(TEXT_VIEW)).method(
-        "<init>",
-        VIEW_INIT,
-        view_init(|| Widget::Text {
-            text: String::new(),
-            button: true,
-        }),
-    ))?;
-    Ok(())
+    views::register(runtime)
+}
+
+/// Activity의 화면을 이 뷰로 바꾼다.
+fn set_content(
+    runtime: &mut Runtime,
+    activity_object: ObjRef,
+    content: ObjRef,
+) -> Result<Option<Value>> {
+    activity(runtime, activity_object)?;
+    attach(runtime, content, Parent::Window)?;
+    if let Native::Activity(data) = &mut runtime.object_mut(activity_object).native {
+        // 전에 있던 화면은 떼어 낸다.
+        if let Some(old) = data.content.replace(content) {
+            view_mut(runtime, old)?.parent = Parent::None;
+        }
+    }
+    runtime.request_redraw();
+    Ok(None)
 }

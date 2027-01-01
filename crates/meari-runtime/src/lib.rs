@@ -28,5 +28,5 @@ pub use app::{default_data_root, App};
 pub use class::{Body, Class, ClassId, Element, Kind, Method, MethodId, NativeClass, NativeFn};
 pub use error::{Error, ErrorKind, Result};
 pub use heap::{ArrayData, Native, Object};
-pub use runtime::Runtime;
+pub use runtime::{AppFiles, Runtime};
 pub use value::{ObjRef, Value};

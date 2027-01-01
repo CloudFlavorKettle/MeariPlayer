@@ -56,11 +56,14 @@ impl App {
         Self::from_apk_in(Apk::open(path)?, data_root)
     }
 
-    pub fn from_apk<R: Read + Seek>(apk: Apk<R>) -> Result<App> {
+    pub fn from_apk<R: Read + Seek + 'static>(apk: Apk<R>) -> Result<App> {
         Self::from_apk_in(apk, default_data_root().as_deref())
     }
 
-    pub fn from_apk_in<R: Read + Seek>(mut apk: Apk<R>, data_root: Option<&Path>) -> Result<App> {
+    pub fn from_apk_in<R: Read + Seek + 'static>(
+        mut apk: Apk<R>,
+        data_root: Option<&Path>,
+    ) -> Result<App> {
         let manifest = apk.manifest()?;
         let resources = apk.resources()?;
         let title = manifest
@@ -91,6 +94,14 @@ impl App {
         for name in dex_names {
             runtime.load_dex(Dex::parse(&apk.read_file(&name)?)?)?;
         }
+
+        // 테마가 어두운 바탕인지 본다. Activity에 따로 없으면 앱 전체의 테마.
+        let theme = launcher
+            .theme
+            .as_ref()
+            .or(manifest.application_theme.as_ref());
+        runtime.set_dark_theme(android::theme_is_dark(&runtime.resources(), theme));
+        runtime.set_app_files(Box::new(apk));
 
         let class = runtime.find_class(&descriptor)?;
         let activity_class = runtime.find_class(android::ACTIVITY)?;
@@ -133,6 +144,7 @@ impl App {
     /// 화면을 `width`×`height` 크기로 배치하고 그린다.
     pub fn render(&mut self, canvas: &mut dyn Canvas, width: i32, height: i32) -> Result<()> {
         self.runtime.take_redraw_request();
+        self.runtime.set_window_size(width, height);
         match self.content()? {
             Some(root) => ui::render(&mut self.runtime, root, canvas, width, height),
             // setContentView를 부르지 않은 앱은 빈 화면이다.
@@ -149,6 +161,12 @@ impl App {
             Some(root) => ui::click(&mut self.runtime, root, x, y),
             None => Ok(false),
         }
+    }
+
+    /// 앱이 부른 것 가운데 받아 주기만 하고 아직 하는 일이 없는 기능들의 이름.
+    /// 지난번에 꺼낸 뒤로 새로 생긴 것만 돌려준다.
+    pub fn take_notices(&mut self) -> Vec<String> {
+        self.runtime.take_notices()
     }
 
     /// 마지막으로 그린 뒤 화면이 바뀌어 다시 그려야 하는가.

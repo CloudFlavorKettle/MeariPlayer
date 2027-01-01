@@ -76,6 +76,26 @@ pub struct Runtime {
     package: Option<String>,
     /// 실행 중인 앱의 리소스 표. 앱 없이 쓰면 비어 있다.
     resources: Rc<meari_apk::Resources>,
+    /// 앱 안의 파일(화면 XML, 그림)을 꺼내 주는 것. 앱 없이 쓰면 `None`.
+    app_files: Option<Box<dyn AppFiles>>,
+    /// 앱의 테마가 어두운 바탕인가.
+    dark_theme: bool,
+    /// 앱 창 안쪽의 크기. 앱이 화면 크기를 물으면 이것으로 대답한다.
+    window_size: (i32, i32),
+    /// 받아 주기는 했지만 하는 일이 없는 기능들의 이름. 같은 것은 한 번만 적는다.
+    notices: Vec<String>,
+    notices_taken: usize,
+}
+
+/// 앱 꾸러미(APK) 안의 파일을 이름으로 꺼내 준다.
+pub trait AppFiles {
+    fn read(&mut self, name: &str) -> Result<Vec<u8>>;
+}
+
+impl<R: std::io::Read + std::io::Seek> AppFiles for meari_apk::Apk<R> {
+    fn read(&mut self, name: &str) -> Result<Vec<u8>> {
+        Ok(self.read_file(name)?)
+    }
 }
 
 /// 처음부터 있는 시스템 속성. 앱이 보는 세계는 안드로이드(리눅스)다.
@@ -151,6 +171,11 @@ impl Runtime {
             properties: default_properties(),
             package: None,
             resources: Rc::new(meari_apk::Resources::empty()),
+            app_files: None,
+            dark_theme: false,
+            window_size: (480, 360),
+            notices: Vec::new(),
+            notices_taken: 0,
         };
         // AOSP에서 가져온 자바 기본 부품을 먼저 올리고(쓰일 때 준비된다), 그 위에
         // 런타임이 직접 구현하는 클래스들을 등록한다.
@@ -684,6 +709,56 @@ impl Runtime {
 
     pub fn resources(&self) -> Rc<meari_apk::Resources> {
         self.resources.clone()
+    }
+
+    /// 앱 안의 파일을 꺼낼 곳을 정한다.
+    pub fn set_app_files(&mut self, files: Box<dyn AppFiles>) {
+        self.app_files = Some(files);
+    }
+
+    /// 앱 안의 파일 하나를 읽는다 (`res/layout/main.xml` 등).
+    pub fn read_app_file(&mut self, name: &str) -> Result<Vec<u8>> {
+        match &mut self.app_files {
+            Some(files) => files.read(name),
+            None => Err(ErrorKind::Apk(format!(
+                "앱 없이 실행 중이라 {name} 파일을 읽을 수 없습니다"
+            ))
+            .into()),
+        }
+    }
+
+    /// 앱의 테마가 어두운 바탕인지 정한다. 뷰의 기본 색이 여기서 갈린다.
+    pub fn set_dark_theme(&mut self, dark: bool) {
+        self.dark_theme = dark;
+    }
+
+    pub fn dark_theme(&self) -> bool {
+        self.dark_theme
+    }
+
+    /// 앱 창 안쪽의 크기를 알려 둔다.
+    pub fn set_window_size(&mut self, width: i32, height: i32) {
+        self.window_size = (width, height);
+    }
+
+    pub fn window_size(&self) -> (i32, i32) {
+        self.window_size
+    }
+
+    /// 받아 주기는 했지만 아직 하는 일이 없는 기능을 적어 둔다. 조용히 넘기지 않기
+    /// 위한 것으로, 플레이어가 꺼내서 기록에 남긴다. 같은 이름은 한 번만 적는다.
+    pub fn notice(&mut self, what: impl Into<String>) {
+        let what = what.into();
+        if !self.notices.contains(&what) {
+            self.notices.push(what);
+        }
+    }
+
+    /// 지난번에 꺼낸 뒤로 새로 적힌 것들.
+    pub fn take_notices(&mut self) -> Vec<String> {
+        let new = self.notices[self.notices_taken..].to_vec();
+        self.notices_taken = self.notices.len();
+        new
     }
 
     /// 앱이 `System.out`·`System.err`에 쓰는 글을 화면에 내보내지 않고 모아 둔다 (테스트용).

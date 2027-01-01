@@ -16,11 +16,12 @@ use crate::journal::Journal;
 use crate::manager::library::Library;
 use windows_sys::Win32::Foundation::{GetLastError, HWND, LPARAM, LRESULT, RECT, SIZE, WPARAM};
 use windows_sys::Win32::Graphics::Gdi::{
-    BeginPaint, BitBlt, CreateCompatibleBitmap, CreateCompatibleDC, CreateFontW, CreateSolidBrush,
-    DeleteDC, DeleteObject, EndPaint, FillRect, GetTextExtentPoint32W, InvalidateRect,
-    RedrawWindow, SelectObject, SetBkMode, SetTextColor, TextOutW, CLEARTYPE_QUALITY,
-    CLIP_DEFAULT_PRECIS, DEFAULT_CHARSET, DEFAULT_PITCH, FW_NORMAL, HDC, HFONT, HGDIOBJ,
-    OUT_DEFAULT_PRECIS, PAINTSTRUCT, RDW_INVALIDATE, RDW_UPDATENOW, SRCCOPY, TRANSPARENT,
+    AlphaBlend, BeginPaint, BitBlt, CreateCompatibleBitmap, CreateCompatibleDC, CreateFontW,
+    CreateSolidBrush, DeleteDC, DeleteObject, EndPaint, FillRect, GetTextExtentPoint32W,
+    InvalidateRect, RedrawWindow, SelectObject, SetBkMode, SetPixel, SetTextColor, TextOutW,
+    AC_SRC_OVER, BLENDFUNCTION, CLEARTYPE_QUALITY, CLIP_DEFAULT_PRECIS, DEFAULT_CHARSET,
+    DEFAULT_PITCH, FW_NORMAL, HDC, HFONT, HGDIOBJ, OUT_DEFAULT_PRECIS, PAINTSTRUCT, RDW_INVALIDATE,
+    RDW_UPDATENOW, SRCCOPY, TRANSPARENT,
 };
 use windows_sys::Win32::System::LibraryLoader::GetModuleHandleW;
 use windows_sys::Win32::UI::Shell::SetCurrentProcessExplicitAppUserModelID;
@@ -65,11 +66,12 @@ pub fn open_app_window(path: &Path, size: (i32, i32)) -> Result<(), String> {
     // 관리 창의 목록에 넣는다. 켜지지 않는 앱도 목록에 있어야 그 까닭을 볼 수 있다.
     // 넣지 못해도 앱 실행은 계속한다.
     let _ = Library::load(root.as_deref()).add(path);
-    let app = App::open(path).map_err(|error| {
+    let mut app = App::open(path).map_err(|error| {
         journal.failure(&error);
         error.to_string()
     })?;
     journal.info(&format!("앱 시작: {} ({})", app.title(), app.package()));
+    note_unfinished(&mut journal, &mut app);
 
     // 작업 표시줄에서 안드로이드 앱마다 따로 묶이도록, 앱별로 다른 ID를 붙인다.
     let id: String = format!("MeariPlayer.App.{}", app.package())
@@ -95,6 +97,13 @@ pub fn show_error(message: &str) {
             MB_OK | MB_ICONERROR,
         )
     };
+}
+
+/// 앱이 부른 것 가운데 받아 주기만 하고 하는 일이 없는 기능을 기록에 남긴다.
+fn note_unfinished(journal: &mut Journal, app: &mut App) {
+    for notice in app.take_notices() {
+        journal.info(&format!("받기만 하고 아직 하는 일이 없는 기능: {notice}"));
+    }
 }
 
 /// 창 프로시저와 나누어 쓰는 상태.
@@ -220,6 +229,11 @@ impl Window {
     }
 
     /// 마지막으로 그릴 때 앱이 내린 그리기 명령.
+    /// [`App::take_notices`]와 같다.
+    pub fn take_notices(&mut self) -> Vec<String> {
+        self.state.borrow_mut().app.take_notices()
+    }
+
     pub fn commands(&self) -> Vec<DrawCommand> {
         self.state.borrow().commands.clone()
     }
@@ -313,6 +327,8 @@ unsafe extern "system" fn window_proc(
                             "누를 것이 없음"
                         };
                         state.journal.info(&format!("({x}, {y}) 누름 → {result}"));
+                        let state = &mut *state;
+                        note_unfinished(&mut state.journal, &mut state.app);
                         state.last_click = Some(handled);
                         if state.app.needs_redraw() {
                             InvalidateRect(hwnd, null(), 0);
@@ -493,6 +509,42 @@ impl Canvas for GdiCanvas {
             DeleteObject(brush);
         }
         self.commands.push(DrawCommand::FillRect { rect, color });
+    }
+
+    fn blend_rect(&mut self, rect: Rect, color: Color, alpha: u8) {
+        if rect.width > 0 && rect.height > 0 {
+            // SAFETY: 한 점짜리 그림을 만들어 그 색을 늘여 덧칠하고, 만든 것은 모두 지운다.
+            unsafe {
+                let source = CreateCompatibleDC(self.dc);
+                let dot = CreateCompatibleBitmap(self.dc, 1, 1);
+                let old = SelectObject(source, dot);
+                SetPixel(source, 0, 0, colorref(color));
+                let blend = BLENDFUNCTION {
+                    BlendOp: AC_SRC_OVER as u8,
+                    BlendFlags: 0,
+                    SourceConstantAlpha: alpha,
+                    AlphaFormat: 0,
+                };
+                AlphaBlend(
+                    self.dc,
+                    rect.x,
+                    rect.y,
+                    rect.width,
+                    rect.height,
+                    source,
+                    0,
+                    0,
+                    1,
+                    1,
+                    blend,
+                );
+                SelectObject(source, old);
+                DeleteObject(dot);
+                DeleteDC(source);
+            }
+        }
+        self.commands
+            .push(DrawCommand::BlendRect { rect, color, alpha });
     }
 
     fn draw_text(&mut self, text: &str, x: i32, y: i32, font_px: i32, color: Color) {

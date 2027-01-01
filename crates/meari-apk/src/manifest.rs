@@ -2,6 +2,7 @@ use crate::axml::{Document, Element, Value};
 use crate::{Error, Result};
 
 // 프레임워크 속성 ID (android.R.attr). 이름이 지워진 매니페스트에서도 찾을 수 있다.
+const ATTR_THEME: u32 = 0x0101_0000;
 const ATTR_LABEL: u32 = 0x0101_0001;
 const ATTR_NAME: u32 = 0x0101_0003;
 const ATTR_TARGET_ACTIVITY: u32 = 0x0101_0202;
@@ -23,6 +24,8 @@ pub struct Manifest {
     pub target_sdk_version: Option<i32>,
     /// 앱 이름. 보통 문자열이거나 리소스 참조다.
     pub application_label: Option<Value>,
+    /// `<application android:theme>`. 보통 스타일 리소스를 가리킨다.
+    pub application_theme: Option<Value>,
     pub activities: Vec<Activity>,
 }
 
@@ -32,6 +35,8 @@ pub struct Activity {
     pub class_name: String,
     /// 런처에서 시작할 수 있는 Activity인가 (MAIN + LAUNCHER 인텐트 필터).
     pub is_launcher: bool,
+    /// 이 Activity만의 테마 (`android:theme`).
+    pub theme: Option<Value>,
 }
 
 impl Manifest {
@@ -74,6 +79,7 @@ impl Manifest {
             activities.push(Activity {
                 class_name: resolve_class_name(&package, name),
                 is_launcher: is_launcher(element),
+                theme: element.android_attr(ATTR_THEME, "theme").cloned(),
             });
         }
 
@@ -89,6 +95,9 @@ impl Manifest {
             target_sdk_version: sdk(ATTR_TARGET_SDK_VERSION, "targetSdkVersion"),
             application_label: application
                 .and_then(|app| app.android_attr(ATTR_LABEL, "label"))
+                .cloned(),
+            application_theme: application
+                .and_then(|app| app.android_attr(ATTR_THEME, "theme"))
                 .cloned(),
             activities,
             package,
