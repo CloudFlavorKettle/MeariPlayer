@@ -1,0 +1,10 @@
+[package]
+name = "meari-dex"
+description = "DEX 파일 파서"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+repository.workspace = true
+
+[dev-dependencies]
+meari-apk.workspace = true

@@ -6,10 +6,10 @@ Wine처럼 앱의 요청을 가로채 윈도우 기능으로 대답합니다.
 아직 시작 단계입니다. 지금 되는 것:
 
 ```
-cargo run -- manifest tests/fixtures/hello.apk
+cargo run -- manifest tests/fixtures/hello.apk   # 패키지 이름과 시작 Activity
+cargo run -- dex tests/fixtures/hello.apk        # 클래스·필드·메서드 목록
 ```
 
-APK를 열어 패키지 이름과 시작 Activity를 출력합니다.
 목표와 진행 상황은 [CLAUDE.md](CLAUDE.md)에 있습니다.
 
 ## 라이선스

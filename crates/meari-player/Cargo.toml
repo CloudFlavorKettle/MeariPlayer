@@ -12,3 +12,4 @@ path = "src/main.rs"
 
 [dependencies]
 meari-apk.workspace = true
+meari-dex.workspace = true

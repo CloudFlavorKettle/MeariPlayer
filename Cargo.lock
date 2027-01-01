@@ -101,10 +101,18 @@ dependencies = [
 ]
 
 [[package]]
+name = "meari-dex"
+version = "0.1.0"
+dependencies = [
+ "meari-apk",
+]
+
+[[package]]
 name = "meari-player"
 version = "0.1.0"
 dependencies = [
  "meari-apk",
+ "meari-dex",
 ]
 
 [[package]]

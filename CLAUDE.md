@@ -5,6 +5,14 @@
 Wine처럼 앱의 요청을 가로채 윈도우 기능으로 대답한다.
 재미로 시작하는 장기 프로젝트. 완벽 호환은 방향이고, 작게 되는 것부터 늘린다.
 
+지향하는 모습: 윈도우가 안드로이드 앱을 원래부터 아는 것처럼 보이고 동작한다.
+앱을 윈도우용으로 변환하지 않는다. 폰에서 안드로이드가 맡는 자리(앱을 읽고 실행하는
+부품)를 윈도우 위에 만들고, 앱은 그대로 그 위에서 돈다.
+- `.apk`를 더블클릭하면 바로 열린다.
+- 앱마다 자기 창과 작업 표시줄 아이콘을 갖고, 시작 메뉴에 나온다.
+- 복사·붙여넣기, 파일, 알림이 윈도우 것과 이어진다.
+- "플레이어"라는 껍데기 창은 보이지 않는다.
+
 ## 원리
 1. 앱 코드 실행: DEX 바이트코드를 해석한다.
 2. 앱의 요청에 응답: 화면, 입력, 파일, 소리 등 안드로이드 API를
@@ -34,7 +42,7 @@ Wine처럼 앱의 요청을 가로채 윈도우 기능으로 대답한다.
 ```
 crates/
   meari-apk/       zip 열기, 바이너리 XML, 매니페스트            (있음)
-  meari-dex/       DEX 파서, 명령어 디코더                       (2단계에서 추가)
+  meari-dex/       DEX 파서 (있음), 명령어 디코더 (3단계에서 추가)
   meari-runtime/   메아리 런타임                                 (3단계에서 추가)
     exec/            Executor 트레이트 + 해석기 (JIT 교체 지점)
     heap/            객체, 문자열, 배열
@@ -54,6 +62,7 @@ cargo test                                   # 전체 테스트
 cargo clippy --all-targets -- -D warnings    # 린트 (CI에서 경고는 실패)
 cargo fmt                                    # 포맷
 cargo run -- manifest tests/fixtures/hello.apk
+cargo run -- dex tests/fixtures/hello.apk
 ```
 테스트 앱을 고쳤을 때만 `testapps/hello/build.sh`로 hello.apk를 다시 만든다
 (필요한 도구는 스크립트 머리말 참고).
@@ -66,7 +75,7 @@ cargo run -- manifest tests/fixtures/hello.apk
 |---|---|---|---|
 | 0 | 워크스페이스, CI, 테스트 앱과 hello.apk | CI 통과 | 완료 |
 | 1 | zip 열기, 바이너리 매니페스트에서 시작 Activity 찾기 | `meari manifest hello.apk` | 완료 |
-| 2 | classes.dex 파싱 | `meari dex hello.apk`가 클래스·메서드 목록 출력 | |
+| 2 | classes.dex 파싱 | `meari dex hello.apk`가 클래스·메서드 목록 출력 | 완료 |
 | 3 | `Executor` 트레이트와 해석기 (hello.apk가 쓰는 명령어만) | 미지원 명령어는 이름을 찍고 중단 | |
 | 4 | `Object`, `String`, `StringBuilder` 등 자바 기본 클래스 | 미구현 메서드는 `클래스->메서드` 로그 | |
 | 5 | `Activity`, `TextView`, `Button`, `OnClickListener` | 헤드리스 테스트: onCreate → 클릭 → 글자 변경 | |
@@ -79,3 +88,12 @@ cargo run -- manifest tests/fixtures/hello.apk
 
 ## 1단계에서 하지 않는 것
 ARM 번역, .so 로딩, OpenGL ES, 구글 플레이 서비스, 게임 호환, 최적화
+
+## 1단계 이후
+- 첫 통합 작업: `.apk` 더블클릭 실행 (파일 연결).
+- 미뤄 둔 것: 매니페스트의 리소스 참조(`@string/...`) 해석, DEX의 예외 처리표,
+  짝 없는 서러게이트가 든 문자열의 정확한 표현.
+- 검토 후보로만 기록: 윈도우 커널 드라이버로 안드로이드(리눅스)의 요청을 직접
+  받는 방식(WSL 1이 리눅스용으로 쓴 방법). 기계어 부품(`.so`)을 다룰 때 다시 본다.
+  드라이버 오류는 윈도우 전체를 멈추고 배포에 마이크로소프트 서명이 필요하므로
+  지금은 하지 않는다.
