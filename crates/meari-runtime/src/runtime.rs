@@ -68,6 +68,28 @@ pub struct Runtime {
     /// 앱이 `System.out`·`System.err`에 쓴 글을 모아 두는 곳. `None`이면 이 프로그램의
     /// 표준 출력·표준 오류로 바로 내보낸다.
     console: Option<Vec<u8>>,
+    /// 가상 경로의 연결과 열려 있는 파일들.
+    pub(crate) files: crate::files::Files,
+    /// 시스템 속성 (`System.getProperty`).
+    properties: HashMap<String, String>,
+    /// 실행 중인 앱의 패키지 이름. 앱 없이 런타임만 쓰는 경우는 `None`.
+    package: Option<String>,
+}
+
+/// 처음부터 있는 시스템 속성. 앱이 보는 세계는 안드로이드(리눅스)다.
+fn default_properties() -> HashMap<String, String> {
+    [
+        ("line.separator", "\n"),
+        ("file.separator", "/"),
+        ("path.separator", ":"),
+        ("user.dir", "/"),
+        ("file.encoding", "UTF-8"),
+        ("os.name", "Linux"),
+        ("java.vendor", "Meari"),
+    ]
+    .into_iter()
+    .map(|(key, value)| (key.to_string(), value.to_string()))
+    .collect()
 }
 
 fn invalid(why: impl Into<String>) -> Error {
@@ -123,12 +145,16 @@ impl Runtime {
             caught: None,
             redraw_requested: false,
             console: None,
+            files: Default::default(),
+            properties: default_properties(),
+            package: None,
         };
         // AOSP에서 가져온 자바 기본 부품을 먼저 올리고(쓰일 때 준비된다), 그 위에
         // 런타임이 직접 구현하는 클래스들을 등록한다.
         runtime.load_shared_dex(core_dex()?)?;
         java::register(&mut runtime)?;
         crate::intrinsics::register(&mut runtime)?;
+        crate::files::register(&mut runtime)?;
         Ok(runtime)
     }
 
@@ -617,6 +643,35 @@ impl Runtime {
             .static_fields
             .insert(key.to_string(), class.statics.len());
         class.statics.push(value);
+    }
+
+    /// 앱이 보는 폴더(`/data/data/…` 같은 가상 경로)를 이 컴퓨터의 폴더에 잇는다.
+    /// 잇지 않은 경로는 앱에게 없는 파일로 보인다.
+    pub fn mount(&mut self, virtual_dir: &str, host: impl Into<std::path::PathBuf>) {
+        self.files.mount(virtual_dir, host.into());
+    }
+
+    /// 가상 경로에 해당하는 이 컴퓨터의 경로. 이어지지 않은 곳이면 `None`.
+    pub fn host_path(&self, virtual_path: &str) -> Option<std::path::PathBuf> {
+        self.files.host_path(virtual_path)
+    }
+
+    /// 시스템 속성을 정한다 (`System.getProperty`로 읽힌다).
+    pub fn set_property(&mut self, key: &str, value: &str) {
+        self.properties.insert(key.to_string(), value.to_string());
+    }
+
+    pub fn property(&self, key: &str) -> Option<&str> {
+        self.properties.get(key).map(String::as_str)
+    }
+
+    /// 실행 중인 앱의 패키지 이름을 정한다. 앱의 저장 폴더 경로가 여기서 나온다.
+    pub fn set_package(&mut self, package: &str) {
+        self.package = Some(package.to_string());
+    }
+
+    pub fn package(&self) -> Option<&str> {
+        self.package.as_deref()
     }
 
     /// 앱이 `System.out`·`System.err`에 쓰는 글을 화면에 내보내지 않고 모아 둔다 (테스트용).

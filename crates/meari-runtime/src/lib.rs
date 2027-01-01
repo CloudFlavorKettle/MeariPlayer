@@ -14,6 +14,7 @@ pub mod canvas;
 mod class;
 mod error;
 pub mod exec;
+mod files;
 mod format;
 mod heap;
 mod intrinsics;
@@ -23,7 +24,7 @@ mod runtime;
 mod strings;
 mod value;
 
-pub use app::App;
+pub use app::{default_data_root, App};
 pub use class::{Body, Class, ClassId, Element, Kind, Method, MethodId, NativeClass, NativeFn};
 pub use error::{Error, ErrorKind, Result};
 pub use heap::{ArrayData, Native, Object};

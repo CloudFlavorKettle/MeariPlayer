@@ -34,7 +34,8 @@ sort "$work/aosp.txt" "$work/own.txt" > "$work/files.txt"
 sed "s#^#$here/src/#" "$work/aosp.txt" > "$work/paths.txt"
 sed "s#^#$own/#" "$work/own.txt" >> "$work/paths.txt"
 # 경고는 많으므로 숨기고, 컴파일이 실패했을 때만 내용을 보여 준다.
-if ! javac -nowarn -Xlint:none -encoding UTF-8 -source 8 -target 8 \
+# -implicit:none: 이름만 참조되는 다른 libcore 소스는 모양(선언)만 읽고 컴파일하지 않는다.
+if ! javac -nowarn -Xlint:none -implicit:none -encoding UTF-8 -source 8 -target 8 \
     -bootclasspath "$work/empty" -sourcepath "$sourcepath" -d "$work/classes" \
     @"$work/paths.txt" > "$work/javac.log" 2>&1; then
     grep -v -e '^warning:' -e '^Note:' "$work/javac.log" >&2

@@ -12,12 +12,39 @@ fn fixture(name: &str) -> Vec<u8> {
     std::fs::read(&path).unwrap_or_else(|e| panic!("{path}: {e}"))
 }
 
-/// 검사 하나를 새 런타임에서 돌려 결과 문자열을 얻는다.
-fn run_case(name: &str) -> Result<String, String> {
+/// 테스트가 끝나면 지워지는 임시 폴더.
+struct TempDir(std::path::PathBuf);
+
+impl TempDir {
+    fn new(name: &str) -> TempDir {
+        let dir = std::env::temp_dir().join(format!("meari-test-{}-{name}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        TempDir(dir)
+    }
+}
+
+impl Drop for TempDir {
+    fn drop(&mut self) {
+        let _ = std::fs::remove_dir_all(&self.0);
+    }
+}
+
+/// 검사용 런타임. 앱이 보는 `/data/data/test`를 임시 폴더에 잇는다.
+fn runtime(storage: &TempDir) -> Runtime {
     let mut runtime = Runtime::new().unwrap();
     runtime
         .load_dex(Dex::parse(&fixture("corelib.dex")).unwrap())
         .unwrap();
+    runtime.mount("/data/data/test", &storage.0);
+    runtime.set_property("java.io.tmpdir", "/data/data/test/cache");
+    runtime
+}
+
+/// 검사 하나를 새 런타임에서 돌려 결과 문자열을 얻는다.
+fn run_case(name: &str) -> Result<String, String> {
+    let storage = TempDir::new(name);
+    let mut runtime = runtime(&storage);
     let key = format!("{name}()Ljava/lang/String;");
     match runtime.call(CASES, &key, &[]) {
         Ok(Some(Value::Ref(Some(text)))) => runtime
@@ -93,4 +120,50 @@ fn regex_split_is_reported() {
         )
         .unwrap_err();
     assert!(error.to_string().contains("정규식"), "{error}");
+}
+
+/// 앱이 쓴 파일은 이어 둔 폴더에 실제로 생기고, 그 밖으로는 나가지 못한다.
+#[test]
+fn files_stay_inside_the_mounted_folder() {
+    let storage = TempDir::new("sandbox");
+    let mut runtime = runtime(&storage);
+    let mut write = |path: &str| {
+        let class = runtime.find_class("Ljava/io/FileOutputStream;").unwrap();
+        let stream = runtime.new_object(class).unwrap();
+        let path = runtime.new_string(path).unwrap();
+        let opened = runtime.call(
+            "Ljava/io/FileOutputStream;",
+            "<init>(Ljava/lang/String;)V",
+            &[stream.into(), path.into()],
+        );
+        opened.map(|_| {
+            runtime
+                .call_virtual(stream, "write(I)V", &[Value::Int(65)])
+                .unwrap();
+            runtime.call_virtual(stream, "close()V", &[]).unwrap();
+        })
+    };
+
+    write("/data/data/test/note.txt").unwrap();
+    assert_eq!(std::fs::read(storage.0.join("note.txt")).unwrap(), b"A");
+    // 한글 이름도 그대로 쓴다.
+    write("/data/data/test/메모/../메모.txt").unwrap();
+    assert!(storage.0.join("메모.txt").is_file());
+
+    // `..`으로 빠져나가려는 경로, 이어지지 않은 곳, 이 컴퓨터의 진짜 경로.
+    let outside = storage.0.with_extension("outside");
+    for path in [
+        "/data/data/test/../escaped.txt".to_string(),
+        "/data/data/other/x.txt".to_string(),
+        "/sdcard/x.txt".to_string(),
+        outside.to_string_lossy().into_owned(),
+    ] {
+        let error = write(&path).unwrap_err();
+        assert!(
+            error.is_exception("Ljava/io/FileNotFoundException;"),
+            "{path}: {error}"
+        );
+    }
+    assert!(!outside.exists());
+    assert!(!storage.0.parent().unwrap().join("escaped.txt").exists());
 }

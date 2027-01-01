@@ -132,9 +132,136 @@ fn attach(runtime: &mut Runtime, child: ObjRef, parent: Parent) -> Result<()> {
     Ok(())
 }
 
+/// `Context.MODE_APPEND`: 파일을 비우지 않고 이어 쓴다.
+const MODE_APPEND: i32 = 0x8000;
+
+/// 실행 중인 앱의 패키지 이름.
+fn package(runtime: &mut Runtime) -> Result<String> {
+    match runtime.package() {
+        Some(package) => Ok(package.to_string()),
+        None => Err(runtime.throw(
+            ILLEGAL_STATE_EXCEPTION,
+            "앱 없이 만든 Context에는 패키지 이름과 저장 폴더가 없습니다",
+        )),
+    }
+}
+
+/// 앱이 보는 자기 데이터 폴더 (`/data/data/<패키지>`).
+pub fn data_dir(package: &str) -> String {
+    format!("/data/data/{package}")
+}
+
+/// 앱 데이터 폴더 안의 폴더를 (없으면 만들고) `java.io.File`로 돌려준다.
+fn app_dir(runtime: &mut Runtime, name: &str) -> Result<Option<Value>> {
+    let path = format!("{}/{name}", data_dir(&package(runtime)?));
+    // 저장 폴더가 이 컴퓨터에 이어져 있지 않으면 만들 수 없다. 그래도 경로는 돌려준다.
+    if let Some(host) = runtime.host_path(&path) {
+        let _ = std::fs::create_dir_all(host);
+    }
+    Ok(Some(crate::files::new_file(runtime, &path)?.into()))
+}
+
+/// `openFileInput` 등에 준 파일 이름. 폴더 구분자가 들어 있으면 안 된다.
+fn file_name(runtime: &mut Runtime, args: &[Value], index: usize) -> Result<String> {
+    let Some(name) = reference(args, index).and_then(|name| runtime.string_value(name)) else {
+        return Err(runtime.throw(NULL_POINTER_EXCEPTION, "파일 이름이 null입니다"));
+    };
+    if name.contains('/') {
+        let message = format!("File {name} contains a path separator");
+        return Err(runtime.throw("Ljava/lang/IllegalArgumentException;", &message));
+    }
+    Ok(name)
+}
+
+/// 앱의 `files` 폴더 안에 있는 파일의 `java.io.File`.
+fn app_file(runtime: &mut Runtime, name: &str) -> Result<Value> {
+    app_dir(runtime, "files")?;
+    let path = format!("{}/files/{name}", data_dir(&package(runtime)?));
+    Ok(crate::files::new_file(runtime, &path)?.into())
+}
+
+/// 파일 스트림 객체를 만들어 생성자를 부른다.
+fn stream(
+    runtime: &mut Runtime,
+    class: &str,
+    constructor: &str,
+    args: &[Value],
+) -> Result<Option<Value>> {
+    let id = runtime.find_class(class)?;
+    let object = runtime.new_object(id)?;
+    let mut all = vec![Value::from(object)];
+    all.extend_from_slice(args);
+    runtime.call(class, &format!("<init>{constructor}"), &all)?;
+    Ok(Some(object.into()))
+}
+
 /// 안드로이드 클래스들을 런타임에 등록한다.
 pub fn register(runtime: &mut Runtime) -> Result<()> {
-    runtime.define_class(NativeClass::new(CONTEXT, Some(OBJECT)))?;
+    runtime.define_class(
+        NativeClass::new(CONTEXT, Some(OBJECT))
+            .method("getPackageName", "()Ljava/lang/String;", |runtime, _| {
+                let package = package(runtime)?;
+                Ok(Some(runtime.new_string(&package)?.into()))
+            })
+            // 앱의 저장 폴더들. 폰에서처럼, 부르면 폴더가 없을 때 만들어 준다.
+            .method("getFilesDir", "()Ljava/io/File;", |runtime, _| {
+                app_dir(runtime, "files")
+            })
+            .method("getCacheDir", "()Ljava/io/File;", |runtime, _| {
+                app_dir(runtime, "cache")
+            })
+            .method(
+                "getDir",
+                "(Ljava/lang/String;I)Ljava/io/File;",
+                |runtime, args| {
+                    let name = file_name(runtime, args, 1)?;
+                    app_dir(runtime, &format!("app_{name}"))
+                },
+            )
+            .method(
+                "openFileInput",
+                "(Ljava/lang/String;)Ljava/io/FileInputStream;",
+                |runtime, args| {
+                    let name = file_name(runtime, args, 1)?;
+                    let file = app_file(runtime, &name)?;
+                    stream(
+                        runtime,
+                        "Ljava/io/FileInputStream;",
+                        "(Ljava/io/File;)V",
+                        &[file],
+                    )
+                },
+            )
+            .method(
+                "openFileOutput",
+                "(Ljava/lang/String;I)Ljava/io/FileOutputStream;",
+                |runtime, args| {
+                    let name = file_name(runtime, args, 1)?;
+                    let file = app_file(runtime, &name)?;
+                    let append = Value::Int((int(args, 2) & MODE_APPEND != 0) as i32);
+                    stream(
+                        runtime,
+                        "Ljava/io/FileOutputStream;",
+                        "(Ljava/io/File;Z)V",
+                        &[file, append],
+                    )
+                },
+            )
+            .method("deleteFile", "(Ljava/lang/String;)Z", |runtime, args| {
+                let name = file_name(runtime, args, 1)?;
+                let file = app_file(runtime, &name)?;
+                let Value::Ref(Some(file)) = file else {
+                    return Ok(Some(Value::Int(0)));
+                };
+                runtime.call_virtual(file, "delete()Z", &[])
+            })
+            .method("fileList", "()[Ljava/lang/String;", |runtime, _| {
+                let Some(Value::Ref(Some(dir))) = app_dir(runtime, "files")? else {
+                    return Ok(Some(Value::NULL));
+                };
+                runtime.call_virtual(dir, "list()[Ljava/lang/String;", &[])
+            }),
+    )?;
     runtime.define_class(NativeClass::new(BUNDLE, Some(OBJECT)))?;
 
     runtime.define_class(

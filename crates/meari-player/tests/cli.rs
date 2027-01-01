@@ -109,3 +109,43 @@ fn bad_input_fails_with_a_message() {
     assert_eq!(usage.status.code(), Some(2));
     assert_eq!(meari(&["frobnicate"]).status.code(), Some(2));
 }
+
+const COUNTER_APK: &str = concat!(
+    env!("CARGO_MANIFEST_DIR"),
+    "/../../tests/fixtures/counter.apk"
+);
+
+/// 앱이 저장한 파일은 프로그램을 다시 실행해도 남아 있다. 저장 위치는 실제
+/// 사용자 폴더 대신 환경 변수로 지정한 임시 폴더다.
+#[test]
+fn app_files_survive_a_restart() {
+    let data = std::env::temp_dir().join(format!("meari-cli-test-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&data);
+    let run = || {
+        let output = Command::new(env!("CARGO_BIN_EXE_meari"))
+            .args(["run", COUNTER_APK, "--click", "200,45"])
+            .env("MEARI_DATA_DIR", &data)
+            .output()
+            .unwrap();
+        let text = String::from_utf8(output.stdout).unwrap();
+        let errors = String::from_utf8_lossy(&output.stderr);
+        assert!(output.status.success(), "{text}\n{errors}");
+        screens(&text)
+    };
+
+    assert_eq!(
+        run(),
+        [["처음 오셨네요", "하나 더"], ["지금까지 1번", "하나 더"]]
+    );
+    let saved = data
+        .join("dev.meari.counter")
+        .join("files")
+        .join("count.txt");
+    assert_eq!(std::fs::read_to_string(&saved).unwrap(), "1\n");
+    assert_eq!(
+        run(),
+        [["지금까지 1번", "하나 더"], ["지금까지 2번", "하나 더"]]
+    );
+    assert_eq!(std::fs::read_to_string(&saved).unwrap(), "2\n");
+    let _ = std::fs::remove_dir_all(&data);
+}

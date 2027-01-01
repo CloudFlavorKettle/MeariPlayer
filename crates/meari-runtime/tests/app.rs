@@ -277,3 +277,16 @@ fn not_an_apk_is_reported() {
         .unwrap();
     assert!(matches!(error.kind, ErrorKind::Apk(_)));
 }
+
+/// 저장 폴더를 주지 않으면 앱은 파일을 쓸 수 없고, 그 사실을 앱이 알 수 있다.
+#[test]
+fn without_a_data_folder_saving_fails_visibly() {
+    let apk = concat!(
+        env!("CARGO_MANIFEST_DIR"),
+        "/../../tests/fixtures/counter.apk"
+    );
+    let mut app = App::open_in(apk, None).unwrap();
+    assert_eq!(render(&mut app).texts(), ["처음 오셨네요", "하나 더"]);
+    assert!(app.click(200, 45).unwrap());
+    assert_eq!(render(&mut app).texts(), ["저장하지 못했어요", "하나 더"]);
+}

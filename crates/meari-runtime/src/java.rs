@@ -494,22 +494,27 @@ pub(crate) fn register(runtime: &mut Runtime) -> Result<()> {
             .static_method("lineSeparator", "()Ljava/lang/String;", |runtime, _| {
                 Ok(Some(runtime.intern_string("\n")?.into()))
             })
-            // 시스템 속성. 아는 것만 답하고 나머지는 자바처럼 null이다.
+            // 시스템 속성. 없는 것은 자바처럼 null(또는 주어진 기본값)이다.
             .static_method(
                 "getProperty",
                 "(Ljava/lang/String;)Ljava/lang/String;",
                 |runtime, args| {
                     let key = reference(args, 0).and_then(|key| runtime.string_value(key));
-                    let value = match key.as_deref() {
-                        Some("line.separator") => "\n",
-                        Some("file.separator") => "/",
-                        Some("path.separator") => ":",
-                        Some("java.vendor") => "Meari",
-                        Some("os.name") => "Linux",
-                        Some("file.encoding") => "UTF-8",
-                        _ => return Ok(Some(Value::NULL)),
-                    };
-                    Ok(Some(runtime.intern_string(value)?.into()))
+                    match key.and_then(|key| runtime.property(&key).map(str::to_string)) {
+                        Some(value) => Ok(Some(runtime.new_string(&value)?.into())),
+                        None => Ok(Some(Value::NULL)),
+                    }
+                },
+            )
+            .static_method(
+                "getProperty",
+                "(Ljava/lang/String;Ljava/lang/String;)Ljava/lang/String;",
+                |runtime, args| {
+                    let key = reference(args, 0).and_then(|key| runtime.string_value(key));
+                    match key.and_then(|key| runtime.property(&key).map(str::to_string)) {
+                        Some(value) => Ok(Some(runtime.new_string(&value)?.into())),
+                        None => Ok(Some(args[1])),
+                    }
                 },
             )
             .static_method("identityHashCode", "(Ljava/lang/Object;)I", |_, args| {

@@ -37,6 +37,9 @@ Wine처럼 앱의 요청을 가로채 윈도우 기능으로 대답한다.
 - 객체 힙: 핸들(인덱스) 방식. 나중에 GC를 넣을 수 있게 한다.
 - 손상된 입력(APK, DEX, 바이너리 XML)에서 패닉하지 않고 오류를 돌려준다.
 - 사용자에게 보이는 메시지와 코드 주석은 한국어로 쓴다.
+- 앱의 파일은 `%LOCALAPPDATA%\Meari\<패키지 이름>\`에 둔다 (윈도우 밖에서는
+  `$XDG_DATA_HOME/meari` 또는 `~/.local/share/meari`. 환경 변수 `MEARI_DATA_DIR`로 바꿀 수
+  있다). 앱은 이 폴더를 폰에서처럼 `/data/data/<패키지 이름>/`으로 본다.
 - 자바 기본 부품은 안드로이드 6.0(API 23)의 AOSP 소스에서 가져온다. 이 버전의 부품은
   Apache-2.0 계열이라 메아리 전체가 한 라이선스로 유지된다. 요즘 버전의 부품은
   OpenJDK에서 온 GPL v2 + Classpath 예외라서 쓰지 않는다. 가져오는 파일은 하나씩
@@ -55,10 +58,11 @@ crates/
                      Enum, System, ThreadLocal)
     strings.rs       String·StringBuilder·StringBuffer의 메서드, 글자 인코딩, System.arraycopy
     format.rs        서식 문자열 해석 (String.format, printf)
+    files.rs         앱이 보는 경로를 이 컴퓨터의 폴더로 잇기, 파일 읽고 쓰기
     intrinsics.rs    가져온 클래스의 메서드 중 Rust로 대신 구현하는 것 (Math, Character 등의 네이티브)
     core/core.dex    AOSP에서 가져온 자바 기본 부품을 변환한 것. 실행 파일에 담긴다 (커밋됨)
     core/java/       AOSP 것을 쓸 수 없어 메아리가 자바로 직접 쓴 부품. core.dex에 함께 들어간다
-    android/         Activity, View, LinearLayout, TextView, Button
+    android/         Context(저장 폴더), Activity, View, LinearLayout, TextView, Button
       ui.rs            뷰 트리의 배치, 그리기, 클릭 전달
     canvas.rs        Canvas 트레이트(그리기 인터페이스) + 기록용 HeadlessCanvas
     app.rs           App: APK를 열어 실행. 플레이어는 render와 click만 부른다
@@ -69,11 +73,12 @@ crates/
     assoc.rs         .apk 파일 연결 등록·해제 (현재 사용자의 레지스트리)
   meari-link/      메아리 링크                                   (나중에)
 testapps/hello/    테스트 앱 자바 소스와 build.sh
+testapps/counter/  파일 저장 테스트 앱 (누른 횟수를 저장해 두고 다시 켜면 이어서 센다)
 testapps/interp/   해석기 검사용 자바 프로그램(Cases.java)과 build.sh
 testapps/corelib/  자바 기본 부품 검사용 자바 프로그램(Cases.java)과 build.sh
 third_party/aosp-libcore/  AOSP 6.0.1에서 가져온 자바 소스(src/, 원본 그대로), NOTICE,
                    add.sh(파일 가져오기), build.sh(core.dex 만들기), README.md
-tests/fixtures/    빌드된 hello.apk, interp*.dex, corelib.dex, *.expected.txt (커밋됨)
+tests/fixtures/    빌드된 hello.apk, counter.apk, interp*.dex, corelib.dex, *.expected.txt (커밋됨)
 docs/THIRD-PARTY.md  외부 코드·도구 라이선스 기록
 ```
 
@@ -87,10 +92,11 @@ cargo run -- dex tests/fixtures/hello.apk --code   # 명령어까지
 cargo run -- run tests/fixtures/hello.apk                  # 창을 띄운다 (윈도우)
 cargo run -- run tests/fixtures/hello.apk --click 200,45   # 클릭하고 화면 내용을 글로 출력한 뒤 끝냄
 cargo run -- run tests/fixtures/hello.apk --headless       # 창 없이 화면 내용만 출력
+cargo run -- run tests/fixtures/counter.apk --click 200,45 # 두 번 실행하면 숫자가 이어진다 (파일 저장)
 cargo build && target\debug\meari register                 # .apk 더블클릭 등록 (윈도우)
 target\debug\meari unregister                              # 등록 해제
 ```
-테스트 앱을 고쳤을 때만 `testapps/hello/build.sh`로 hello.apk를 다시 만든다
+테스트 앱을 고쳤을 때만 `testapps/hello/build.sh`로 hello.apk를 다시 만든다 (`testapps/counter`도 같다)
 (필요한 도구는 스크립트 머리말 참고). `testapps/interp/build.sh`도 같다: Cases.java를
 고쳤을 때만 돌리며, DEX 둘과 함께 진짜 자바에서 돌린 기대 결과도 다시 만든다.
 
@@ -197,12 +203,30 @@ ARM 번역, .so 로딩, OpenGL ES, 구글 플레이 서비스, 게임 호환, �
   `Runtime::capture_console`로 모아서 본다. `String.split`은 구분자가 평범한 글자일 때만
   된다(AOSP의 빠른 경로). 서식(`String.format`, `printf`)은 언어 설정과 무관하게 영어식
   숫자 표기이고, 반올림은 요즘 자바(OpenJDK)와 같게 맞췄다.
-- 확인 방법: `testapps/corelib/Cases.java`의 검사 38개를 진짜 자바에서 돌린 결과와
+- 확인 방법: `testapps/corelib/Cases.java`의 검사 42개를 진짜 자바에서 돌린 결과와
   비교한다 (`crates/meari-runtime/tests/corelib.rs`). 구현마다 달라도 되는 동작
   (`HashMap`의 순서, `skip`이 건너뛰는 양)에는 검사가 기대지 않게 썼다.
 - 파일을 더하는 방법은 `third_party/aosp-libcore/README.md`.
-- 다음 후보: 실제 파일 읽고 쓰기(`File` 등. 앱의 파일을 윈도우의 어느 폴더에 둘지 정해야
-  한다), 정규식, 스레드, 쓰레기 수집. 그 뒤 작은 오픈소스 앱 하나를 목표로 잡는다.
+- 다음 후보: 정규식, 스레드, 쓰레기 수집. 그 뒤 작은 오픈소스 앱 하나를 목표로 잡는다.
+
+### 파일 읽고 쓰기 (완료)
+- 앱은 안드로이드식 경로를 그대로 본다. 런타임이 `/data/data/<패키지>`(와
+  `/data/user/0/<패키지>`)를 이 컴퓨터의 앱 폴더에 잇고(`Runtime::mount`), 파일을 다룰
+  때마다 경로를 바꾼다 (`files.rs`). 경로의 `.`·`..`을 먼저 정리하므로 앱 폴더 밖으로
+  나갈 수 없고, 이어지지 않은 경로(`/sdcard`, 다른 앱의 폴더, 이 컴퓨터의 진짜 경로)는
+  없는 파일로 보이며 쓸 수 없다. 윈도우에서 다른 뜻이 되는 이름(`:`, `\` 등이 든 것)도
+  받지 않는다. 패키지 이름이 폴더 이름으로 위험하면 폴더를 잇지 않는다.
+- 폴더는 앱이 처음 저장할 때 생긴다. 파일을 쓰지 않는 앱은 아무것도 남기지 않는다.
+- 자바 쪽: `File`은 AOSP 원본에 Rust 구현을 끼웠고, `FileInputStream`·`FileOutputStream`·
+  `FileDescriptor`는 자바로 직접 썼다. `FileReader`·`FileWriter`는 AOSP 것이다.
+- 안드로이드 쪽: `Context`의 `getFilesDir`, `getCacheDir`, `getDir`, `openFileInput`,
+  `openFileOutput`, `deleteFile`, `fileList`, `getPackageName`.
+- 확인: 진짜 자바와 비교하는 파일 검사 4개(`testapps/corelib`), 폴더 밖으로 못 나가는지
+  보는 테스트, `counter.apk`를 두 번 실행해 숫자가 이어지는지 보는 테스트
+  (`crates/meari-player/tests/cli.rs`. 윈도우 CI에서는 진짜 창을 거친다). Wine에서
+  `AppData\Local\Meari\dev.meari.counter\files\count.txt`가 생기는 것도 확인했다.
+- 아직 없는 것: 공유 저장소(`/sdcard`, `getExternalFilesDir`), `SharedPreferences`,
+  데이터베이스, 남은 용량 묻기, `deleteOnExit`, 심볼릭 링크.
 
 - 미뤄 둔 것: 매니페스트의 리소스 참조(`@string/...`) 해석,
   짝 없는 서러게이트가 든 문자열의 정확한 표현.
@@ -211,7 +235,7 @@ ARM 번역, .so 로딩, OpenGL ES, 구글 플레이 서비스, 게임 호환, �
   `const-method-handle`, `const-method-type`; 만나면 이름을 담은 오류로 멈춘다),
   예외의 `getStackTrace`·`printStackTrace`, 배열이 아닌 객체의 `clone()`.
 - 자바 기본 부품에서 아직 없는 것: 정규식(`Pattern`, `String.matches`·`replaceAll`,
-  정규식이 필요한 `split`), 파일(`File`, `FileInputStream` 등), `Locale`, `Charset` 객체,
+  정규식이 필요한 `split`), `RandomAccessFile`, 파일 채널, `Locale`, `Charset` 객체,
   `java.util.concurrent`, `java.text`, `java.nio`, `Thread`, 직렬화, `Character`의 유니코드
   분류 일부, 16진 실수 읽기, 서식의 `%g`·`%a`·날짜(`%t`). 글자 인코딩은 UTF-8, US-ASCII,
   ISO-8859-1(문자열 변환은 UTF-16도)만 안다. 없는 클래스·메서드를 부르면 자바 예외가

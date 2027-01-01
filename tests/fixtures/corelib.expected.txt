@@ -9,6 +9,10 @@ characters	true true false false A q true 15 b a 8 65535 true 2
 collectionsHelpers	[2, 3, 1, 4] [4, 3, 1, 2] 4 1 0 [x] [ab, ab, ab] 1 UOE
 dataStreams	45 12345678 -2 3.25 -1.5 -300 true 200 한 메아리 UTF EOF
 doubles	0.75 0 2500.0 -0.125 true true 1 true 1072168960 4604930618986332160 100.0 1.7976931348623157E308 1.0E-5 100.0 4.9E-324
+fileBasics	truefalsetruefalsetruetrue0 8 truetruetrue falsetruefalsetrue [a.txt, x]2 truefalse8falsetruefalsetrue0 false
+filePaths	/data/app/notes/./today.txt today.txt /data/app/notes/. true notes/a.txt false notes /a/c/d.txt 0 x true / /p
+fileStreams	300 0 254 255 4 [0, 1, 2, 3] 40 1000 -1 -1 0 FNFE FNFE FNFE
+fileText	[첫째 줄][second line 😀][셋째] 34 5 [log.txt, memo.txt]
 floats	0.33333334 1.5 1051372203 3.1415927 1051372203 -1 true 3.4028235E38 0.3333333432674408 NFE
 format	42|   42|42   |00042|1,234,567|+42| 42|(42) ff FF 10 0xff 000000ff ffffffff abc|       abc|abc       |ab|ABC xA true false true 5 6 7 ff b-a-a a % null 1.5 0
 formatErrors	MissingFormatArgumentException UnknownFormatConversionException IllegalFormatConversionException IllegalFormatConversionException IllegalFormatConversionException

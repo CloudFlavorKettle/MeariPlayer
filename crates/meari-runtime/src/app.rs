@@ -1,5 +1,5 @@
 use std::io::{Read, Seek};
-use std::path::Path;
+use std::path::{Path, PathBuf};
 
 use meari_apk::axml::Value as XmlValue;
 use meari_apk::Apk;
@@ -18,13 +18,50 @@ pub struct App {
     title: String,
 }
 
+/// 앱들의 파일을 두는 폴더. 앱마다 그 안에 패키지 이름의 폴더를 갖는다.
+///
+/// 윈도우에서는 `%LOCALAPPDATA%\Meari`, 그 밖에서는 `$XDG_DATA_HOME/meari`
+/// (없으면 `~/.local/share/meari`)이다. 환경 변수 `MEARI_DATA_DIR`이 있으면 그것을 쓴다.
+pub fn default_data_root() -> Option<PathBuf> {
+    let var = |name: &str| std::env::var_os(name).filter(|value| !value.is_empty());
+    if let Some(dir) = var("MEARI_DATA_DIR") {
+        return Some(PathBuf::from(dir));
+    }
+    if cfg!(windows) {
+        return var("LOCALAPPDATA").map(|dir| PathBuf::from(dir).join("Meari"));
+    }
+    match var("XDG_DATA_HOME") {
+        Some(dir) => Some(PathBuf::from(dir).join("meari")),
+        None => var("HOME").map(|home| PathBuf::from(home).join(".local/share/meari")),
+    }
+}
+
+/// 패키지 이름을 폴더 이름으로 써도 안전한가 (`com.example.app` 꼴).
+fn package_is_safe(package: &str) -> bool {
+    package.len() <= 200
+        && package.split('.').all(|part| {
+            !part.is_empty() && part.chars().all(|c| c.is_ascii_alphanumeric() || c == '_')
+        })
+}
+
 impl App {
     /// APK 파일을 열어 시작 Activity를 만들고 `onCreate`까지 실행한다.
+    /// 앱의 파일은 [`default_data_root`] 아래에 둔다.
     pub fn open(path: impl AsRef<Path>) -> Result<App> {
         Self::from_apk(Apk::open(path)?)
     }
 
-    pub fn from_apk<R: Read + Seek>(mut apk: Apk<R>) -> Result<App> {
+    /// [`App::open`]과 같지만 앱의 파일을 둘 폴더를 직접 정한다. `None`이면 앱은
+    /// 파일을 저장할 수 없다.
+    pub fn open_in(path: impl AsRef<Path>, data_root: Option<&Path>) -> Result<App> {
+        Self::from_apk_in(Apk::open(path)?, data_root)
+    }
+
+    pub fn from_apk<R: Read + Seek>(apk: Apk<R>) -> Result<App> {
+        Self::from_apk_in(apk, default_data_root().as_deref())
+    }
+
+    pub fn from_apk_in<R: Read + Seek>(mut apk: Apk<R>, data_root: Option<&Path>) -> Result<App> {
         let manifest = apk.manifest()?;
         let launcher = manifest.launcher_activity().ok_or_else(|| {
             ErrorKind::Apk("시작 Activity(MAIN + LAUNCHER)를 찾지 못했습니다".into())
@@ -33,6 +70,16 @@ impl App {
 
         let mut runtime = Runtime::new()?;
         android::register(&mut runtime)?;
+        // 앱이 보는 `/data/data/<패키지>`를 이 컴퓨터의 폴더에 잇는다. 폴더는 앱이
+        // 처음 파일을 쓸 때 생긴다. 패키지 이름이 폴더 이름으로 위험하면 잇지 않는다.
+        runtime.set_package(&manifest.package);
+        let virtual_dir = android::data_dir(&manifest.package);
+        if let Some(root) = data_root.filter(|_| package_is_safe(&manifest.package)) {
+            let host = root.join(&manifest.package);
+            runtime.mount(&virtual_dir, &host);
+            runtime.mount(&format!("/data/user/0/{}", manifest.package), &host);
+        }
+        runtime.set_property("java.io.tmpdir", &format!("{virtual_dir}/cache"));
         let dex_names = apk.dex_file_names();
         if dex_names.is_empty() {
             return Err(ErrorKind::Apk("APK 안에 classes.dex가 없습니다".into()).into());

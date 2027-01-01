@@ -10,6 +10,12 @@ import java.io.CharArrayWriter;
 import java.io.DataInputStream;
 import java.io.DataOutputStream;
 import java.io.EOFException;
+import java.io.File;
+import java.io.FileInputStream;
+import java.io.FileNotFoundException;
+import java.io.FileOutputStream;
+import java.io.FileReader;
+import java.io.FileWriter;
 import java.io.IOException;
 import java.io.InputStream;
 import java.io.InputStreamReader;
@@ -588,6 +594,128 @@ public class Cases {
         out.write(65);
         out.flush();
         return new String(bytes.toByteArray(), "UTF-8").replace("\n", "/") + " " + out.checkError();
+    }
+
+    /** 검사용 빈 폴더. 임시 폴더(java.io.tmpdir) 안에 만든다. */
+    static File workDir(String name) {
+        File dir = new File(System.getProperty("java.io.tmpdir"), "meari-corelib-" + name);
+        deleteTree(dir);
+        dir.mkdirs();
+        return dir;
+    }
+
+    static void deleteTree(File file) {
+        File[] children = file.listFiles();
+        if (children != null) {
+            for (File child : children) deleteTree(child);
+        }
+        file.delete();
+    }
+
+    public static String filePaths() throws IOException {
+        File file = new File("/data/app//notes/./today.txt");
+        File relative = new File("notes", "a.txt");
+        return file.getPath() + " " + file.getName() + " " + file.getParent() + " " + file.isAbsolute()
+                + " " + relative.getPath() + " " + relative.isAbsolute() + " " + relative.getParent()
+                + " " + new File("/a/b/../c/./d.txt").getCanonicalPath() + " " + new File("/").getName().length()
+                + " " + new File("x/").getPath() + " " + file.equals(new File("/data/app/notes/./today.txt"))
+                + " " + File.separator + " " + new File(new File("/p"), "q").getParentFile().getPath();
+    }
+
+    public static String fileBasics() throws IOException {
+        File dir = workDir("basics");
+        File file = new File(dir, "a.txt");
+        StringBuilder out = new StringBuilder();
+        out.append(dir.isDirectory()).append(file.exists()).append(file.createNewFile())
+                .append(file.createNewFile()).append(file.exists()).append(file.isFile())
+                .append(file.length()).append(' ');
+        FileOutputStream stream = new FileOutputStream(file);
+        stream.write("hello".getBytes("UTF-8"));
+        stream.write('!');
+        stream.getFD().sync();
+        stream.close();
+        FileOutputStream more = new FileOutputStream(file, true);
+        more.write(new byte[] {'a', 'b', 'c', 'd'}, 1, 2);
+        more.close();
+        out.append(file.length()).append(' ').append(file.canRead()).append(file.canWrite())
+                .append(file.lastModified() > 0).append(' ');
+        File nested = new File(dir, "x/y/z");
+        out.append(nested.mkdir()).append(nested.mkdirs()).append(nested.mkdirs())
+                .append(nested.isDirectory()).append(' ');
+        new File(dir, "x/b.txt").createNewFile();
+        String[] names = dir.list();
+        Arrays.sort(names);
+        File[] inX = new File(dir, "x").listFiles();
+        out.append(Arrays.toString(names)).append(inX.length).append(' ');
+        File renamed = new File(dir, "renamed.txt");
+        out.append(file.renameTo(renamed)).append(file.exists()).append(renamed.length())
+                .append(new File(dir, "x").delete()).append(renamed.delete()).append(renamed.delete())
+                .append(new File(dir, "none").list() == null).append(new File(dir, "none").length());
+        deleteTree(dir);
+        return out.append(' ').append(dir.exists()).toString();
+    }
+
+    public static String fileStreams() throws IOException {
+        File dir = workDir("streams");
+        File file = new File(dir, "data.bin");
+        FileOutputStream out = new FileOutputStream(file.getPath());
+        for (int i = 0; i < 300; i++) out.write(i);
+        out.close();
+        FileInputStream in = new FileInputStream(file);
+        byte[] chunk = new byte[4];
+        StringBuilder text = new StringBuilder();
+        text.append(in.available()).append(' ').append(in.read()).append(' ').append(in.skip(254))
+                .append(' ').append(in.read()).append(' ').append(in.read(chunk)).append(' ')
+                .append(Arrays.toString(chunk)).append(' ').append(in.available()).append(' ')
+                .append(in.skip(1000)).append(' ').append(in.read()).append(' ').append(in.read(chunk));
+        in.close();
+        new FileOutputStream(file).close();
+        text.append(' ').append(file.length());
+        for (File bad : new File[] {new File(dir, "missing.bin"), dir}) {
+            try {
+                new FileInputStream(bad);
+                text.append(" ok");
+            } catch (FileNotFoundException e) {
+                text.append(" FNFE");
+            }
+        }
+        try {
+            new FileOutputStream(new File(dir, "no/such/dir/file"));
+            text.append(" ok");
+        } catch (FileNotFoundException e) {
+            text.append(" FNFE");
+        }
+        deleteTree(dir);
+        return text.toString();
+    }
+
+    public static String fileText() throws IOException {
+        File dir = workDir("text");
+        File file = new File(dir, "memo.txt");
+        BufferedWriter writer = new BufferedWriter(new FileWriter(file));
+        writer.write("첫째 줄");
+        writer.newLine();
+        writer.write("second line 😀");
+        writer.close();
+        FileWriter appender = new FileWriter(file, true);
+        appender.write("\n셋째");
+        appender.close();
+        BufferedReader reader = new BufferedReader(new FileReader(file));
+        StringBuilder out = new StringBuilder();
+        for (String line; (line = reader.readLine()) != null; ) out.append('[').append(line).append(']');
+        reader.close();
+        PrintStream printer = new PrintStream(new FileOutputStream(new File(dir, "log.txt")));
+        printer.printf("%d개%n", 3);
+        printer.close();
+        InputStream raw = new BufferedInputStream(new FileInputStream(new File(dir, "log.txt")));
+        int bytes = 0;
+        while (raw.read() != -1) bytes++;
+        raw.close();
+        String[] names = dir.list();
+        Arrays.sort(names);
+        out.append(' ').append(file.length()).append(' ').append(bytes).append(' ').append(Arrays.toString(names));
+        deleteTree(dir);
+        return out.toString();
     }
 
     /** System.out과 System.err에 쓴다. 결과는 Rust 쪽 테스트가 확인한다. */
