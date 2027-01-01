@@ -5,8 +5,9 @@ use super::edit;
 use super::inflate;
 use super::{
     attach, view, view_mut, Dim, GroupKind, LayoutParams, Parent, ViewData, Visibility, Widget,
-    ATTRIBUTE_SET, BUTTON, EDIT_TEXT, FRAME_LAYOUT, LINEAR_LAYOUT, ON_CLICK_LISTENER,
-    RELATIVE_LAYOUT, SCROLL_VIEW, TABLE_LAYOUT, TABLE_ROW, TEXT_VIEW, VIEW, VIEW_GROUP,
+    ATTRIBUTE_SET, BUTTON, EDIT_TEXT, FRAME_LAYOUT, GRID_LAYOUT, HORIZONTAL_SCROLL_VIEW,
+    LINEAR_LAYOUT, ON_CLICK_LISTENER, RELATIVE_LAYOUT, SCROLL_VIEW, TABLE_LAYOUT, TABLE_ROW,
+    TEXT_VIEW, VIEW, VIEW_GROUP,
 };
 use crate::java::{NULL_POINTER_EXCEPTION, OBJECT};
 use crate::native::{float, int, reference, this};
@@ -39,9 +40,7 @@ pub(crate) fn with_constructors(class: NativeClass, widget: fn() -> Widget) -> N
         data.context = reference(args, 1);
         // 입력창은 따로 정하지 않아도 키 입력을 받는다.
         data.focusable = matches!(data.widget, Widget::Text { edit: Some(_), .. });
-        if overridden(runtime, "onMeasure(II)V") {
-            runtime.notice("View.onMeasure 재정의 (크기는 화면 XML의 값만 본다)");
-        }
+        data.measure_hook = overridden(runtime, "onMeasure(II)V");
         runtime.object_mut(this(args)).native = Native::View(data);
         if let Some(Some(attributes)) = args.get(2).map(|_| reference(args, 2)) {
             inflate::apply_attributes(runtime, this(args), attributes)?;
@@ -809,7 +808,21 @@ pub(crate) fn register(runtime: &mut Runtime) -> Result<()> {
         // 아래 셋도 앱이 재정의해서 쓴다. 뷰 자체는 할 일이 없다.
         .method("onDraw", "(Landroid/graphics/Canvas;)V", |_, _| Ok(None))
         .method("onSizeChanged", "(IIII)V", |_, _| Ok(None))
-        .method("onMeasure", "(II)V", |_, _| Ok(None)),
+        // 앱이 재정의한 onMeasure가 부르는 것들: 조건이나 크기를 적어 두면 배치가 쓴다.
+        .method(
+            "onMeasure",
+            "(II)V",
+            change(|data, args| {
+                data.measure_ask = Some(super::MeasureAsk::Super(int(args, 1), int(args, 2)));
+            }),
+        )
+        .method(
+            "setMeasuredDimension",
+            "(II)V",
+            change(|data, args| {
+                data.measure_ask = Some(super::MeasureAsk::Set(int(args, 1), int(args, 2)));
+            }),
+        ),
     )?;
 
     runtime.define_class(
@@ -947,24 +960,133 @@ pub(crate) fn register(runtime: &mut Runtime) -> Result<()> {
         NativeClass::new(RELATIVE_LAYOUT, Some(VIEW_GROUP)),
         || Widget::group(GroupKind::Relative),
     ))?;
-    runtime.define_class(
-        with_constructors(NativeClass::new(SCROLL_VIEW, Some(FRAME_LAYOUT)), || {
-            Widget::group(GroupKind::Scroll)
-        })
-        .method("getScrollY", "()I", |runtime, args| {
+    // 밀어 보는 뷰 둘: 세로로(ScrollView), 가로로(HorizontalScrollView). 민 만큼은 배치할
+    // 때 내용의 길이에 맞춰 잘리므로, 끝까지 밀라는 말에는 아주 큰 값을 적어 둔다.
+    for (name, horizontal) in [(SCROLL_VIEW, false), (HORIZONTAL_SCROLL_VIEW, true)] {
+        let offset = move |runtime: &mut Runtime, args: &[Value]| {
             Ok(Some(Value::Int(view(runtime, this(args))?.scroll)))
+        };
+        let zero = |_: &mut Runtime, _: &[Value]| Ok(Some(Value::Int(0)));
+        let pick = move |args: &[Value]| int(args, if horizontal { 1 } else { 2 });
+        let to = move |data: &mut ViewData, args: &[Value]| data.scroll = pick(args).max(0);
+        let by = move |data: &mut ViewData, args: &[Value]| {
+            data.scroll = (data.scroll + pick(args)).max(0);
+        };
+        // 방향: FOCUS_UP(33)·FOCUS_LEFT(17)은 처음으로, 나머지는 끝으로.
+        let full = |runtime: &mut Runtime, args: &[Value]| {
+            let start = matches!(int(args, 1), 33 | 17);
+            view_mut(runtime, this(args))?.scroll = if start { 0 } else { i32::MAX / 2 };
+            runtime.request_redraw();
+            Ok(Some(Value::Int(1)))
+        };
+        let widget: fn() -> Widget = match horizontal {
+            true => || {
+                Widget::group(GroupKind::Scroll {
+                    horizontal: true,
+                    fill: false,
+                })
+            },
+            false => || {
+                Widget::group(GroupKind::Scroll {
+                    horizontal: false,
+                    fill: false,
+                })
+            },
+        };
+        let class = with_constructors(NativeClass::new(name, Some(FRAME_LAYOUT)), widget);
+        let class = match horizontal {
+            true => class
+                .method("getScrollX", "()I", offset)
+                .method("getScrollY", "()I", zero),
+            false => class
+                .method("getScrollY", "()I", offset)
+                .method("getScrollX", "()I", zero),
+        };
+        runtime.define_class(
+            class
+                .method("scrollTo", "(II)V", change(to))
+                .method("smoothScrollTo", "(II)V", change(to))
+                .method("scrollBy", "(II)V", change(by))
+                .method("smoothScrollBy", "(II)V", change(by))
+                .method("fullScroll", "(I)Z", full)
+                .method(
+                    "setFillViewport",
+                    "(Z)V",
+                    change(|data, args| {
+                        if let Widget::Group {
+                            kind: GroupKind::Scroll { fill, .. },
+                            ..
+                        } = &mut data.widget
+                        {
+                            *fill = int(args, 1) != 0;
+                        }
+                    }),
+                ),
+        )?;
+    }
+    // 격자: 자식들을 줄과 칸에 놓는다.
+    let grid_count = |rows: bool| {
+        move |runtime: &mut Runtime, args: &[Value]| {
+            let count = match view(runtime, this(args))?.widget {
+                Widget::Group {
+                    kind:
+                        GroupKind::Grid {
+                            columns, rows: r, ..
+                        },
+                    ..
+                } => {
+                    if rows {
+                        r
+                    } else {
+                        columns
+                    }
+                }
+                _ => 0,
+            };
+            Ok(Some(Value::Int(count)))
+        }
+    };
+    let set_grid = |which: u8| {
+        change(move |data, args| {
+            if let Widget::Group {
+                kind:
+                    GroupKind::Grid {
+                        columns,
+                        rows,
+                        vertical,
+                    },
+                ..
+            } = &mut data.widget
+            {
+                match which {
+                    0 => *columns = int(args, 1).max(0),
+                    1 => *rows = int(args, 1).max(0),
+                    _ => *vertical = int(args, 1) == 1,
+                }
+            }
         })
-        .method(
-            "scrollTo",
-            "(II)V",
-            change(|data, args| data.scroll = int(args, 2).max(0)),
-        )
-        .method(
-            "scrollBy",
-            "(II)V",
-            change(|data, args| data.scroll = (data.scroll + int(args, 2)).max(0)),
-        ),
-    )?;
+    };
+    runtime.define_class(ignored(
+        with_constructors(NativeClass::new(GRID_LAYOUT, Some(VIEW_GROUP)), || {
+            Widget::group(GroupKind::Grid {
+                columns: 0,
+                rows: 0,
+                vertical: false,
+            })
+        })
+        .method("getColumnCount", "()I", grid_count(false))
+        .method("getRowCount", "()I", grid_count(true))
+        .method("setColumnCount", "(I)V", set_grid(0))
+        .method("setRowCount", "(I)V", set_grid(1))
+        .method("setOrientation", "(I)V", set_grid(2)),
+        "GridLayout",
+        &[
+            ("setUseDefaultMargins", "(Z)V"),
+            ("setAlignmentMode", "(I)V"),
+            ("setRowOrderPreserved", "(Z)V"),
+            ("setColumnOrderPreserved", "(Z)V"),
+        ],
+    ))?;
     // 표는 세로로 쌓인 줄들이고, 줄은 가로로 놓인 칸들이다. 줄끼리 칸의 너비를
     // 맞추는 일은 아직 하지 않는다.
     runtime.define_class(with_constructors(
@@ -1147,6 +1269,66 @@ pub(crate) fn register(runtime: &mut Runtime) -> Result<()> {
                 }
             }),
         )
+        // 단위를 함께 주는 꼴: 어느 단위든 1픽셀로 본다.
+        .method(
+            "setTextSize",
+            "(IF)V",
+            change(|data, args| {
+                if let Widget::Text { size, .. } = &mut data.widget {
+                    *size = Some(float(args, 2).round().max(1.0) as i32);
+                }
+            }),
+        )
+        // 글꼴은 창이 정한 하나뿐이라 바꾸지 못한다.
+        .method(
+            "setTypeface",
+            "(Landroid/graphics/Typeface;)V",
+            |runtime, _| {
+                runtime.notice("TextView.setTypeface");
+                Ok(None)
+            },
+        )
+        .method(
+            "setTypeface",
+            "(Landroid/graphics/Typeface;I)V",
+            |runtime, _| {
+                runtime.notice("TextView.setTypeface");
+                Ok(None)
+            },
+        )
+        .method("getTextSize", "()F", |runtime, args| {
+            let size = match view(runtime, this(args))?.widget {
+                Widget::Text { size, .. } => size.unwrap_or(super::ui::FONT_PX),
+                _ => super::ui::FONT_PX,
+            };
+            Ok(Some(Value::Float(size as f32)))
+        })
+        // 줄 높이는 글꼴을 아는 창만 정확히 안다. 여기서는 글자 크기의 1.2배쯤으로 어림한다.
+        .method("getLineHeight", "()I", |runtime, args| {
+            let size = match view(runtime, this(args))?.widget {
+                Widget::Text { size, .. } => size.unwrap_or(super::ui::FONT_PX),
+                _ => super::ui::FONT_PX,
+            };
+            Ok(Some(Value::Int(size + size / 5 + 1)))
+        })
+        .method(
+            "setWidth",
+            "(I)V",
+            change(|data, args| {
+                if let Widget::Text { fixed, .. } = &mut data.widget {
+                    fixed.0 = Some(int(args, 1).max(0));
+                }
+            }),
+        )
+        .method(
+            "setHeight",
+            "(I)V",
+            change(|data, args| {
+                if let Widget::Text { fixed, .. } = &mut data.widget {
+                    fixed.1 = Some(int(args, 1).max(0));
+                }
+            }),
+        )
         .method(
             "setTextColor",
             "(I)V",
@@ -1274,7 +1456,13 @@ pub(crate) fn default_layout(kind: GroupKind) -> LayoutParams {
         GroupKind::Linear { vertical: false } => LayoutParams::new(Dim::Wrap, Dim::Wrap),
         GroupKind::Frame => LayoutParams::new(Dim::Match, Dim::Match),
         GroupKind::Relative => LayoutParams::new(Dim::Wrap, Dim::Wrap),
-        GroupKind::Scroll => LayoutParams::new(Dim::Match, Dim::Wrap),
+        GroupKind::Scroll {
+            horizontal: false, ..
+        } => LayoutParams::new(Dim::Match, Dim::Wrap),
+        GroupKind::Scroll {
+            horizontal: true, ..
+        } => LayoutParams::new(Dim::Wrap, Dim::Match),
+        GroupKind::Grid { .. } => LayoutParams::new(Dim::Wrap, Dim::Wrap),
     }
 }
 

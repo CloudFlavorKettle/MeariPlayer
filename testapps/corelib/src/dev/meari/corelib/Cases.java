@@ -955,6 +955,302 @@ public class Cases {
         return out + " " + stack.empty();
     }
 
+    /** BigInteger: 글자로 읽고 쓰기, 사칙연산, 거듭제곱, 비트, 나머지 계산. */
+    public static String bigIntegers() {
+        java.math.BigInteger a = new java.math.BigInteger("123456789012345678901234567890");
+        java.math.BigInteger b = new java.math.BigInteger("-987654321098765432109876543210");
+        java.math.BigInteger small = java.math.BigInteger.valueOf(97);
+        StringBuilder out = new StringBuilder();
+        out.append(a.add(b)).append(' ').append(a.subtract(b)).append(' ');
+        out.append(a.multiply(b)).append(' ').append(b.divide(small)).append(' ');
+        out.append(b.remainder(small)).append(' ').append(b.mod(small)).append(' ');
+        java.math.BigInteger[] parts = a.divideAndRemainder(java.math.BigInteger.valueOf(-1000));
+        out.append(parts[0]).append('/').append(parts[1]).append(' ');
+        out.append(java.math.BigInteger.valueOf(2).pow(200)).append(' ');
+        out.append(a.gcd(b)).append(' ').append(a.negate().abs().equals(a)).append(' ');
+        out.append(a.compareTo(b)).append(b.signum()).append(' ');
+        out.append(a.toString(16)).append(' ').append(b.toString(2).length()).append(' ');
+        out.append(new java.math.BigInteger("-ff", 16)).append(' ');
+        out.append(a.bitLength()).append(' ').append(b.bitLength()).append(' ');
+        out.append(a.bitCount()).append(' ').append(a.testBit(0)).append(a.testBit(1)).append(' ');
+        out.append(a.shiftLeft(70)).append(' ').append(b.shiftRight(70)).append(' ');
+        out.append(a.and(b)).append(' ').append(a.or(b)).append(' ').append(a.xor(b)).append(' ');
+        out.append(b.not()).append(' ').append(a.longValue()).append(' ').append(b.intValue());
+        out.append(' ').append(a.doubleValue()).append(' ');
+        out.append(small.modPow(java.math.BigInteger.valueOf(1000), a)).append(' ');
+        out.append(small.modInverse(java.math.BigInteger.valueOf(1000007))).append(' ');
+        out.append(small.isProbablePrime(20)).append(a.isProbablePrime(20)).append(' ');
+        out.append(java.util.Arrays.toString(java.math.BigInteger.valueOf(-256).toByteArray()));
+        out.append(' ').append(new java.math.BigInteger(new byte[] {-1, 0, 1})).append(' ');
+        out.append(new java.math.BigInteger(1, new byte[] {-1, 0, 1})).append(' ');
+        out.append(a.min(b).equals(b)).append(a.max(b).equals(a)).append(' ');
+        out.append(java.math.BigInteger.ZERO.negate()).append(java.math.BigInteger.TEN.pow(0));
+        try {
+            a.divide(java.math.BigInteger.ZERO);
+            out.append(" divided");
+        } catch (ArithmeticException e) {
+            out.append(" zero");
+        }
+        try {
+            new java.math.BigInteger("12x4");
+            out.append(" parsed");
+        } catch (NumberFormatException e) {
+            out.append(" bad");
+        }
+        return out.toString();
+    }
+
+    /** BigDecimal: 소수점 자리, 사칙연산, 반올림 방식, 글자로 쓰기. */
+    public static String bigDecimals() {
+        java.math.BigDecimal a = new java.math.BigDecimal("1234.5678");
+        java.math.BigDecimal b = new java.math.BigDecimal("-0.00012");
+        StringBuilder out = new StringBuilder();
+        out.append(a.add(b)).append(' ').append(a.subtract(b)).append(' ');
+        out.append(a.multiply(b)).append(' ');
+        out.append(a.divide(b, 10, java.math.RoundingMode.HALF_UP)).append(' ');
+        out.append(a.divide(new java.math.BigDecimal("8"))).append(' ');
+        out.append(a.scale()).append(a.precision()).append(a.signum()).append(' ');
+        out.append(a.unscaledValue()).append(' ').append(b.negate()).append(' ');
+        out.append(a.pow(3)).append(' ').append(a.setScale(2, java.math.RoundingMode.DOWN));
+        out.append(' ').append(a.movePointLeft(6)).append(' ').append(a.movePointRight(6));
+        out.append(' ').append(new java.math.BigDecimal("1.200").stripTrailingZeros());
+        out.append(' ').append(new java.math.BigDecimal("100").stripTrailingZeros());
+        out.append(' ').append(new java.math.BigDecimal("100").stripTrailingZeros().toPlainString());
+        out.append(' ').append(new java.math.BigDecimal("1E+3").toPlainString());
+        out.append(' ').append(new java.math.BigDecimal("0.0000001234"));
+        out.append(' ').append(new java.math.BigDecimal("0.0000001234").toEngineeringString());
+        out.append(' ').append(new java.math.BigDecimal("12345678901234567890.5").toBigInteger());
+        out.append(' ').append(a.compareTo(b)).append(a.equals(new java.math.BigDecimal("1234.56780")));
+        out.append(a.compareTo(new java.math.BigDecimal("1234.56780")));
+        out.append(' ').append(java.math.BigDecimal.valueOf(2.5)).append(' ');
+        out.append(java.math.BigDecimal.valueOf(123456789L, 4)).append(' ');
+        out.append(new java.math.BigDecimal(0.1).toString().length()).append(' ');
+        out.append(a.doubleValue()).append(' ').append(a.intValue()).append(' ');
+        out.append(a.remainder(new java.math.BigDecimal("7"))).append(' ');
+        out.append(a.divideToIntegralValue(new java.math.BigDecimal("7"))).append(' ');
+        out.append(a.round(new java.math.MathContext(3))).append(' ');
+        out.append(new java.math.BigDecimal("2").divide(new java.math.BigDecimal("3"),
+                java.math.MathContext.DECIMAL32)).append(' ');
+        out.append(a.max(b)).append(' ').append(a.min(b).abs()).append(' ').append(a.ulp());
+        try {
+            java.math.BigDecimal.ONE.divide(new java.math.BigDecimal("3"));
+            out.append(" exact");
+        } catch (ArithmeticException e) {
+            out.append(" endless");
+        }
+        return out.toString();
+    }
+
+    /** BigDecimal의 반올림 방식 여덟 가지를 양수·음수의 절반 값에 적용한다. */
+    public static String bigDecimalRounding() {
+        String[] values = {"2.5", "-2.5", "3.5", "-3.5", "2.51", "-2.49", "2.0"};
+        StringBuilder out = new StringBuilder();
+        for (java.math.RoundingMode mode : java.math.RoundingMode.values()) {
+            out.append(mode).append(':');
+            for (String value : values) {
+                try {
+                    out.append(new java.math.BigDecimal(value).setScale(0, mode)).append(',');
+                } catch (ArithmeticException e) {
+                    out.append("x,");
+                }
+            }
+            out.append(' ');
+        }
+        return out.toString().trim();
+    }
+
+    /** 정규식: 찾기, 묶음, 바꾸기, 나누기. */
+    public static String regex() {
+        StringBuilder out = new StringBuilder();
+        java.util.regex.Pattern date = java.util.regex.Pattern.compile("(\\d{4})-(\\d\\d)-(\\d\\d)");
+        java.util.regex.Matcher m = date.matcher("2020-01-02에서 2021-12-31까지");
+        while (m.find()) {
+            out.append(m.group()).append('@').append(m.start()).append('-').append(m.end())
+                    .append(':').append(m.group(1)).append('/').append(m.group(3)).append(' ');
+        }
+        out.append(m.groupCount()).append(' ');
+        out.append("a1b22c333".replaceAll("[0-9]+", "#")).append(' ');
+        out.append("1,234,567".replaceAll(",", "")).append(' ');
+        out.append("hello world".replaceAll("(\\w+) (\\w+)", "$2 $1")).append(' ');
+        out.append("aaa".replaceFirst("a", "\\$")).append(' ');
+        out.append("abc".replaceAll("x*", "-")).append(' ');
+        out.append("한글 abc 가나".replaceAll("\\w", "_")).append(' ');
+        out.append("abc".matches("[a-c]+")).append("abcd".matches("[a-c]+"));
+        out.append("Hello".matches("(?i)hello")).append(' ');
+        out.append(java.util.Arrays.toString("a1b22c333d".split("\\d+"))).append(' ');
+        out.append(java.util.Arrays.toString(" a  b c ".split("\\s+"))).append(' ');
+        out.append(java.util.Arrays.toString("a,b;c,,".split("[,;]"))).append(' ');
+        out.append(java.util.Arrays.toString("a,b;c,,".split("[,;]", -1))).append(' ');
+        out.append(java.util.Arrays.toString("a,b;c".split("[,;]", 2))).append(' ');
+        out.append(java.util.Arrays.toString("abc".split(""))).append(' ');
+        out.append(java.util.Arrays.toString("a.b".split("\\."))).append(' ');
+        out.append(java.util.Arrays.toString("a|b".split("\\|"))).append(' ');
+        java.util.regex.Matcher look = java.util.regex.Pattern.compile("ab").matcher("abab!");
+        out.append(look.lookingAt()).append(look.matches()).append(look.find(1)).append(look.start()).append(' ');
+        java.util.regex.Matcher back = java.util.regex.Pattern.compile("(.)\\1").matcher("abccd");
+        out.append(back.find()).append(back.group()).append(' ');
+        java.util.regex.Matcher ahead = java.util.regex.Pattern.compile("\\d+(?=원)").matcher("30달러 500원");
+        out.append(ahead.find()).append(ahead.group()).append(' ');
+        java.util.regex.Matcher opt = java.util.regex.Pattern.compile("(a)|(b)").matcher("b");
+        out.append(opt.matches()).append(opt.group(1)).append(opt.start(1)).append(opt.group(2)).append(' ');
+        java.util.regex.Matcher emoji = java.util.regex.Pattern.compile("b").matcher("😀b");
+        out.append(emoji.find()).append(emoji.start()).append(' ');
+        StringBuffer built = new StringBuffer();
+        java.util.regex.Matcher each = java.util.regex.Pattern.compile("[aeiou]").matcher("education");
+        while (each.find()) {
+            each.appendReplacement(built, each.group().toUpperCase());
+        }
+        out.append(each.appendTail(built)).append(' ');
+        out.append("a.b".replaceAll(java.util.regex.Pattern.quote("."), java.util.regex.Matcher.quoteReplacement("$"))).append(' ');
+        out.append(java.util.regex.Pattern.compile("^b$", java.util.regex.Pattern.MULTILINE).matcher("a\nb\nc").find()).append(' ');
+        try {
+            java.util.regex.Pattern.compile("(unclosed");
+            out.append("compiled");
+        } catch (java.util.regex.PatternSyntaxException e) {
+            out.append("syntax");
+        }
+        try {
+            m.group();
+            out.append(" group");
+        } catch (IllegalStateException e) {
+            out.append(" state");
+        }
+        return out.toString();
+    }
+
+    /** 저장해 볼 객체: 여러 종류의 필드, 저장하지 않는 필드, 자기 자신을 가리키는 고리. */
+    static class Saved implements java.io.Serializable {
+        private static final long serialVersionUID = 1L;
+        int number = 7;
+        long big = 1L << 40;
+        double real = 2.5;
+        boolean flag = true;
+        char letter = '가';
+        String text = "글자";
+        transient String skipped = "저장 안 함";
+        int[] numbers = {1, 2, 3};
+        String[][] table = {{"a"}, {"b", null}};
+        java.util.ArrayList<Object> list = new java.util.ArrayList<Object>();
+        java.util.HashMap<String, Integer> map = new java.util.HashMap<String, Integer>();
+        java.util.TreeMap<String, Long> sorted = new java.util.TreeMap<String, Long>();
+        java.util.Stack<java.math.BigDecimal> stack = new java.util.Stack<java.math.BigDecimal>();
+        java.math.BigInteger huge = new java.math.BigInteger("-123456789012345678901234567890");
+        StringBuilder builder = new StringBuilder("모으는 중");
+        Thread.State state = Thread.State.WAITING;
+        Object same;
+        Saved self;
+    }
+
+    /** 저장할 수 없는 것을 쥔 객체. */
+    static class Unsavable implements java.io.Serializable {
+        Object held = new Object();
+    }
+
+    private static String describe(Saved saved) {
+        return saved.number + " " + saved.big + " " + saved.real + " " + saved.flag + " "
+                + saved.letter + " " + saved.text + " " + saved.skipped + " "
+                + java.util.Arrays.toString(saved.numbers) + " "
+                + java.util.Arrays.deepToString(saved.table) + " " + saved.list.size() + " "
+                + saved.list.get(0) + " " + saved.map.get("둘") + saved.map.size() + " "
+                + saved.sorted + " " + saved.stack + " " + saved.stack.peek().scale() + " "
+                + saved.huge.multiply(saved.huge) + " " + saved.builder.append('!') + " "
+                + saved.state + (saved.state == Thread.State.WAITING) + " "
+                + (saved.same == saved.list) + (saved.self == saved)
+                + (saved.list.get(1) == saved.list.get(2));
+    }
+
+    private static byte[] save(Object first, Object second) throws java.io.IOException {
+        java.io.ByteArrayOutputStream bytes = new java.io.ByteArrayOutputStream();
+        java.io.ObjectOutputStream out = new java.io.ObjectOutputStream(bytes);
+        out.writeInt(42);
+        out.writeObject(first);
+        out.writeUTF("사이");
+        out.writeObject(second);
+        out.close();
+        return bytes.toByteArray();
+    }
+
+    private static Saved sample() {
+        Saved saved = new Saved();
+        saved.skipped = "바꿈";
+        String shared = new String("함께");
+        saved.list.add(3.5f);
+        saved.list.add(shared);
+        saved.list.add(shared);
+        saved.map.put("하나", 1);
+        saved.map.put("둘", 2);
+        saved.sorted.put("나", 2L);
+        saved.sorted.put("가", 1L);
+        saved.stack.push(new java.math.BigDecimal("1.50"));
+        saved.stack.push(new java.math.BigDecimal("-0.0025"));
+        saved.same = saved.list;
+        saved.self = saved;
+        return saved;
+    }
+
+    /** 객체를 저장했다가 되살린다: 값, 함께 쓰던 객체, 고리, 저장하지 않는 필드. */
+    public static String serialization() throws Exception {
+        byte[] bytes = save(sample(), null);
+        java.io.ObjectInputStream in =
+                new java.io.ObjectInputStream(new java.io.ByteArrayInputStream(bytes));
+        StringBuilder out = new StringBuilder();
+        out.append(in.readInt()).append(' ');
+        out.append(describe((Saved) in.readObject())).append(' ');
+        out.append(in.readUTF()).append(' ').append(in.readObject());
+        in.close();
+        try {
+            save(new Unsavable(), null);
+            out.append(" saved");
+        } catch (java.io.NotSerializableException e) {
+            out.append(" ").append(e.getMessage());
+        }
+        // 길게 이어진 목록도 된다 (깊이 들어가지 않고 하나씩 적는다).
+        java.util.LinkedList<Integer> chain = new java.util.LinkedList<Integer>();
+        for (int i = 0; i < 20000; i++) {
+            chain.add(i);
+        }
+        in = new java.io.ObjectInputStream(new java.io.ByteArrayInputStream(save(chain, "끝")));
+        in.readInt();
+        java.util.LinkedList<?> back = (java.util.LinkedList<?>) in.readObject();
+        out.append(' ').append(back.size()).append(back.getLast()).append(back.equals(chain));
+        return out.toString();
+    }
+
+    /**
+     * 저장된 내용을 이리저리 망가뜨려 읽어 본다. 어떻게 망가져도 예외로 끝나야 한다
+     * (런타임이 멈추면 안 된다). 제대로 읽힌 횟수와 예외가 난 횟수를 돌려준다.
+     */
+    public static String damagedSerialization(int step) throws Exception {
+        byte[] good = save(sample(), "둘째");
+        int read = 0;
+        int failed = 0;
+        for (int at = 0; at < good.length; at += step) {
+            for (int kind = 0; kind < 3; kind++) {
+                byte[] bad = kind == 0 ? java.util.Arrays.copyOf(good, at) : good.clone();
+                if (kind == 1) {
+                    bad[at] ^= 0x55;
+                } else if (kind == 2) {
+                    bad[at] = (byte) 0xff;
+                }
+                try {
+                    java.io.ObjectInputStream in =
+                            new java.io.ObjectInputStream(new java.io.ByteArrayInputStream(bad));
+                    in.readInt();
+                    Object first = in.readObject();
+                    if (first instanceof Saved) {
+                        describe((Saved) first);
+                    }
+                    in.readUTF();
+                    in.readObject();
+                    read++;
+                } catch (Exception e) {
+                    failed++;
+                }
+            }
+        }
+        return read + " " + failed;
+    }
+
     /** Timer: 늦게 맡긴 일이 먼저 끝날 수 있고, 취소한 일은 돌지 않는다. */
     public static String timers() throws InterruptedException {
         final StringBuffer out = new StringBuffer();

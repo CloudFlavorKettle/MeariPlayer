@@ -22,6 +22,14 @@ public class ClipboardManager extends android.text.ClipboardManager {
         return text == null ? null : ClipData.newPlainText(null, text);
     }
 
+    /** 클립보드에 든 것의 설명: 글자가 들어 있으면 "평범한 글"이다. */
+    public ClipDescription getPrimaryClipDescription() {
+        if (Host.clipboard() == null) {
+            return null;
+        }
+        return new ClipDescription(null, new String[] {ClipDescription.MIMETYPE_TEXT_PLAIN});
+    }
+
     public boolean hasPrimaryClip() {
         return Host.clipboard() != null;
     }

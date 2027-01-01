@@ -74,6 +74,7 @@ jobs:
             tests/fixtures/settings.apk
             tests/fixtures/widgets.apk
             tests/fixtures/sound.apk
+            tests/fixtures/stack.apk
             tests/fixtures/web.apk
             LICENSE
             third_party/aosp-libcore/NOTICE

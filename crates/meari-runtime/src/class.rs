@@ -98,6 +98,8 @@ pub struct Class {
     pub(crate) methods: HashMap<String, MethodId>,
     /// 이 클래스에 선언된 인스턴스 필드. 키는 `name:type`, 값은 객체 안의 자리.
     pub(crate) fields: HashMap<String, usize>,
+    /// 이 클래스에 선언된 인스턴스 필드 가운데 `transient`인 것들의 키 (저장할 때 빼는 것).
+    pub(crate) transient_fields: Vec<String>,
     /// 새 객체의 필드 초기값. 상위 클래스의 필드까지 포함한다.
     pub(crate) field_defaults: Vec<Value>,
     /// 이 클래스에 선언된 static 필드. 키는 `name:type`, 값은 `statics` 안의 자리.

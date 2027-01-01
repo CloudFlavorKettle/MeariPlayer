@@ -12,6 +12,7 @@
 pub mod android;
 mod app;
 pub mod audio;
+mod bigint;
 pub mod canvas;
 mod class;
 mod error;
@@ -25,7 +26,9 @@ pub mod java;
 mod native;
 pub mod pixmap;
 mod reflect;
+mod regex;
 mod runtime;
+mod serial;
 mod strings;
 mod survey;
 mod threads;

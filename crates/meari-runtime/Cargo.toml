@@ -9,5 +9,9 @@ repository.workspace = true
 [dependencies]
 meari-apk.workspace = true
 meari-dex.workspace = true
+fancy-regex = "0.22"
 lewton = "0.10"
+num-bigint = "0.4"
+num-integer = "0.1"
+num-traits = "0.2"
 png = "0.17"

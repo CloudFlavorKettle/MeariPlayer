@@ -22,6 +22,8 @@ DEX 파서(`crates/meari-dex`)도 AOSP 문서 "Dalvik Executable format"에 공�
 | zip | APK(zip) 읽기 | MIT |
 | flate2, miniz_oxide, crc32fast 등 zip의 하위 의존성 | deflate 해제, CRC | MIT 또는 Apache-2.0 계열 |
 | png와 그 하위 의존성(fdeflate, simd-adler32 등) | 앱의 그림(PNG) 읽기 | MIT 또는 Apache-2.0 (simd-adler32는 MIT) |
+| num-bigint, num-integer, num-traits (와 빌드 때만 쓰는 autocfg) | 큰 수 계산 (`BigInteger`·`BigDecimal`의 밑) | MIT 또는 Apache-2.0 |
+| fancy-regex와 그 하위 의존성(regex-automata, regex-syntax, bit-set, bit-vec 등) | 정규식 | fancy-regex: MIT. 나머지: MIT 또는 Apache-2.0 |
 | lewton과 그 하위 의존성(ogg, byteorder, tinyvec) | 앱의 소리 파일(Ogg Vorbis) 풀기 | lewton: MIT 또는 Apache-2.0. ogg: BSD-3-Clause. byteorder: Unlicense 또는 MIT. tinyvec: Zlib, Apache-2.0 또는 MIT |
 | windows-sys (윈도우에서만) | Win32 API 호출 | MIT 또는 Apache-2.0 |
 
@@ -83,7 +85,7 @@ interp.expected.txt는 같은 자바 코드를 OpenJDK에서 실행해 얻은 �
 
 ### 가져온 파일
 
-- 위치: `third_party/aosp-libcore/src/` (자바 소스 120개). 모두 **고치지 않은 원본 그대로**다.
+- 위치: `third_party/aosp-libcore/src/` (자바 소스 137개). 모두 **고치지 않은 원본 그대로**다.
   고치는 파일이 생기면 파일 머리말에 고쳤다는 표시를 하고 여기에 적는다.
 - 변환한 결과: `crates/meari-runtime/core/core.dex`. `third_party/aosp-libcore/build.sh`가
   위 소스와 메아리가 직접 쓴 자바 소스(아래)를 javac과 D8으로 변환해 만들며, 런타임
@@ -92,13 +94,13 @@ interp.expected.txt는 같은 자바 코드를 OpenJDK에서 실행해 얻은 �
   `third_party/aosp-libcore/LICENSE`(Apache-2.0). 윈도우용 배포 묶음에도 넣는다.
 - 파일마다 머리말을 확인해 분류했다.
 
-**Apache-2.0 (Apache Harmony에서 온 것): 103개**
+**Apache-2.0 (Apache Harmony에서 온 것): 119개**
 
-`java/io/BufferedInputStream`, `java/io/BufferedOutputStream`, `java/io/BufferedReader`, `java/io/BufferedWriter`, `java/io/ByteArrayInputStream`, `java/io/ByteArrayOutputStream`, `java/io/CharArrayReader`, `java/io/CharArrayWriter`, `java/io/Closeable`, `java/io/DataInput`, `java/io/DataInputStream`, `java/io/DataOutput`, `java/io/DataOutputStream`, `java/io/EOFException`, `java/io/File`, `java/io/FileFilter`, `java/io/FileNotFoundException`, `java/io/FileReader`, `java/io/FileWriter`, `java/io/FilenameFilter`, `java/io/FilterInputStream`, `java/io/FilterOutputStream`, `java/io/Flushable`, `java/io/IOException`, `java/io/InputStream`, `java/io/InvalidObjectException`, `java/io/ObjectStreamException`, `java/io/OutputStream`, `java/io/PrintStream`, `java/io/PrintWriter`, `java/io/PushbackInputStream`, `java/io/Reader`, `java/io/Serializable`, `java/io/StringReader`, `java/io/StringWriter`, `java/io/SyncFailedException`, `java/io/UTFDataFormatException`, `java/io/UnsupportedEncodingException`, `java/io/Writer`, `java/lang/Appendable`, `java/lang/Boolean`, `java/lang/Byte`, `java/lang/Character`, `java/lang/Cloneable`, `java/lang/Comparable`, `java/lang/Double`, `java/lang/Float`, `java/lang/Integer`, `java/lang/Iterable`, `java/lang/Long`, `java/lang/Math`, `java/lang/Number`, `java/lang/Readable`, `java/lang/Runnable`, `java/lang/Short`, `java/lang/StackTraceElement`, `java/lang/reflect/Type`, `java/lang/reflect/TypeVariable`, `java/nio/ByteOrder`, `java/nio/charset/ModifiedUtf8`, `java/util/AbstractCollection`, `java/util/AbstractList`, `java/util/AbstractMap`, `java/util/AbstractSequentialList`, `java/util/AbstractSet`, `java/util/ArrayList`, `java/util/Arrays`, `java/util/Collection`, `java/util/Collections`, `java/util/Comparator`, `java/util/ConcurrentModificationException`, `java/util/Dictionary`, `java/util/DualPivotQuicksort`, `java/util/EmptyStackException`, `java/util/Enumeration`, `java/util/HashMap`, `java/util/HashSet`, `java/util/Hashtable`, `java/util/IllegalFormatConversionException`, `java/util/IllegalFormatException`, `java/util/Iterator`, `java/util/LinkedHashMap`, `java/util/LinkedHashSet`, `java/util/LinkedList`, `java/util/List`, `java/util/ListIterator`, `java/util/Map`, `java/util/MapEntry`, `java/util/MissingFormatArgumentException`, `java/util/NoSuchElementException`, `java/util/Random`, `java/util/RandomAccess`, `java/util/Set`, `java/util/SortedMap`, `java/util/SortedSet`, `java/util/Stack`, `java/util/Timer`, `java/util/TimerTask`, `java/util/TreeSet`, `java/util/UnknownFormatConversionException`, `java/util/Vector`, `libcore/io/Memory`, `libcore/util/SneakyThrow`
+`java/io/InvalidClassException`, `java/io/NotActiveException`, `java/io/NotSerializableException`, `java/io/ObjectInput`, `java/io/ObjectOutput`, `java/io/StreamCorruptedException`, `java/math/BigDecimal`, `java/math/BigInteger`, `java/math/BitLevel`, `java/math/Conversion`, `java/math/Division`, `java/math/Logical`, `java/math/MathContext`, `java/math/Multiplication`, `java/math/Primality`, `java/math/RoundingMode`, `java/io/BufferedInputStream`, `java/io/BufferedOutputStream`, `java/io/BufferedReader`, `java/io/BufferedWriter`, `java/io/ByteArrayInputStream`, `java/io/ByteArrayOutputStream`, `java/io/CharArrayReader`, `java/io/CharArrayWriter`, `java/io/Closeable`, `java/io/DataInput`, `java/io/DataInputStream`, `java/io/DataOutput`, `java/io/DataOutputStream`, `java/io/EOFException`, `java/io/File`, `java/io/FileFilter`, `java/io/FileNotFoundException`, `java/io/FileReader`, `java/io/FileWriter`, `java/io/FilenameFilter`, `java/io/FilterInputStream`, `java/io/FilterOutputStream`, `java/io/Flushable`, `java/io/IOException`, `java/io/InputStream`, `java/io/InvalidObjectException`, `java/io/ObjectStreamException`, `java/io/OutputStream`, `java/io/PrintStream`, `java/io/PrintWriter`, `java/io/PushbackInputStream`, `java/io/Reader`, `java/io/Serializable`, `java/io/StringReader`, `java/io/StringWriter`, `java/io/SyncFailedException`, `java/io/UTFDataFormatException`, `java/io/UnsupportedEncodingException`, `java/io/Writer`, `java/lang/Appendable`, `java/lang/Boolean`, `java/lang/Byte`, `java/lang/Character`, `java/lang/Cloneable`, `java/lang/Comparable`, `java/lang/Double`, `java/lang/Float`, `java/lang/Integer`, `java/lang/Iterable`, `java/lang/Long`, `java/lang/Math`, `java/lang/Number`, `java/lang/Readable`, `java/lang/Runnable`, `java/lang/Short`, `java/lang/StackTraceElement`, `java/lang/reflect/Type`, `java/lang/reflect/TypeVariable`, `java/nio/ByteOrder`, `java/nio/charset/ModifiedUtf8`, `java/util/AbstractCollection`, `java/util/AbstractList`, `java/util/AbstractMap`, `java/util/AbstractSequentialList`, `java/util/AbstractSet`, `java/util/ArrayList`, `java/util/Arrays`, `java/util/Collection`, `java/util/Collections`, `java/util/Comparator`, `java/util/ConcurrentModificationException`, `java/util/Dictionary`, `java/util/DualPivotQuicksort`, `java/util/EmptyStackException`, `java/util/Enumeration`, `java/util/HashMap`, `java/util/HashSet`, `java/util/Hashtable`, `java/util/IllegalFormatConversionException`, `java/util/IllegalFormatException`, `java/util/Iterator`, `java/util/LinkedHashMap`, `java/util/LinkedHashSet`, `java/util/LinkedList`, `java/util/List`, `java/util/ListIterator`, `java/util/Map`, `java/util/MapEntry`, `java/util/MissingFormatArgumentException`, `java/util/NoSuchElementException`, `java/util/Random`, `java/util/RandomAccess`, `java/util/Set`, `java/util/SortedMap`, `java/util/SortedSet`, `java/util/Stack`, `java/util/Timer`, `java/util/TimerTask`, `java/util/TreeSet`, `java/util/UnknownFormatConversionException`, `java/util/Vector`, `libcore/io/Memory`, `libcore/util/SneakyThrow`
 
-**Apache-2.0 (AOSP): 11개**
+**Apache-2.0 (AOSP): 12개**
 
-`java/lang/AutoCloseable`, `java/lang/IntegralToString`, `java/util/ComparableTimSort`, `java/util/Objects`, `java/util/TimSort`, `java/util/TreeMap`, `java/util/regex/Splitter`, `libcore/io/SizeOf`, `libcore/io/Streams`, `libcore/util/EmptyArray`, `libcore/util/Objects`
+`libcore/math/MathUtils`, `java/lang/AutoCloseable`, `java/lang/IntegralToString`, `java/util/ComparableTimSort`, `java/util/Objects`, `java/util/TimSort`, `java/util/TreeMap`, `java/util/regex/Splitter`, `libcore/io/SizeOf`, `libcore/io/Streams`, `libcore/util/EmptyArray`, `libcore/util/Objects`
 
 **퍼블릭 도메인 (CC0, Doug Lea 등): 6개**
 
@@ -117,7 +119,11 @@ AOSP의 해당 코드가 기계어 라이브러리(ICU 등)나 런타임 안쪽�
   `Math`·`Character`·`Float`·`Double`의 네이티브 메서드.
 - 자바로 (`crates/meari-runtime/core/java/`): `java.io.InputStreamReader`,
   `java.io.OutputStreamWriter`, `java.io.FileInputStream`, `java.io.FileOutputStream`,
-  `java.io.FileDescriptor`, `java.util.concurrent.atomic.AtomicReference`, `java.lang.Void`,
+  `java.io.FileDescriptor`, `java.io.ObjectOutputStream`·`java.io.ObjectInputStream`(저장되는
+  모양은 메아리만의 것이다. 밑은 Rust의 `serial.rs`), `java.math.BigInt`(AOSP 것은 OpenSSL에
+  기대어 쓸 수 없다. 셈은 Rust의 `bigint.rs`가 한다), `java.util.regex`의 `Pattern`·`Matcher`·
+  `MatchResult`·`PatternSyntaxException`(AOSP 것은 ICU에 기대어 쓸 수 없다. 찾는 일은 Rust의
+  `regex.rs`가 한다), `java.util.concurrent.atomic.AtomicReference`, `java.lang.Void`,
   `dev.meari.runtime.HostFiles`(파일 읽고 쓰기의 밑바닥), `java.lang.Thread`(AOSP 것은
   런타임 안쪽(VMThread)에 기대어 쓸 수 없다. 스레드를 실제로 돌리는 일은 Rust 쪽
   `threads.rs`가 한다).

@@ -234,10 +234,12 @@ fn unimplemented_method_is_reported_by_name() {
     let mut runtime = runtime();
     let string = runtime.new_string("abc").unwrap();
     let error = runtime
-        .call_virtual(string, "matches(Ljava/lang/String;)Z", &[])
+        .call_virtual(string, "codePoints()Ljava/util/stream/IntStream;", &[])
         .unwrap_err();
     assert_eq!(
         error.kind,
-        ErrorKind::MethodNotFound("Ljava/lang/String;->matches(Ljava/lang/String;)Z".into())
+        ErrorKind::MethodNotFound(
+            "Ljava/lang/String;->codePoints()Ljava/util/stream/IntStream;".into()
+        )
     );
 }

@@ -66,6 +66,13 @@ const ATTR_MIN_WIDTH: u32 = 0x0101_013f;
 const ATTR_MIN_HEIGHT: u32 = 0x0101_0140;
 const ATTR_MAX_LINES: u32 = 0x0101_0153;
 const ATTR_TAG: u32 = 0x0101_00d1;
+const ATTR_FILL_VIEWPORT: u32 = 0x0101_017a;
+const ATTR_ROW_COUNT: u32 = 0x0101_0375;
+const ATTR_COLUMN_COUNT: u32 = 0x0101_0377;
+const ATTR_LAYOUT_COLUMN: u32 = 0x0101_014c;
+// 격자 안에서의 자리: 줄, 차지하는 줄 수, 차지하는 칸 수 (번호가 이어져 있다).
+const ATTR_LAYOUT_ROW: u32 = 0x0101_037b;
+const ATTR_LAYOUT_COLUMN_SPAN: u32 = 0x0101_037d;
 
 /// 뷰 클래스가 스스로 읽는 속성들 (자바로 쓴 뷰가 생성자에서 읽는다). 여기서는 넘긴다.
 const READ_BY_VIEWS: &[&str] = &[
@@ -112,6 +119,13 @@ const NAMES: &[(&str, u32)] = &[
     ("text", ATTR_TEXT),
     ("lines", ATTR_LINES),
     ("layout_weight", ATTR_LAYOUT_WEIGHT),
+    ("fillViewport", ATTR_FILL_VIEWPORT),
+    ("rowCount", ATTR_ROW_COUNT),
+    ("columnCount", ATTR_COLUMN_COUNT),
+    ("layout_column", ATTR_LAYOUT_COLUMN),
+    ("layout_row", ATTR_LAYOUT_ROW),
+    ("layout_rowSpan", ATTR_LAYOUT_ROW + 1),
+    ("layout_columnSpan", ATTR_LAYOUT_COLUMN_SPAN),
     ("layout_toLeftOf", ATTR_LAYOUT_TO_LEFT_OF),
     ("layout_toRightOf", ATTR_LAYOUT_TO_LEFT_OF + 1),
     ("layout_above", ATTR_LAYOUT_TO_LEFT_OF + 2),
@@ -578,6 +592,17 @@ fn apply_layout(layout: &mut LayoutParams, id: u32, value: &ResValue) -> Option<
             ResValue::Int(gravity) => layout.gravity = *gravity,
             _ => return None,
         },
+        ATTR_LAYOUT_COLUMN | ATTR_LAYOUT_ROW..=ATTR_LAYOUT_COLUMN_SPAN => {
+            let ResValue::Int(number) = value else {
+                return None;
+            };
+            match id {
+                ATTR_LAYOUT_ROW => layout.cell[0] = (*number).max(0),
+                ATTR_LAYOUT_COLUMN => layout.cell[1] = (*number).max(0),
+                // 차지하는 줄 수, 칸 수.
+                _ => layout.cell[(id - ATTR_LAYOUT_ROW + 1) as usize] = (*number).max(1),
+            }
+        }
         ATTR_LAYOUT_ALIGN_PARENT_LEFT..=ATTR_LAYOUT_CENTER_VERTICAL => match value {
             ResValue::Bool(on) => {
                 let rule = super::RULE_PARENT_LEFT + (id - ATTR_LAYOUT_ALIGN_PARENT_LEFT) as usize;
@@ -690,9 +715,30 @@ fn apply_view(data: &mut super::ViewData, id: u32, value: &ResValue) -> Option<(
             Widget::Group { kind, gravity, .. } => match id {
                 ATTR_GRAVITY => *gravity = int(value)?,
                 ATTR_ORIENTATION => match kind {
-                    GroupKind::Linear { vertical } => *vertical = int(value)? == 1,
-                    GroupKind::Frame | GroupKind::Relative | GroupKind::Scroll => return None,
+                    GroupKind::Linear { vertical } | GroupKind::Grid { vertical, .. } => {
+                        *vertical = int(value)? == 1
+                    }
+                    GroupKind::Frame | GroupKind::Relative | GroupKind::Scroll { .. } => {
+                        return None
+                    }
                 },
+                ATTR_COLUMN_COUNT | ATTR_ROW_COUNT => match kind {
+                    GroupKind::Grid { columns, rows, .. } => {
+                        let count = int(value)?.max(0);
+                        if id == ATTR_COLUMN_COUNT {
+                            *columns = count;
+                        } else {
+                            *rows = count;
+                        }
+                    }
+                    _ => return None,
+                },
+                // 밀어 보는 뷰만 쓰는 속성이지만 다른 뷰에 적혀 있어도 폰은 그냥 넘긴다.
+                ATTR_FILL_VIEWPORT => {
+                    if let GroupKind::Scroll { fill, .. } = kind {
+                        *fill = matches!(value, ResValue::Bool(true));
+                    }
+                }
                 _ => return None,
             },
             Widget::Plain => return None,

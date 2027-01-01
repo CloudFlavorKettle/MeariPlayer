@@ -17,7 +17,7 @@ use crate::pixmap::TextAlign;
 use crate::{ErrorKind, ObjRef, Result, Runtime, Value};
 
 /// 글자 높이(픽셀)의 기본값.
-const FONT_PX: i32 = 18;
+pub(crate) const FONT_PX: i32 = 18;
 /// TextView의 글자 둘레 여백.
 const TEXT_PADDING: [i32; 4] = [4, 4, 4, 4];
 /// Button의 글자 둘레 여백 (왼쪽, 위, 오른쪽, 아래).
@@ -189,18 +189,27 @@ pub fn render(
 ) -> Result<()> {
     let window = Rect::new(0, 0, width, height);
     canvas.fill_rect(window, palette(runtime).window);
-    measure(
-        runtime,
-        canvas,
-        root,
-        Spec::Exactly(width),
-        Spec::Exactly(height),
-        0,
-    )?;
-    place(runtime, root, window, 0)?;
+    layout(runtime, root, canvas, window)?;
+    // 화면이 자리를 잡은 뒤에야 앱에 "창이 초점을 얻었다"고 알린다 (폰에서도 그렇다: 앱이
+    // 이때 뷰의 크기를 읽는다). 앱이 그 알림에서 화면을 고쳤을 수 있으니 다시 배치한다.
+    if super::screens::settle_window_focus(runtime)? {
+        layout(runtime, root, canvas, window)?;
+    }
     super::graphics::prepare(runtime, root, 0)?;
     settle_taps(runtime, canvas, root)?;
     draw(runtime, canvas, root, None, 0)
+}
+
+/// 뿌리 뷰부터 크기를 재고 자리를 정한다.
+fn layout(
+    runtime: &mut Runtime,
+    root: ObjRef,
+    canvas: &mut dyn Canvas,
+    window: Rect,
+) -> Result<()> {
+    let (width, height) = (Spec::Exactly(window.width), Spec::Exactly(window.height));
+    measure(runtime, canvas, root, width, height, 0)?;
+    place(runtime, root, window, 0)
 }
 
 /// 눌린 입력창들의 커서를 누른 자리로 옮긴다 (글자 너비를 알아야 해서 그리기 직전에 한다).
@@ -356,7 +365,31 @@ fn wrap_line(canvas: &mut dyn Canvas, line: &str, font: i32, max: i32, lines: &m
     lines.push(current);
 }
 
+/// 조건을 자바의 `MeasureSpec` 숫자로.
+fn encode_spec(spec: Spec) -> i32 {
+    match spec {
+        Spec::Exactly(size) => (1 << 30) | size.clamp(0, UNBOUNDED),
+        Spec::AtMost(size) if size >= UNBOUNDED => 0,
+        Spec::AtMost(size) => (2 << 30) | size.max(0),
+    }
+}
+
+/// 자바의 `MeasureSpec` 숫자를 조건으로. "정하지 않음"은 끝없이 쓸 수 있다는 뜻이다.
+fn decode_spec(spec: i32) -> Spec {
+    let size = spec & 0x3fff_ffff;
+    match (spec as u32) >> 30 {
+        1 => Spec::Exactly(size),
+        2 => Spec::AtMost(size),
+        _ => Spec::AtMost(UNBOUNDED),
+    }
+}
+
 /// 뷰의 크기를 정해 `measured`에 적고 돌려준다.
+///
+/// 앱의 클래스가 `onMeasure`를 재정의했으면 그것을 부른다. 그 안에서 부른
+/// `super.onMeasure(w, h)`는 조건만 적어 두었다가 앱의 메서드가 돌아온 뒤에 잰다 (재는
+/// 데에 창의 글꼴이 필요해서다). 그래서 `onMeasure` 안에서 `super` 뒤에 읽은
+/// `getMeasuredWidth()`는 지난번에 잰 값이다.
 fn measure(
     runtime: &mut Runtime,
     canvas: &mut dyn Canvas,
@@ -368,14 +401,71 @@ fn measure(
     if depth > MAX_DEPTH {
         return Err(too_deep());
     }
+    if !view(runtime, object)?.measure_hook {
+        return measure_plain(runtime, canvas, object, width, height, depth);
+    }
+    view_mut(runtime, object)?.measure_ask = None;
+    let specs = [
+        Value::Int(encode_spec(width)),
+        Value::Int(encode_spec(height)),
+    ];
+    runtime.call_virtual(object, "onMeasure(II)V", &specs)?;
+    match view_mut(runtime, object)?.measure_ask.take() {
+        Some(super::MeasureAsk::Super(w, h)) => measure_plain(
+            runtime,
+            canvas,
+            object,
+            decode_spec(w),
+            decode_spec(h),
+            depth,
+        ),
+        Some(super::MeasureAsk::Set(w, h)) => {
+            // 자식들도 그 크기 안에서 자리를 잡게 한 번 잰 뒤, 앱이 정한 크기를 적는다.
+            let size = Size {
+                width: w.clamp(0, UNBOUNDED),
+                height: h.clamp(0, UNBOUNDED),
+            };
+            let (w, h) = (Spec::Exactly(size.width), Spec::Exactly(size.height));
+            measure_plain(runtime, canvas, object, w, h, depth)?;
+            view_mut(runtime, object)?.measured = size;
+            Ok(size)
+        }
+        None => measure_plain(runtime, canvas, object, width, height, depth),
+    }
+}
+
+/// [`measure`]의 보통 길: 뷰의 종류에 따라 잰다.
+fn measure_plain(
+    runtime: &mut Runtime,
+    canvas: &mut dyn Canvas,
+    object: ObjRef,
+    width: Spec,
+    height: Spec,
+    depth: usize,
+) -> Result<Size> {
     let data = view(runtime, object)?;
     let padding = padding_of(data);
     let (pad_w, pad_h) = (padding[0] + padding[2], padding[1] + padding[3]);
     let size = match &data.widget {
-        Widget::Plain => Size {
-            width: width.resolve(pad_w.max(data.min_size.0)),
-            height: height.resolve(pad_h.max(data.min_size.1)),
-        },
+        // 내용이 없는 뷰(맨 `View`나 앱이 만든 뷰)는 폰에서처럼 쓸 수 있는 자리를 다
+        // 차지한다 ("내용만큼"이어도). 자리에 끝이 없을 때만 가장 작은 크기가 된다.
+        // 메아리의 부품(그림, 막대 등)은 가장 작은 크기로 자기 크기를 알리므로 그대로 둔다.
+        Widget::Plain => {
+            let least = (pad_w.max(data.min_size.0), pad_h.max(data.min_size.1));
+            let descriptor = &runtime.class(runtime.class_of(object)).descriptor;
+            let own_part = descriptor.as_str() != super::VIEW
+                && (descriptor.starts_with("Landroid/")
+                    || descriptor.starts_with("Ldev/meari/android/"));
+            let bare = data.min_size == (0, 0) && !own_part;
+            let fill = |spec: Spec, least: i32| match spec {
+                Spec::AtMost(limit) if bare && limit < UNBOUNDED => limit.max(0),
+                _ => spec.resolve(least),
+            };
+            Size {
+                width: fill(width, least.0),
+                height: fill(height, least.1),
+            }
+        }
         Widget::Text {
             text,
             size,
@@ -434,17 +524,58 @@ fn measure(
                 GroupKind::Relative => {
                     measure_relative(runtime, canvas, &children, inner_w, inner_h, depth)?
                 }
-                GroupKind::Scroll => {
-                    // 자식은 세로로 바라는 만큼 커진다. 넘치는 만큼은 밀어서 본다.
-                    let tall = Spec::AtMost(UNBOUNDED);
-                    measure_frame(runtime, canvas, &children, inner_w, tall, depth)?
+                GroupKind::Scroll { horizontal, .. } => {
+                    // 자식은 미는 방향으로 바라는 만큼 커진다. 넘치는 만큼은 밀어서 본다.
+                    let long = Spec::AtMost(UNBOUNDED);
+                    let (w, h) = match horizontal {
+                        true => (long, inner_h),
+                        false => (inner_w, long),
+                    };
+                    measure_scrolled(runtime, canvas, &children, horizontal, w, h, depth)?
                 }
+                GroupKind::Grid {
+                    columns,
+                    rows,
+                    vertical,
+                } => measure_grid(
+                    runtime,
+                    canvas,
+                    &children,
+                    (columns, rows, vertical),
+                    inner_w,
+                    inner_h,
+                    depth,
+                )?,
             };
             let min_size = view(runtime, object)?.min_size;
-            Size {
+            let size = Size {
                 width: width.resolve((content.width + pad_w).max(min_size.0)),
                 height: height.resolve((content.height + pad_h).max(min_size.1)),
+            };
+            // 보이는 곳을 채우기로 한 밀어 보는 뷰: 내용이 작으면 보이는 곳만큼 늘인다.
+            if let GroupKind::Scroll {
+                horizontal,
+                fill: true,
+            } = kind
+            {
+                for &child in &children {
+                    let layout = layout_of(runtime, child, kind)?;
+                    let [left, top, right, bottom] = layout.margin;
+                    let measured = view(runtime, child)?.measured;
+                    let room = match horizontal {
+                        true => size.width - pad_w - left - right,
+                        false => size.height - pad_h - top - bottom,
+                    };
+                    let (w, h) = match horizontal {
+                        true if measured.width < room => (room, measured.height),
+                        false if measured.height < room => (measured.width, room),
+                        _ => continue,
+                    };
+                    let (w, h) = (Spec::Exactly(w), Spec::Exactly(h));
+                    measure(runtime, canvas, child, w, h, depth + 1)?;
+                }
             }
+            size
         }
     };
     view_mut(runtime, object)?.measured = size;
@@ -522,21 +653,35 @@ fn measure_linear(
     for &child in children {
         let layout = layout_of(runtime, child, kind)?;
         let (margin_main, margin_cross, want_main, want_cross) = wants(&layout);
+        total_weight += layout.weight.max(0.0);
+        // 몫(weight)을 가진 자식이 나온 뒤로는, 폰에서처럼 앞의 자식들이 쓴 자리를 빼지
+        // 않고 잰다: 넘치는 만큼은 아래에서 몫을 가진 자식들이 줄어들어 메운다.
+        let before = if total_weight > 0.0 { 0 } else { used };
+        // 길이 0에 몫만 가진 자식: 부모의 길이가 정해져 있으면 남는 자리를 받지만, 아니면
+        // 나눠 줄 자리가 없으므로 폰에서처럼 내용만큼으로 잰다.
+        let want_main = match (want_main, main) {
+            (Dim::Exact(0), Spec::AtMost(_)) if layout.weight > 0.0 => Dim::Wrap,
+            _ => want_main,
+        };
         let (w, h) = specs(
-            main.for_child(used + margin_main, want_main),
+            main.for_child(before + margin_main, want_main),
             cross.for_child(margin_cross, want_cross),
         );
         let (length, breadth) = split(measure(runtime, canvas, child, w, h, depth + 1)?);
         used += length + margin_main;
         widest = widest.max(breadth + margin_cross);
-        total_weight += layout.weight.max(0.0);
         lengths.push(length);
     }
 
-    // 자리가 남으면 weight가 있는 자식들이 비율대로 나눠 갖는다.
-    if let Spec::Exactly(available) = main {
+    // 자리가 남으면 weight가 있는 자식들이 비율대로 나눠 갖고, 모자라면 비율대로 줄어든다.
+    let available = match main {
+        Spec::Exactly(available) => Some(available),
+        Spec::AtMost(available) if used > available => Some(available),
+        Spec::AtMost(_) => None,
+    };
+    if let Some(available) = available {
         let extra = available - used;
-        if extra > 0 && total_weight > 0.0 {
+        if extra != 0 && total_weight > 0.0 {
             let mut left = extra;
             let mut weight_left = total_weight;
             for (index, &child) in children.iter().enumerate() {
@@ -548,7 +693,8 @@ fn measure_linear(
                 left -= share;
                 weight_left -= layout.weight;
                 let (_, margin_cross, _, want_cross) = wants(&layout);
-                let length = lengths[index] + share;
+                let length = (lengths[index] + share).max(0);
+                let share = length - lengths[index];
                 let (w, h) = specs(
                     Spec::Exactly(length),
                     cross.for_child(margin_cross, want_cross),
@@ -629,6 +775,243 @@ fn measure_frame(
 
 /// 높이에 끝이 없다는 뜻으로 쓰는 큰 값.
 const UNBOUNDED: i32 = 1 << 24;
+
+/// 밀어 보는 뷰의 자식들을 잰다. 미는 방향으로는 자식이 "부모만큼"을 바라도 내용만큼만
+/// 커진다 (부모의 크기에 끝이 없으므로).
+fn measure_scrolled(
+    runtime: &mut Runtime,
+    canvas: &mut dyn Canvas,
+    children: &[ObjRef],
+    horizontal: bool,
+    width: Spec,
+    height: Spec,
+    depth: usize,
+) -> Result<Size> {
+    let kind = GroupKind::Scroll {
+        horizontal,
+        fill: false,
+    };
+    let mut content = Size::default();
+    for &child in children {
+        let layout = layout_of(runtime, child, kind)?;
+        let [left, top, right, bottom] = layout.margin;
+        let size = measure(
+            runtime,
+            canvas,
+            child,
+            width.for_child(left + right, layout.width),
+            height.for_child(top + bottom, layout.height),
+            depth + 1,
+        )?;
+        content.width = content.width.max(size.width + left + right);
+        content.height = content.height.max(size.height + top + bottom);
+    }
+    Ok(content)
+}
+
+/// 격자의 자식 하나가 놓일 칸: (줄, 칸, 줄 수, 칸 수).
+type Cell = (usize, usize, usize, usize);
+
+/// 격자의 자식들에게 칸을 나눠 준다. 번호를 정하지 않은 자식은 적힌 순서대로 빈칸을
+/// 채운다: 가로로 먼저 채우는 격자는 한 줄이 `columns`칸이고, 세로로 먼저 채우는 격자는
+/// 한 칸이 `rows`줄이다. 돌려주는 것은 자식마다의 칸과 격자의 (줄 수, 칸 수).
+fn grid_cells(
+    layouts: &[LayoutParams],
+    (columns, rows, vertical): (i32, i32, bool),
+) -> (Vec<Cell>, usize, usize) {
+    // 아래에서 "줄"은 채워 나가는 방향과 엇갈린 쪽이다 (가로로 채우면 진짜 줄).
+    const MOST: usize = 1024;
+    let wrap = if vertical { rows } else { columns };
+    let wrap = match wrap {
+        count if count > 0 => (count as usize).min(MOST),
+        _ => layouts.len().clamp(1, MOST),
+    };
+    let mut taken: Vec<Vec<bool>> = Vec::new();
+    let mut cursor = (0usize, 0usize);
+    let mut cells = Vec::with_capacity(layouts.len());
+    for layout in layouts {
+        let [row, column, row_span, column_span] = layout.cell;
+        let (line, at, line_span, span) = match vertical {
+            true => (column, row, column_span, row_span),
+            false => (row, column, row_span, column_span),
+        };
+        let span = (span.max(1) as usize).min(wrap);
+        let line_span = (line_span.max(1) as usize).min(MOST);
+        let fixed_at = (at != super::CELL_AUTO).then(|| (at.max(0) as usize).min(wrap - span));
+        let fixed_line = (line != super::CELL_AUTO).then(|| (line.max(0) as usize).min(MOST));
+        let free = |taken: &Vec<Vec<bool>>, line: usize, at: usize| {
+            (line..line + line_span).all(|l| {
+                (at..at + span).all(|a| {
+                    !taken
+                        .get(l)
+                        .and_then(|t| t.get(a))
+                        .copied()
+                        .unwrap_or(false)
+                })
+            })
+        };
+        let mut place = match (fixed_line, fixed_at) {
+            (Some(line), Some(at)) => (line, at),
+            (Some(line), None) => (line, 0),
+            (None, Some(at)) => (cursor.0 + usize::from(at < cursor.1), at),
+            (None, None) => cursor,
+        };
+        // 번호를 모두 정한 자식은 겹쳐도 그 자리에 둔다. 나머지는 빈칸을 찾아 나아간다.
+        if fixed_line.is_none() || fixed_at.is_none() {
+            for _ in 0..MOST * 4 {
+                if place.1 + span <= wrap && free(&taken, place.0, place.1) {
+                    break;
+                }
+                match (fixed_line, fixed_at) {
+                    (None, Some(_)) => place.0 += 1,
+                    (Some(_), None) if place.1 + span >= wrap => break,
+                    _ if place.1 + span >= wrap => place = (place.0 + 1, 0),
+                    _ => place.1 += 1,
+                }
+            }
+        }
+        let place = (place.0.min(MOST), place.1.min(wrap - span));
+        if taken.len() < place.0 + line_span {
+            taken.resize(place.0 + line_span, vec![false; wrap]);
+        }
+        for line in &mut taken[place.0..place.0 + line_span] {
+            line[place.1..place.1 + span].fill(true);
+        }
+        cursor = (place.0, place.1 + span);
+        if cursor.1 >= wrap {
+            cursor = (cursor.0 + 1, 0);
+        }
+        cells.push(match vertical {
+            true => (place.1, place.0, span, line_span),
+            false => (place.0, place.1, line_span, span),
+        });
+    }
+    let lines = taken.len().max(1);
+    let (row_count, column_count) = match vertical {
+        true => (
+            wrap.max(rows.max(0) as usize),
+            lines.max(columns.max(0) as usize),
+        ),
+        false => (
+            lines.max(rows.max(0) as usize),
+            wrap.max(columns.max(0) as usize),
+        ),
+    };
+    (cells, row_count.min(MOST * 2), column_count.min(MOST * 2))
+}
+
+/// 줄(또는 칸)들의 크기: 한 칸만 차지하는 자식 가운데 가장 큰 것에 맞추고, 여러 칸을
+/// 차지하는 자식이 들어가지 않으면 그 마지막 칸을 늘인다. 돌려주는 것은 칸마다의 시작 자리
+/// (마지막 원소는 전체 크기).
+fn grid_tracks(count: usize, items: &[(usize, usize, i32)]) -> Vec<i32> {
+    let mut sizes = vec![0; count];
+    for &(at, span, size) in items {
+        if span == 1 {
+            sizes[at] = sizes[at].max(size);
+        }
+    }
+    for &(at, span, size) in items {
+        if span > 1 {
+            let have: i32 = sizes[at..at + span].iter().sum();
+            sizes[at + span - 1] += (size - have).max(0);
+        }
+    }
+    let mut starts = Vec::with_capacity(count + 1);
+    let mut total = 0;
+    for size in sizes {
+        starts.push(total);
+        total += size;
+    }
+    starts.push(total);
+    starts
+}
+
+/// 격자에 놓는 자식들을 재고 자리(`slot`)를 정한다. 내용 전체의 크기를 돌려준다.
+///
+/// 칸의 크기는 그 칸에 든 자식들의 크기로만 정해진다: 남는 자리를 칸들에 나눠 주는 일
+/// (`layout_columnWeight` 등)은 하지 않는다.
+fn measure_grid(
+    runtime: &mut Runtime,
+    canvas: &mut dyn Canvas,
+    children: &[ObjRef],
+    shape: (i32, i32, bool),
+    width: Spec,
+    height: Spec,
+    depth: usize,
+) -> Result<Size> {
+    let kind = GroupKind::Grid {
+        columns: shape.0,
+        rows: shape.1,
+        vertical: shape.2,
+    };
+    let mut layouts = Vec::with_capacity(children.len());
+    let mut sizes = Vec::with_capacity(children.len());
+    for &child in children {
+        let layout = layout_of(runtime, child, kind)?;
+        let [left, top, right, bottom] = layout.margin;
+        // 격자 안에서 "부모만큼"은 칸이 정해지기 전이라 내용만큼으로 잰다.
+        let wrap = |dim: Dim| if dim == Dim::Match { Dim::Wrap } else { dim };
+        let size = measure(
+            runtime,
+            canvas,
+            child,
+            width.for_child(left + right, wrap(layout.width)),
+            height.for_child(top + bottom, wrap(layout.height)),
+            depth + 1,
+        )?;
+        layouts.push(layout);
+        sizes.push(size);
+    }
+    let (cells, row_count, column_count) = grid_cells(&layouts, shape);
+    let across: Vec<(usize, usize, i32)> = cells
+        .iter()
+        .zip(layouts.iter().zip(&sizes))
+        .map(|(cell, (layout, size))| {
+            (
+                cell.1,
+                cell.3,
+                size.width + layout.margin[0] + layout.margin[2],
+            )
+        })
+        .collect();
+    let down: Vec<(usize, usize, i32)> = cells
+        .iter()
+        .zip(layouts.iter().zip(&sizes))
+        .map(|(cell, (layout, size))| {
+            (
+                cell.0,
+                cell.2,
+                size.height + layout.margin[1] + layout.margin[3],
+            )
+        })
+        .collect();
+    let xs = grid_tracks(column_count, &across);
+    let ys = grid_tracks(row_count, &down);
+    for (at, &child) in children.iter().enumerate() {
+        let (row, column, row_span, column_span) = cells[at];
+        let layout = layouts[at];
+        let [left, top, right, bottom] = layout.margin;
+        let room_w = xs[column + column_span] - xs[column] - left - right;
+        let room_h = ys[row + row_span] - ys[row] - top - bottom;
+        let mut size = sizes[at];
+        // 칸을 채우기로 한 자식(정렬이 "채우기"이거나 크기가 "부모만큼")은 칸만큼 늘인다.
+        let fill_w = layout.gravity & 7 == 7 || layout.width == Dim::Match;
+        let fill_h = layout.gravity & 112 == 112 || layout.height == Dim::Match;
+        if (fill_w && size.width != room_w) || (fill_h && size.height != room_h) {
+            let w = if fill_w { room_w.max(0) } else { size.width };
+            let h = if fill_h { room_h.max(0) } else { size.height };
+            let (w, h) = (Spec::Exactly(w), Spec::Exactly(h));
+            size = measure(runtime, canvas, child, w, h, depth + 1)?;
+        }
+        let x = align_horizontal(layout.gravity, room_w, size.width).max(0);
+        let y = align_vertical(layout.gravity, room_h, size.height).max(0);
+        view_mut(runtime, child)?.slot = (xs[column] + left + x, ys[row] + top + y);
+    }
+    Ok(Size {
+        width: xs[column_count],
+        height: ys[row_count],
+    })
+}
 
 /// 자식들을 규칙의 순서대로: 기준이 되는 자식이 먼저 오게 한다. 규칙이 서로 물고
 /// 물리면 남은 것은 적힌 순서대로 둔다.
@@ -943,7 +1326,7 @@ fn place(runtime: &mut Runtime, object: ObjRef, frame: Rect, depth: usize) -> Re
     );
 
     match kind {
-        GroupKind::Relative => {
+        GroupKind::Relative | GroupKind::Grid { .. } => {
             for child in children {
                 let data = view(runtime, child)?;
                 let rect = Rect::new(
@@ -955,23 +1338,32 @@ fn place(runtime: &mut Runtime, object: ObjRef, frame: Rect, depth: usize) -> Re
                 place(runtime, child, rect, depth + 1)?;
             }
         }
-        GroupKind::Scroll => {
+        GroupKind::Scroll { horizontal, .. } => {
             // 내용이 보이는 곳보다 길면 그 차이만큼만 밀 수 있다.
             let mut content = 0;
             for &child in &children {
                 let layout = layout_of(runtime, child, kind)?;
-                let height = view(runtime, child)?.measured.height;
-                content = content.max(height + layout.margin[1] + layout.margin[3]);
+                let size = view(runtime, child)?.measured;
+                content = content.max(match horizontal {
+                    true => size.width + layout.margin[0] + layout.margin[2],
+                    false => size.height + layout.margin[1] + layout.margin[3],
+                });
             }
+            let room = if horizontal {
+                inner.width
+            } else {
+                inner.height
+            };
             let data = view_mut(runtime, object)?;
-            data.scroll = data.scroll.clamp(0, (content - inner.height).max(0));
+            data.scroll = data.scroll.clamp(0, (content - room).max(0));
             let scroll = data.scroll;
+            let (dx, dy) = if horizontal { (scroll, 0) } else { (0, scroll) };
             for child in children {
                 let layout = layout_of(runtime, child, kind)?;
                 let size = view(runtime, child)?.measured;
                 let rect = Rect::new(
-                    inner.x + layout.margin[0],
-                    inner.y + layout.margin[1] - scroll,
+                    inner.x + layout.margin[0] - dx,
+                    inner.y + layout.margin[1] - dy,
                     size.width,
                     size.height,
                 );
@@ -1165,7 +1557,7 @@ fn draw(
             }
         }
         Widget::Group {
-            kind: GroupKind::Scroll,
+            kind: GroupKind::Scroll { .. },
             children,
             ..
         } => {

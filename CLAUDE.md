@@ -73,6 +73,9 @@ crates/
     format.rs        서식 문자열 해석 (String.format, printf)
     files.rs         앱이 보는 경로를 이 컴퓨터의 폴더로 잇기, 파일 읽고 쓰기
     intrinsics.rs    가져온 클래스의 메서드 중 Rust로 대신 구현하는 것 (Math, Character 등의 네이티브)
+    bigint.rs        큰 수 계산: AOSP의 BigInteger·BigDecimal 밑에서 실제 셈을 하는 곳
+    regex.rs         정규식: 자바식 문법을 옮기고 찾는 일을 하는 곳 (자바 쪽은 Pattern·Matcher)
+    serial.rs        객체를 통째로 저장하고 되살리기 (ObjectOutputStream·ObjectInputStream의 밑)
     core/core.dex    AOSP에서 가져온 자바 기본 부품을 변환한 것. 실행 파일에 담긴다 (커밋됨)
     core/nested/     Rust로 구현한 클래스 안에 든 클래스의 자바 껍데기 (`ViewGroup.LayoutParams`,
                      `View.OnLongClickListener` 등). 안쪽 클래스만 core.dex에 들어간다
@@ -142,11 +145,13 @@ testapps/widgets/  부품 테스트 앱 (목록, 켜고 끄는 단추, 막대, �
                    스타일, 옵션 메뉴, 클립보드, AsyncTask, 앱 클래스)
 testapps/sound/    소리 테스트 앱 (신호음, 효과음, 소리 파일, 스레드가 흘려보내는 소리, 벨소리,
                    소리 크기. res/raw의 소리 파일 둘은 직접 만든 것)
+testapps/stack/    격자·저장 테스트 앱 (쌓아 두고 셈하는 계산기: 격자 배치, 앱이 정하는 크기,
+                   가로로 밀어 보기, 큰 수 계산, 정규식, 닫을 때 상태를 통째로 저장)
 testapps/interp/   해석기 검사용 자바 프로그램(Cases.java)과 build.sh
 testapps/corelib/  자바 기본 부품 검사용 자바 프로그램(Cases.java)과 build.sh
 third_party/aosp-libcore/  AOSP 6.0.1에서 가져온 자바 소스(src/, 원본 그대로), NOTICE,
                    add.sh(파일 가져오기), build.sh(core.dex 만들기), README.md
-tests/fixtures/    빌드된 hello.apk, counter.apk, memo.apk, label.apk, menu.apk, draw.apk, motion.apk, settings.apk, widgets.apk, sound.apk, web.apk, interp*.dex, corelib.dex, *.expected.txt (커밋됨)
+tests/fixtures/    빌드된 hello.apk, counter.apk, memo.apk, label.apk, menu.apk, draw.apk, motion.apk, settings.apk, widgets.apk, sound.apk, stack.apk, web.apk, interp*.dex, corelib.dex, *.expected.txt (커밋됨)
 docs/THIRD-PARTY.md  외부 코드·도구 라이선스 기록
 ```
 
@@ -173,6 +178,8 @@ cargo run -- run tests/fixtures/settings.apk --headless --click 240,335 --wheel 
                                                            # 휠을 굴리고(칸 수, 양수면 아래로), 누른 채 끌고 가서 뗀다
 cargo run -- run tests/fixtures/memo.apk --headless --type "안녕" --keydown backspace --keydown enter
                                                            # 글자를 치고, 지우고, Enter를 누른다
+cargo run -- run tests/fixtures/stack.apk --headless --size 360x640
+                                                           # 화면 크기를 정한다 (기본 480x360)
 MEARI_GC_STRESS=1 cargo test                 # 쓰레기 수집을 기회마다 돌리며 테스트 (=reuse도 있다)
 cargo build && target\debug\meariw                        # 관리 창 (윈도우). `meari manager`도 같다
 cargo build && target\debug\meari register                 # .apk 더블클릭 등록 (윈도우)
@@ -283,7 +290,7 @@ ARM 번역, .so 로딩, OpenGL ES, 구글 플레이 서비스, 게임 호환, �
   직접 시작한 앱만 안다), 시작 메뉴 등록, 관리 창 하나만 뜨게 하기.
 
 ### 호환성: 자바 기본 부품 가져오기 (숫자·컬렉션·문자열·스트림 완료)
-- AOSP 6.0.1(libcore, 태그 `android-6.0.1_r81`)의 자바 소스 120개를 고치지 않고 가져와
+- AOSP 6.0.1(libcore, 태그 `android-6.0.1_r81`)의 자바 소스 120개(그 뒤 137개)를 고치지 않고 가져와
   `core.dex`로 변환했다. 런타임이 시작할 때 올리고, 클래스는 처음 쓰일 때 준비된다.
   - 숫자: `Integer`, `Long`, `Short`, `Byte`, `Character`, `Boolean`, `Float`, `Double`,
     `Number`, `Math`
@@ -304,14 +311,15 @@ ARM 번역, .so 로딩, OpenGL ES, 구글 플레이 서비스, 게임 호환, �
   기능(`Optional`, 스트림, `java.time` 등)도 원본이 GPL 계열이라 필요할 때 직접 쓴다.
 - 같은 이름의 클래스가 `core.dex`와 Rust 양쪽에 있으면 런타임을 만들 때 오류가 난다.
 - `System.out`·`System.err`은 이 프로그램의 표준 출력·표준 오류로 나간다. 테스트는
-  `Runtime::capture_console`로 모아서 본다. `String.split`은 구분자가 평범한 글자일 때만
-  된다(AOSP의 빠른 경로). 서식(`String.format`, `printf`)은 언어 설정과 무관하게 영어식
+  `Runtime::capture_console`로 모아서 본다. `String.split`은 구분자가 평범한 글자이면 AOSP의
+  빠른 경로로, 아니면 정규식으로 나눈다. 서식(`String.format`, `printf`)은 언어 설정과 무관하게 영어식
   숫자 표기이고, 반올림은 요즘 자바(OpenJDK)와 같게 맞췄다.
-- 확인 방법: `testapps/corelib/Cases.java`의 검사 52개를 진짜 자바에서 돌린 결과와
+- 확인 방법: `testapps/corelib/Cases.java`의 검사 57개를 진짜 자바에서 돌린 결과와
   비교한다 (`crates/meari-runtime/tests/corelib.rs`). 구현마다 달라도 되는 동작
   (`HashMap`의 순서, `skip`이 건너뛰는 양)에는 검사가 기대지 않게 썼다.
 - 파일을 더하는 방법은 `third_party/aosp-libcore/README.md`.
-- 다음 후보: 정규식.
+- 그 뒤 큰 수(`BigInteger`·`BigDecimal`), 정규식, 객체 저장을 더했다 (아래 "큰 수, 정규식,
+  객체 저장, 격자 배치"). 가져온 파일은 137개가 됐다.
 
 ### 다른 앱으로 넓히기 (조사함)
 - `meari check <apk>`: 앱을 실행하지 않고, 앱의 코드가 가리키는 바깥 클래스·메서드·필드와
@@ -345,6 +353,76 @@ ARM 번역, .so 로딩, OpenGL ES, 구글 플레이 서비스, 게임 호환, �
 - 그 뒤 대화 상자·설정 화면을 만들고 나서: Simple Chess Clock은 없는 것이 0/30이 되어
   실제로 동작한다 (아래 "대화 상자와 설정 화면"). 조사는 앱이 자기 클래스를 거쳐 부른
   물려받은 메서드(`this.showDialog(…)` 등)도 보게 고쳤다.
+
+- 그 뒤 큰 수·정규식·객체 저장·격자 배치를 만들고 나서: RPN은 없는 것이 0/51이 되어
+  실제로 동작한다 (아래 "큰 수, 정규식, 객체 저장, 격자 배치").
+
+### 큰 수, 정규식, 객체 저장, 격자 배치 (완료)
+- 목표였던 RPN(`com.ath0.rpn`, GPL-3.0. 저장소에 넣지 않는다)이 된다: 처음 켜면 라이선스
+  대화 상자가 뜨고, 받아들이면 계산기가 나온다. 숫자를 쌓고 셈하고(7 ENTER 8 × → 56.00,
+  √ → 7.48), 껐다 켜도 쌓인 값이 남는다. 폰 모양 창(360×640)의 Wine에서 눌러 확인했다.
+  안 되는 것: 앱이 가져온 글꼴(단추의 기호 몇 개가 네모로 나온다), 진동.
+- 큰 수: AOSP의 `BigInteger`·`BigDecimal`(과 `MathContext`·`RoundingMode` 등 10개)을 그대로
+  가져왔다. 그 밑에서 실제 셈을 하던 OpenSSL 자리는 직접 썼다: 자바 쪽 `java.math.BigInt`가
+  값을 2의 보수 바이트들로 들고, 셈은 Rust(`bigint.rs`, `num-bigint` 크레이트)가 한다.
+- 정규식 (`java.util.regex`; 자바로 직접 썼다): `Pattern`·`Matcher`·`MatchResult`·
+  `PatternSyntaxException`, 그리고 `String`의 `matches`·`replaceAll`·`replaceFirst`와 정규식이
+  필요한 `split`. 찾는 일은 Rust(`regex.rs`, `fancy-regex` 크레이트)가 한다: 묶음과 이름 붙인
+  묶음, 되돌아 보기(`\1`), 앞뒤 살피기, 게으른·욕심 많은 되풀이가 된다. 자바와 다른 점:
+  - `Matcher`는 처음 `find()`할 때 맞는 곳을 모두 찾아 둔다. 찾을 범위 좁히기(`region`),
+    `hitEnd`·`requireEnd`는 없다.
+  - 대소문자 무시(`CASE_INSENSITIVE`)는 언제나 유니코드 글자까지 본다 (자바는 따로 켜야
+    한다). 여러 줄 방식의 줄 끝은 `\n`만 본다. `$`는 글의 맨 끝만 맞는다 (자바는 마지막 줄
+    바꿈 앞도 맞는다). `\p{javaLowerCase}` 같은 자바만의 이름, `\G`, `\h`, `\R`은 없다.
+  - 문법이 틀리면 `PatternSyntaxException`이지만 틀린 자리(`getIndex`)는 알려 주지 못하고,
+    자바가 틀렸다고 하는 것 가운데 받아 주는 것이 있다 (`a{2,1}` 등).
+  - 끝없이 되돌아가는 정규식은 멈추지 않는 대신 `IllegalStateException`으로 끝난다.
+- 객체 저장 (`ObjectOutputStream`·`ObjectInputStream`; 자바로 직접 썼고 밑은 `serial.rs`):
+  `writeObject`·`readObject`와 `DataOutput`·`DataInput`의 메서드들. 저장되는 모양은 메아리만의
+  것이라, 진짜 자바나 폰이 쓴 파일과는 주고받지 못한다 (앱이 자기가 쓴 것을 다시 읽는
+  데에는 문제없다).
+  - 닿는 객체를 모두 적는다: `Serializable`인 객체의 필드(`transient`는 빼고), 배열, 문자열,
+    enum, `Class`. 같은 객체는 한 번만 적혀서 함께 쓰던 객체와 고리가 그대로 되살아난다.
+    깊이 들어가지 않고 하나씩 적으므로 긴 연결 목록도 된다.
+  - 저장 방법을 스스로 정하는 클래스(`writeObject`·`readObject`가 있는 것: `ArrayList`,
+    `HashMap`, `TreeMap` 등 컬렉션 대부분)는 그 메서드를 부르지 않고 속을 통째로 적는다
+    (`transient` 필드와, 그 속에 든 `Serializable` 아닌 마디 객체까지). 그래서 앱이 만든
+    클래스의 `writeObject`·`readObject`·`readResolve`도 불리지 않는다. 되살릴 때 생성자도
+    부르지 않는다.
+  - `Serializable`이 아닌 것을 만나면 `NotSerializableException`, 깨진 내용을 읽으면
+    `StreamCorruptedException` 등 자바 예외다 (런타임이 멈추지 않는다).
+  - 없는 것: `Externalizable`, `serialVersionUID` 확인, `defaultWriteObject`·`putFields`
+    (부르면 `NotActiveException`), 클래스의 필드가 바뀐 뒤 옛 파일 읽기(없는 필드는 버리고
+    새 필드는 0이다).
+- 격자 배치 (`GridLayout`): `rowCount`·`columnCount`·`orientation`, 자식의 `layout_row`·
+  `layout_column`·`layout_rowSpan`·`layout_columnSpan`·`layout_gravity`(채우기 포함). 번호를
+  정하지 않은 자식은 적힌 순서대로 빈칸을 채운다. 칸의 크기는 그 칸에 든 자식들로만
+  정해진다: 남는 자리를 칸들에 나눠 주기(`layout_columnWeight` 등)와 기본 여백은 없다.
+  코드로 만든 `GridLayout.LayoutParams`·`Spec`도 없다.
+- 가로로 밀어 보기 (`HorizontalScrollView`): 끌거나, 세로로 밀 것이 없는 자리에서 휠을
+  굴리면 밀린다. `fillViewport`(내용이 작으면 보이는 곳만큼 늘이기)는 세로·가로 모두 된다.
+- 앱이 정하는 크기: 앱의 뷰가 `onMeasure`를 재정의했으면 잴 때마다 부른다.
+  `super.onMeasure(w, h)`는 조건만 적어 두었다가 앱의 메서드가 돌아온 뒤에 재고(재는 데에
+  창의 글꼴이 필요하다), `setMeasuredDimension(w, h)`는 그 크기로 정한다. 그래서 `onMeasure`
+  안에서 `super` 뒤에 읽은 `getMeasuredWidth()`는 지난번 값이다. 앱이 자식을 직접 재는
+  `child.measure()`는 없다.
+- 배치 규칙 가운데 폰과 맞춘 것:
+  - 내용이 없는 뷰(맨 `View`, 앱이 만든 뷰)는 "내용만큼"이어도 쓸 수 있는 자리를 다 차지한다.
+  - `LinearLayout`에서 몫(weight)을 가진 자식이 있으면 자리가 모자랄 때 그 자식들이
+    줄어든다 (긴 글이 든 대화 상자에서 글이 줄어들고 단추는 남는다). 길이 0에 몫만 가진
+    자식은 부모의 길이가 정해져 있지 않으면 내용만큼이 된다.
+  - 대화 상자의 글이 길면 밀어 가며 읽는다.
+- 창이 초점을 얻고 잃는 알림: 화면이 처음 자리를 잡은 뒤, 그리고 대화 상자가 뜨고 사라질
+  때와 다른 화면에 가려질 때 `Activity.onWindowFocusChanged`를 부른다.
+- 그 밖: `TextView`의 `setWidth`·`setHeight`·`getTextSize`·`setTextSize(단위, 크기)`·
+  `getLineHeight`(어림값), `ClipDescription`, `CharSequence.charAt`, `StringBuilder`의
+  `insert` 몇 가지. 창 없이 돌린 앱(`--headless`)도 끝날 때 폰처럼 차례로 닫는다
+  (`onPause`에서 저장하는 앱이 저장한다). 명령줄의 `--size 너비x높이`.
+- 확인: 진짜 자바와 비교하는 검사 5개(`testapps/corelib`: 큰 정수, 큰 소수, 반올림 방식,
+  정규식, 저장했다 되살리기), 저장된 내용을 바이트마다 망가뜨려 읽어도 자바 예외로만 끝나는지
+  (`tests/gc.rs`), 틀린 정규식·끝없는 정규식이 자바 예외인지, `testapps/stack`과
+  `crates/meari-runtime/tests/stack.rs`(6개: 격자의 자리와 크기, 셈과 쉼표 넣기, 초점 알림
+  뒤의 표시창, 가로로 밀기, 저장하고 되살리기와 깨진 파일, 수집 뒤에도 남는지).
 
 ### 대화 상자와 설정 화면 (완료)
 - 목표였던 Simple Chess Clock(`com.chessclock.android`, GPL-3.0. 저장소에 넣지 않는다)이
@@ -437,10 +515,10 @@ ARM 번역, .so 로딩, OpenGL ES, 구글 플레이 서비스, 게임 호환, �
   누르기, AsyncTask, 코드로 바꾼 크기, 수집 뒤에도 남는지), 입력창의 Ctrl+C·Ctrl+V
   (`tests/memo.rs`), 윈도우 클립보드를 거치는 길(`clipboard.rs`의 테스트. 윈도우 CI와 Wine),
   깨진 PNG에서 패닉하지 않는지.
-- 아직 없는 것: `GridView`·`GridLayout`·`HorizontalScrollView`, `RecyclerView` 등 AndroidX,
+- 아직 없는 것: `GridView`, `RecyclerView` 등 AndroidX,
   `Fragment`, 액션 바, 상태별 그림(눌린 모습), 그림에 색 입히기(`setColorFilter`), 글꼴
-  바꾸기(`Typeface`는 받기만 한다), `Matrix`, 제스처(`GestureDetector`), `BigDecimal`,
-  날짜(`Date`·`Calendar`·`SimpleDateFormat`), 직렬화, 다른 앱 열기.
+  바꾸기(`Typeface`는 받기만 한다), `Matrix`, 제스처(`GestureDetector`),
+  날짜(`Date`·`Calendar`·`SimpleDateFormat`), 다른 앱 열기.
 
 ### 소리 (완료)
 - 앱이 내는 소리는 런타임 안에서 하나로 섞인다 (`audio.rs`의 `Mixer`. 44.1kHz, 스테레오,
@@ -540,7 +618,7 @@ ARM 번역, .so 로딩, OpenGL ES, 구글 플레이 서비스, 게임 호환, �
   다시 쓰지 않아, 쓰이는 객체를 잘못 지웠을 때 그 객체를 읽는 자리에서 바로 멈춘다
   ("쓸어 낸 객체를 읽으려 했습니다"). `reuse`면 평소처럼 자리를 다시 쓴다. CI가 전체
   테스트를 두 가지로 한 번씩 더 돌린다.
-- 확인 (`crates/meari-runtime/tests/gc.rs`): 자바 기본 부품 검사 52개를 런타임 하나에서
+- 확인 (`crates/meari-runtime/tests/gc.rs`): 자바 기본 부품 검사 57개를 런타임 하나에서
   사이사이 수집하며 세 바퀴 돌려도 결과가 진짜 자바와 같고 남는 객체 수가 같다. 스레드가
   객체 90만 개를 만들고 버리는 동안 수집이 스스로 돌고 스레드의 지역 변수만 쥔 객체는
   살아남는다. 스레드 3000개를 차례로 만들고 끝낸다. 움직임 앱을 10분 돌려도 객체 수가
@@ -670,7 +748,8 @@ ARM 번역, .so 로딩, OpenGL ES, 구글 플레이 서비스, 게임 호환, �
     `surfaceCreated`·`surfaceChanged`를 부른다. `lockCanvas`는 뒤쪽 그림의 Canvas를
     내주고, `unlockCanvasAndPost`가 그 내용을 앞쪽으로 넘겨 화면에 보이게 한다. 바탕은 검정.
   - 앱의 뷰가 `onDraw`를 재정의했으면 그릴 때마다 투명한 그림을 주고 불러, 뷰의 바탕 위에
-    올린다. `onSizeChanged`도 크기가 바뀔 때 부른다. `onMeasure` 재정의는 알림만 남긴다.
+    올린다. `onSizeChanged`도 크기가 바뀔 때 부른다. `onMeasure` 재정의도 부른다 (위 "큰 수, 정규식,
+    객체 저장, 격자 배치").
   - 아직 없는 것: JPEG 그림 읽기, 그림을 늘일 때 부드럽게 하기,
     `Matrix`·`Typeface`·`Shader`(그러데이션)·`PorterDuff` 나머지, `clipPath`, `drawArc`,
     `Path.arcTo`, 선 끝·꺾임 모양 고르기, `SurfaceHolder.setFixedSize`, `surfaceDestroyed`.
@@ -692,7 +771,7 @@ ARM 번역, .so 로딩, OpenGL ES, 구글 플레이 서비스, 게임 호환, �
   - 받아 주기만 하고 하는 일이 없는 것은 `Runtime::notice`로 이름을 적어 둔다 (모르는 XML
     속성, 키보드 초점, 없는 시스템 서비스). `meari run`은 표준 오류에 알리고, 앱 창은
     기록에 적는다.
-  - 아직 없는 것: `<include>`·`<merge>`, GridLayout 등 다른 배치.
+  - 아직 없는 것: `<include>`·`<merge>`.
 - 자바로 쓴 안드로이드 부품 (`core/java/android`): `Bundle`, `Message`, `Handler`, `Looper`,
   `SystemClock`, `Intent`, `Uri`, `MotionEvent`, `KeyEvent`, `Window`, `SensorManager`, `SurfaceView`·`SurfaceHolder`, `android.graphics`의
   클래스들, `Display`·`WindowManager`·`DisplayMetrics`(화면 = 앱 창), `SharedPreferences`와
@@ -711,9 +790,8 @@ ARM 번역, .so 로딩, OpenGL ES, 구글 플레이 서비스, 게임 호환, �
   `const-method-handle`, `const-method-type`; 만나면 이름을 담은 오류로 멈춘다),
   예외의 `getStackTrace`(`printStackTrace`는 설명과 아는 만큼의 자리를 표준 오류에
   적는다), 리플렉션의 대부분(`Class.getMethod`와 `Method.invoke`만 있다), 배열이 아닌 객체의 `clone()`.
-- 자바 기본 부품에서 아직 없는 것: 정규식(`Pattern`, `String.matches`·`replaceAll`,
-  정규식이 필요한 `split`), `RandomAccessFile`, 파일 채널, `Locale`, `Charset` 객체,
-  `java.util.concurrent`, `java.text`, `java.nio`, 직렬화, `Character`의 유니코드
+- 자바 기본 부품에서 아직 없는 것: `RandomAccessFile`, 파일 채널, `Locale`, `Charset` 객체,
+  `java.util.concurrent`, `java.text`, `java.nio`, `Character`의 유니코드
   분류 일부, 16진 실수 읽기, 서식의 `%g`·`%a`·날짜(`%t`). 글자 인코딩은 UTF-8, US-ASCII,
   ISO-8859-1(문자열 변환은 UTF-16도)만 안다. 없는 클래스·메서드를 부르면 자바 예외가
   아니라 이름을 담은 런타임 오류로 멈추고, 앱이 catch할 수 없다.

@@ -35,6 +35,8 @@ const USAGE: &str = "\
                          누른 채 끌고 가서 뗌 / 그 자리에서 마우스 휠을 굴림 (양수면 아래로)
   meari run <apk> --headless [--click X,Y | --wait 밀리초]...
                          창 없이 실행하고 화면 내용을 글로 출력
+  meari run <apk> ... --size 너비x높이
+                         앱 화면의 크기 (기본 480x360. 폰 모양은 360x640)
   meari run <apk> ... --memory
                          끝낼 때 앱의 객체 수와 쓰레기 수집 횟수를 출력
   meari manager          메아리 관리 창을 띄움 (윈도우. meariw를 그냥 실행한 것과 같음)
@@ -376,6 +378,8 @@ struct RunOptions {
     steps: Vec<Step>,
     /// 끝낼 때 앱의 객체 수와 쓰레기 수집 횟수를 알려 준다.
     memory: bool,
+    /// 앱 화면의 크기 (너비, 높이).
+    size: (i32, i32),
 }
 
 /// `meari run`이 창을 띄운 뒤 차례로 하는 일.
@@ -403,12 +407,21 @@ fn parse_run_options(args: &[&str]) -> Option<RunOptions> {
         headless: false,
         steps: Vec::new(),
         memory: false,
+        size: WINDOW_SIZE,
     };
     let mut args = args.iter();
     while let Some(&arg) = args.next() {
         match arg {
             "--headless" => options.headless = true,
             "--memory" => options.memory = true,
+            "--size" => {
+                let (w, h) = args.next()?.split_once('x')?;
+                let (w, h) = (w.parse::<i32>().ok()?, h.parse::<i32>().ok()?);
+                if !(100..=4000).contains(&w) || !(100..=4000).contains(&h) {
+                    return None;
+                }
+                options.size = (w, h);
+            }
             "--click" => {
                 let (x, y) = args.next()?.split_once(',')?;
                 options
@@ -461,7 +474,7 @@ fn parse_run_options(args: &[&str]) -> Option<RunOptions> {
 
 /// 앱의 화면. 실제 창이거나, 창 없이 그리기 명령만 받는 것.
 enum Screen {
-    Headless(Box<App>),
+    Headless(Box<App>, (i32, i32)),
     #[cfg(windows)]
     Window(meari_player::win32::Window),
 }
@@ -470,9 +483,9 @@ impl Screen {
     /// 화면을 그리고, 앱이 내린 그리기 명령을 돌려준다.
     fn draw(&mut self) -> Result<Vec<DrawCommand>, Box<dyn std::error::Error>> {
         match self {
-            Screen::Headless(app) => {
+            Screen::Headless(app, size) => {
                 let mut canvas = HeadlessCanvas::new();
-                app.render(&mut canvas, WINDOW_SIZE.0, WINDOW_SIZE.1)?;
+                app.render(&mut canvas, size.0, size.1)?;
                 Ok(canvas.commands)
             }
             #[cfg(windows)]
@@ -482,7 +495,7 @@ impl Screen {
 
     fn click(&mut self, x: i32, y: i32) -> Result<bool, Box<dyn std::error::Error>> {
         match self {
-            Screen::Headless(app) => Ok(app.click(x, y)?),
+            Screen::Headless(app, _) => Ok(app.click(x, y)?),
             #[cfg(windows)]
             Screen::Window(window) => Ok(window.click(x, y)?),
         }
@@ -495,7 +508,7 @@ impl Screen {
         to: (i32, i32),
     ) -> Result<bool, Box<dyn std::error::Error>> {
         match self {
-            Screen::Headless(app) => {
+            Screen::Headless(app, _) => {
                 let middle = ((from.0 + to.0) / 2, (from.1 + to.1) / 2);
                 let mut handled = app.touch(Touch::Down, from.0, from.1)?;
                 handled |= app.touch(Touch::Move, middle.0, middle.1)?;
@@ -511,7 +524,7 @@ impl Screen {
     /// 마우스 휠을 굴린다. 밀린 것이 있으면 `true`.
     fn wheel(&mut self, x: i32, y: i32, notches: i32) -> Result<bool, Box<dyn std::error::Error>> {
         match self {
-            Screen::Headless(app) => {
+            Screen::Headless(app, _) => {
                 Ok(app.wheel(x, y, notches * meari_player::input::WHEEL_STEP)?)
             }
             #[cfg(windows)]
@@ -522,7 +535,7 @@ impl Screen {
     /// 키보드로 글자를 친다. 입력창이 받았으면 `true`.
     fn type_text(&mut self, typed: &str) -> Result<bool, Box<dyn std::error::Error>> {
         match self {
-            Screen::Headless(app) => Ok(app.text(typed)?),
+            Screen::Headless(app, _) => Ok(app.text(typed)?),
             #[cfg(windows)]
             Screen::Window(window) => Ok(window.type_text(typed)?),
         }
@@ -531,7 +544,7 @@ impl Screen {
     /// 키를 누르거나 뗀다. 앱이 처리했으면 `true`.
     fn key(&mut self, down: bool, virtual_key: u32) -> Result<bool, Box<dyn std::error::Error>> {
         match self {
-            Screen::Headless(app) => match meari_player::input::android_key(virtual_key) {
+            Screen::Headless(app, _) => match meari_player::input::android_key(virtual_key) {
                 Some(code) => Ok(app.key(down, code, 0)?),
                 None => Ok(false),
             },
@@ -543,7 +556,7 @@ impl Screen {
     /// 앱의 시계를 `millis`만큼 돌리며 그동안 앱이 할 일을 하게 한다.
     fn wait(&mut self, millis: u64) -> Result<(), Box<dyn std::error::Error>> {
         match self {
-            Screen::Headless(app) => Ok(app.advance(millis)?),
+            Screen::Headless(app, _) => Ok(app.advance(millis)?),
             #[cfg(windows)]
             Screen::Window(window) => Ok(window.advance(millis)?),
         }
@@ -572,16 +585,16 @@ fn cmd_run(path: &str, options: RunOptions) -> Result<(), Box<dyn std::error::Er
 
     #[cfg(windows)]
     let mut screen = if options.headless {
-        Screen::Headless(Box::new(app))
+        Screen::Headless(Box::new(app), options.size)
     } else {
-        Screen::Window(meari_player::win32::Window::open(app, WINDOW_SIZE)?)
+        Screen::Window(meari_player::win32::Window::open(app, options.size)?)
     };
     #[cfg(not(windows))]
     let mut screen = {
         if !options.headless {
             println!("창은 윈도우에서만 뜹니다. 그려질 내용을 글로 보여 줍니다.");
         }
-        Screen::Headless(Box::new(app))
+        Screen::Headless(Box::new(app), options.size)
     };
 
     #[cfg(windows)]
@@ -643,7 +656,7 @@ fn cmd_run(path: &str, options: RunOptions) -> Result<(), Box<dyn std::error::Er
     }
     if options.memory {
         let memory = match &screen {
-            Screen::Headless(app) => app.memory(),
+            Screen::Headless(app, _) => app.memory(),
             #[cfg(windows)]
             Screen::Window(window) => window.memory(),
         };
@@ -656,13 +669,19 @@ fn cmd_run(path: &str, options: RunOptions) -> Result<(), Box<dyn std::error::Er
             memory.freed
         );
     }
+    // 창 없이 돌린 앱도 폰에서처럼 차례로 닫는다 (앱이 이때 하던 일을 저장한다).
+    match &mut screen {
+        Screen::Headless(app, _) => app.close()?,
+        #[cfg(windows)]
+        Screen::Window(_) => {}
+    }
     Ok(())
 }
 
 fn print_screen(screen: &mut Screen) -> Result<(), Box<dyn std::error::Error>> {
     // 받아 주기만 하고 하는 일이 없는 기능이 있었으면 알린다.
     let notices = match screen {
-        Screen::Headless(app) => app.take_notices(),
+        Screen::Headless(app, _) => app.take_notices(),
         #[cfg(windows)]
         Screen::Window(window) => window.take_notices(),
     };

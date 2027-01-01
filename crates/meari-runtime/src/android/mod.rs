@@ -32,6 +32,8 @@ pub const LINEAR_LAYOUT: &str = "Landroid/widget/LinearLayout;";
 pub const FRAME_LAYOUT: &str = "Landroid/widget/FrameLayout;";
 pub const RELATIVE_LAYOUT: &str = "Landroid/widget/RelativeLayout;";
 pub const SCROLL_VIEW: &str = "Landroid/widget/ScrollView;";
+pub const HORIZONTAL_SCROLL_VIEW: &str = "Landroid/widget/HorizontalScrollView;";
+pub const GRID_LAYOUT: &str = "Landroid/widget/GridLayout;";
 pub const TABLE_LAYOUT: &str = "Landroid/widget/TableLayout;";
 pub const TABLE_ROW: &str = "Landroid/widget/TableRow;";
 pub const ATTRIBUTE_SET: &str = "Landroid/util/AttributeSet;";
@@ -63,6 +65,8 @@ pub struct ActivityData {
     pub dialogs: Vec<(i32, ObjRef)>,
     /// 옵션 메뉴 (`onCreateOptionsMenu`로 채운 것). 처음 열 때 만든다.
     pub menu: Option<ObjRef>,
+    /// 이 화면이 입력을 받고 있다고 앱에 알려 두었다 (`onWindowFocusChanged(true)`).
+    pub window_focus: bool,
 }
 
 /// `android.view.View`의 상태.
@@ -107,7 +111,7 @@ pub struct ViewData {
     /// 클래스가 `performClick`을 재정의했다 (켜고 끄는 단추 등): 처리기가 없어도 누를 수
     /// 있고, 누르면 그 메서드를 부른다.
     pub click_hook: bool,
-    /// ScrollView가 내용을 위로 밀어 올린 만큼 (픽셀).
+    /// ScrollView가 내용을 위로(가로로 미는 것은 왼쪽으로) 밀어 올린 만큼 (픽셀).
     pub scroll: i32,
     /// RelativeLayout 안에서 측정 때 정해진 자리 (부모의 안쪽 왼쪽 위 기준).
     pub slot: (i32, i32),
@@ -121,6 +125,10 @@ pub struct ViewData {
     pub keyed_tags: Vec<(i32, ObjRef)>,
     /// 내용이 없어도 차지하는 크기 (`setMinimumWidth`·`setMinimumHeight`).
     pub min_size: (i32, i32),
+    /// 앱의 클래스가 `onMeasure`를 재정의했다 (크기를 스스로 정하는 뷰).
+    pub measure_hook: bool,
+    /// 지금 돌고 있는 `onMeasure`가 알려 온 것.
+    pub measure_ask: Option<MeasureAsk>,
     /// 바탕으로 그릴 것 (`Drawable`). 색 하나뿐인 바탕은 `background`에 둔다.
     pub backdrop: Option<ObjRef>,
     /// `backdrop`이 마지막으로 그린 그림.
@@ -167,6 +175,9 @@ pub struct LayoutParams {
     /// RelativeLayout의 규칙들. 자리는 [`RULE_LEFT_OF`] 등이고, 값은 기준이 되는 뷰의
     /// 번호(부모 기준 규칙은 참이면 -1). 0이면 규칙 없음.
     pub rules: [i32; RULE_COUNT],
+    /// GridLayout 안에서의 칸: 줄, 칸, 차지하는 줄 수, 차지하는 칸 수. 줄·칸은 정하지
+    /// 않았으면 [`CELL_AUTO`].
+    pub cell: [i32; 4],
 }
 
 // RelativeLayout의 규칙 번호 (`RelativeLayout.LEFT_OF` 등과 같은 값).
@@ -196,6 +207,7 @@ impl LayoutParams {
             margin: [0; 4],
             gravity: 0,
             rules: [0; RULE_COUNT],
+            cell: [CELL_AUTO, CELL_AUTO, 1, 1],
         }
     }
 }
@@ -262,8 +274,28 @@ pub enum GroupKind {
     Frame,
     /// 자식들을 서로, 또는 부모의 가장자리에 맞춰 놓는다 (RelativeLayout).
     Relative,
-    /// 자식 하나를 세로로 밀어 가며 보여 준다 (ScrollView).
-    Scroll,
+    /// 자식 하나를 밀어 가며 보여 준다 (ScrollView는 세로로, HorizontalScrollView는 가로로).
+    /// `fill`이면 내용이 보이는 곳보다 작을 때 보이는 곳만큼 늘인다 (`fillViewport`).
+    Scroll { horizontal: bool, fill: bool },
+    /// 자식들을 격자의 칸에 놓는다 (GridLayout). `columns`·`rows`는 0이면 정하지 않은
+    /// 것이고, `vertical`이면 위에서 아래로 먼저 채운다.
+    Grid {
+        columns: i32,
+        rows: i32,
+        vertical: bool,
+    },
+}
+
+/// 격자에서 줄·칸 번호를 정하지 않았다는 뜻 (`GridLayout.UNDEFINED`).
+pub const CELL_AUTO: i32 = i32::MIN;
+
+/// 앱의 `onMeasure`가 크기를 정한 방법.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum MeasureAsk {
+    /// `super.onMeasure(w, h)`: 이 조건으로 보통처럼 잰다.
+    Super(i32, i32),
+    /// `setMeasuredDimension(w, h)`: 이 크기다.
+    Set(i32, i32),
 }
 
 impl Widget {
@@ -338,6 +370,8 @@ impl ViewData {
             tag: None,
             keyed_tags: Vec::new(),
             min_size: (0, 0),
+            measure_hook: false,
+            measure_ask: None,
             backdrop: None,
             backdrop_picture: None,
             on_long_click: None,

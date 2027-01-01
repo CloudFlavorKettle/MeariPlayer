@@ -207,6 +207,24 @@ fn system_gc_asks_for_a_collection_soon() {
     assert_eq!(runtime.memory().collections, 1);
 }
 
+/// 저장된 객체가 어떻게 망가져 있어도 읽기는 자바 예외로 끝난다 (런타임 오류나 패닉이
+/// 아니다). 바이트마다 잘라 보고, 뒤집어 보고, 0xff로 바꿔 본다.
+#[test]
+fn damaged_saved_objects_fail_with_java_exceptions() {
+    let storage = TempDir::new("damaged");
+    let mut runtime = runtime(&storage);
+    let got = call_string(
+        &mut runtime,
+        "damagedSerialization(I)Ljava/lang/String;",
+        &[Value::Int(1)],
+    )
+    .unwrap();
+    let (read, failed) = got.split_once(' ').unwrap();
+    let (read, failed): (u32, u32) = (read.parse().unwrap(), failed.parse().unwrap());
+    assert!(failed > 1000, "대부분은 읽다가 예외가 나야 한다: {got}");
+    assert!(read < failed, "{got}");
+}
+
 /// 수집 없이 스레드를 계속 만들면 한도에 걸리고, 그것은 앱이 받을 수 있는 자바 오류다.
 #[test]
 fn too_many_threads_without_collection_is_a_java_error() {

@@ -8,7 +8,7 @@
 - 버전: 태그 `android-6.0.1_r81` (커밋 `5bfcb2534dcdb777849221e4ff3e7f73484bd508`)
 - 라이선스: Apache-2.0, 일부 퍼블릭 도메인. 파일별 분류는 `docs/THIRD-PARTY.md`.
   이 폴더의 `NOTICE`는 libcore의 것 그대로이고, `LICENSE`는 Apache-2.0 전문이다.
-- `src/`의 파일 120개는 모두 **고치지 않은 원본**이다. 고치게 되면 그 파일 머리말과
+- `src/`의 파일 137개는 모두 **고치지 않은 원본**이다. 고치게 되면 그 파일 머리말과
   `docs/THIRD-PARTY.md`에 표시한다.
 
 이 버전을 쓰는 이유: 안드로이드 7.0부터는 이 부품들이 OpenJDK(GPL v2 + Classpath 예외)

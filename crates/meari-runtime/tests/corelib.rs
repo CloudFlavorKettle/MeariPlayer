@@ -106,20 +106,28 @@ fn system_out_reaches_the_console() {
     assert_eq!(output, "안녕, 메아리\n2번째\n오류 쪽\n줄바꿈 없음");
 }
 
-/// 정규식이 필요한 구분자는 아직 안 되고, 무엇이 없는지 알려 준다.
+/// 정규식의 문법이 틀렸거나 끝없이 되돌아가는 정규식은 멈춤이나 런타임 오류가 아니라
+/// 앱이 받을 수 있는 자바 예외다.
 #[test]
-fn regex_split_is_reported() {
+fn bad_regexes_are_java_exceptions() {
     let mut runtime = Runtime::new().unwrap();
-    let text = runtime.new_string("a1b22c").unwrap();
-    let pattern = runtime.new_string("[0-9]+").unwrap();
-    let error = runtime
-        .call_virtual(
-            text,
-            "split(Ljava/lang/String;)[Ljava/lang/String;",
-            &[pattern.into()],
-        )
-        .unwrap_err();
-    assert!(error.to_string().contains("정규식"), "{error}");
+    let mut split = |text: &str, pattern: &str| {
+        let text = runtime.new_string(text).unwrap();
+        let pattern = runtime.new_string(pattern).unwrap();
+        runtime
+            .call_virtual(text, "matches(Ljava/lang/String;)Z", &[pattern.into()])
+            .map_err(|error| error.to_string())
+    };
+    assert_eq!(split("a1b22c", "[a-c0-9]+"), Ok(Some(Value::Int(1))));
+    for broken in ["[a-", "(", "*a", "\\", "(?<name", "\\p{Nope}"] {
+        let error = split("abc", broken).expect_err(broken);
+        assert!(
+            error.contains("PatternSyntaxException"),
+            "{broken}: {error}"
+        );
+    }
+    let slow = split(&"a".repeat(40), "(a+)+b\\1").unwrap_err();
+    assert!(slow.contains("IllegalStateException"), "{slow}");
 }
 
 /// 앱이 쓴 파일은 이어 둔 폴더에 실제로 생기고, 그 밖으로는 나가지 못한다.

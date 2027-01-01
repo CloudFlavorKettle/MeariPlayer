@@ -442,7 +442,37 @@ pub(crate) fn string_methods(class: NativeClass) -> NativeClass {
             set_string(runtime, args, units)
         })
         // 구분자로 나누기. 구분자가 평범한 글자이면 AOSP의 빠른 경로가 처리한다.
-        // 정규식이 필요한 구분자는 아직 지원하지 않는다 (정규식 엔진이 없다).
+        // 아래 셋은 정규식의 일이라 자바로 쓴 `Pattern`에 넘긴다.
+        .method("matches", "(Ljava/lang/String;)Z", |runtime, args| {
+            runtime.call(
+                "Ljava/util/regex/Pattern;",
+                "matches(Ljava/lang/String;Ljava/lang/CharSequence;)Z",
+                &[args[1], args[0]],
+            )
+        })
+        .method(
+            "replaceAll",
+            "(Ljava/lang/String;Ljava/lang/String;)Ljava/lang/String;",
+            |runtime, args| {
+                runtime.call(
+                    "Ljava/util/regex/Pattern;",
+                    "replace(Ljava/lang/String;Ljava/lang/String;Ljava/lang/String;Z)Ljava/lang/String;",
+                    &[args[0], args[1], args[2], Value::Int(1)],
+                )
+            },
+        )
+        .method(
+            "replaceFirst",
+            "(Ljava/lang/String;Ljava/lang/String;)Ljava/lang/String;",
+            |runtime, args| {
+                runtime.call(
+                    "Ljava/util/regex/Pattern;",
+                    "replace(Ljava/lang/String;Ljava/lang/String;Ljava/lang/String;Z)Ljava/lang/String;",
+                    &[args[0], args[1], args[2], Value::Int(0)],
+                )
+            },
+        )
+        // 구분자가 평범한 글자면 빠른 길로, 아니면 정규식으로 나눈다.
         .method(
             "split",
             "(Ljava/lang/String;)[Ljava/lang/String;",
@@ -501,13 +531,12 @@ fn split(runtime: &mut Runtime, args: &[Value], limit: i32) -> Result<Option<Val
     )?;
     match parts {
         Some(Value::Ref(Some(parts))) => Ok(Some(parts.into())),
-        _ => {
-            let pattern = String::from_utf16_lossy(&text_arg(runtime, args, 1)?);
-            Err(ErrorKind::Unsupported(format!(
-                "정규식 (java.util.regex.Pattern): String.split(\"{pattern}\")"
-            ))
-            .into())
-        }
+        // 평범한 글자가 아닌 구분자는 정규식으로 나눈다.
+        _ => runtime.call(
+            "Ljava/util/regex/Pattern;",
+            "split(Ljava/lang/String;Ljava/lang/String;I)[Ljava/lang/String;",
+            &[args[1], args[0], Value::Int(limit)],
+        ),
     }
 }
 
@@ -724,6 +753,14 @@ pub(crate) fn builder_class(descriptor: &'static str) -> NativeClass {
             let text = if int(args, 1) != 0 { "true" } else { "false" };
             append(runtime, args, &utf16(text))
         })
+        .method(
+            "append",
+            &returns_self("Ljava/lang/StringBuffer;"),
+            |runtime, args| {
+                let text = object_text(runtime, reference(args, 1))?;
+                append(runtime, args, &text)
+            },
+        )
         // Appendable 인터페이스를 통해 불릴 때의 이름들.
         .method(
             "append",
@@ -837,6 +874,19 @@ pub(crate) fn builder_class(descriptor: &'static str) -> NativeClass {
         )
         .method("insert", &returns_self("IC"), |runtime, args| {
             insert(runtime, args, &[int(args, 2) as u16])
+        })
+        .method("insert", &returns_self("I[CII"), |runtime, args| {
+            let chars = chars_arg(runtime, args, 2)?;
+            let (offset, count) = (int(args, 3), int(args, 4));
+            let (start, end) = range(runtime, offset, offset.saturating_add(count), chars.len())?;
+            insert(runtime, args, &chars[start..end])
+        })
+        .method("insert", &returns_self("I[C"), |runtime, args| {
+            let chars = chars_arg(runtime, args, 2)?;
+            insert(runtime, args, &chars)
+        })
+        .method("insert", &returns_self("IJ"), |runtime, args| {
+            insert(runtime, args, &utf16(&long(args, 2).to_string()))
         })
         .method("insert", &returns_self("II"), |runtime, args| {
             insert(runtime, args, &utf16(&int(args, 2).to_string()))

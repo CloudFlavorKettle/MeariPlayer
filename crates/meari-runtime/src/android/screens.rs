@@ -34,10 +34,12 @@ pub struct Press {
     pub down_time: i64,
     /// 누른 자리.
     pub start: (i32, i32),
-    /// 마지막으로 본 세로 자리.
-    pub last_y: i32,
-    /// 누른 자리를 담고 있는 ScrollView. 끌면 이것이 밀린다.
+    /// 마지막으로 본 자리.
+    pub last: (i32, i32),
+    /// 누른 자리를 담고 있는 밀어 보는 뷰. 끌면 이것이 밀린다.
     pub scroller: Option<ObjRef>,
+    /// 그 뷰가 가로로 미는 것인가.
+    pub sideways: bool,
     /// 끌어서 밀기 시작했다 (떼어도 클릭이 아니다).
     pub scrolling: bool,
     /// 대화 상자의 바깥을 눌렀다.
@@ -109,19 +111,26 @@ fn hide_dialog(runtime: &mut Runtime, dialog: ObjRef) -> Result<()> {
     Ok(())
 }
 
-/// `(x, y)`의 뷰에서 위로 올라가며 만나는 첫 ScrollView.
-fn scroller_at(runtime: &Runtime, root: ObjRef, x: i32, y: i32) -> Result<Option<ObjRef>> {
+/// `(x, y)`의 뷰에서 위로 올라가며 만나는 첫 밀어 보는 뷰와, 그것이 가로로 미는 것인지.
+/// `only`를 주면 그 방향(참이면 가로)으로 미는 것만 찾는다.
+fn scroller_at(
+    runtime: &Runtime,
+    root: ObjRef,
+    x: i32,
+    y: i32,
+    only: Option<bool>,
+) -> Result<Option<(ObjRef, bool)>> {
     let mut current = ui::view_at(runtime, root, x, y, 0)?;
     while let Some(object) = current {
         let data = super::view(runtime, object)?;
-        if matches!(
-            data.widget,
-            super::Widget::Group {
-                kind: super::GroupKind::Scroll,
-                ..
+        if let super::Widget::Group {
+            kind: super::GroupKind::Scroll { horizontal, .. },
+            ..
+        } = data.widget
+        {
+            if only.is_none_or(|only| only == horizontal) {
+                return Ok(Some((object, horizontal)));
             }
-        ) {
-            return Ok(Some(object));
         }
         current = match data.parent {
             super::Parent::View(parent) => Some(parent),
@@ -171,6 +180,28 @@ fn open(
 /// 지금 보이는 (맨 위) 화면.
 pub(crate) fn top(runtime: &Runtime) -> Option<ObjRef> {
     runtime.activities.last().copied()
+}
+
+/// 화면마다 "입력을 받고 있는가"가 바뀌었으면 앱에 알린다 (`onWindowFocusChanged`). 입력을
+/// 받는 화면은 맨 위 화면이고, 그 위에 대화 상자가 떠 있으면 받지 않는다. 알린 것이
+/// 있으면 `true`.
+pub(crate) fn settle_window_focus(runtime: &mut Runtime) -> Result<bool> {
+    let focused = match top_dialog(runtime) {
+        Some(_) => None,
+        None => top(runtime),
+    };
+    let mut told = false;
+    for object in runtime.activities.clone() {
+        let now = focused == Some(object);
+        match activity_mut(runtime, object) {
+            Some(data) if data.window_focus != now => data.window_focus = now,
+            _ => continue,
+        }
+        let flag = [Value::Int(i32::from(now))];
+        runtime.call_virtual(object, "onWindowFocusChanged(Z)V", &flag)?;
+        told = true;
+    }
+    Ok(told)
 }
 
 /// 앱이 부탁해 둔 화면 바꾸기(열기, 닫기)를 모두 한다. 앱의 코드가 한 덩어리 돌고 난
@@ -571,15 +602,18 @@ pub(crate) fn touch(runtime: &mut Runtime, action: Touch, x: i32, y: i32) -> Res
                 false => find_touch_target(runtime, root, x, y, down_time)?,
             };
             let scroller = match target {
-                None => scroller_at(runtime, root, x, y)?,
+                None => scroller_at(runtime, root, x, y, None)?,
                 Some(_) => None,
             };
+            let sideways = scroller.is_some_and(|(_, sideways)| sideways);
+            let scroller = scroller.map(|(scroller, _)| scroller);
             runtime.touch = Some(Press {
                 target,
                 down_time,
                 start: (x, y),
-                last_y: y,
+                last: (x, y),
                 scroller,
+                sideways,
                 scrolling: false,
                 outside,
             });
@@ -601,11 +635,18 @@ pub(crate) fn touch(runtime: &mut Runtime, action: Touch, x: i32, y: i32) -> Res
                 (Some(_), _) => false,
                 // 끌면 ScrollView의 내용이 손가락을 따라간다.
                 (None, Some(scroller))
-                    if press.scrolling || (y - press.start.1).abs() > SCROLL_SLOP =>
+                    if press.scrolling
+                        || match press.sideways {
+                            true => (x - press.start.0).abs() > SCROLL_SLOP,
+                            false => (y - press.start.1).abs() > SCROLL_SLOP,
+                        } =>
                 {
-                    let moved = y - press.last_y;
+                    let moved = match press.sideways {
+                        true => x - press.last.0,
+                        false => y - press.last.1,
+                    };
                     press.scrolling = true;
-                    press.last_y = y;
+                    press.last = (x, y);
                     if action == Touch::Move {
                         runtime.touch = Some(press);
                     }
@@ -671,7 +712,12 @@ pub(crate) fn wheel(runtime: &mut Runtime, x: i32, y: i32, amount: i32) -> Resul
             None => return Ok(false),
         },
     };
-    let Some(scroller) = scroller_at(runtime, root, x, y)? else {
+    // 세로로 미는 것이 먼저이고, 없으면 가로로 미는 것을 민다.
+    let scroller = match scroller_at(runtime, root, x, y, Some(false))? {
+        Some(found) => Some(found),
+        None => scroller_at(runtime, root, x, y, Some(true))?,
+    };
+    let Some((scroller, _)) = scroller else {
         return Ok(false);
     };
     let data = super::view_mut(runtime, scroller)?;

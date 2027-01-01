@@ -2,6 +2,9 @@ arrayCopy	[1, 2, 1, 2, 3, 4] [a, b, c] IOOBE ASE
 arrayList	19 first v5 9 false [v1, v2, v4] false IOOBE [] 0
 arrayListIteration	[8, 2] CME 3 8 true 37641
 arraysHelpers	[7, 7, 7, 7, 7, 0, 0] [b, c] true 35309286 true [m, e, a, r, i] [[1, 2], [3]] ear
+bigDecimalRounding	UP:3,-3,4,-4,3,-3,2, DOWN:2,-2,3,-3,2,-2,2, CEILING:3,-2,4,-3,3,-2,2, FLOOR:2,-3,3,-4,2,-3,2, HALF_UP:3,-3,4,-4,3,-2,2, HALF_DOWN:2,-2,3,-3,3,-2,2, HALF_EVEN:2,-2,4,-4,3,-2,2, UNNECESSARY:x,x,x,x,x,x,2,
+bigDecimals	1234.56768 1234.56792 -0.148148136 -10288065.0000000000 154.320975 481 12345678 0.00012 1881675960.266558605752 1234.56 0.0012345678 1234567800 1.2 1E+2 100 1000 1.234E-7 123.4E-9 12345678901234567890 1false0 2.5 12345.6789 57 1234.5678 1234 2.5678 176.0000 1.23E+3 0.6666667 1234.5678 0.00012 0.0001 endless
+bigIntegers	-864197532086419753208641975320 1111111110111111111011111111100 -121932631137021795226185032733622923332237463801111263526900 -10182003310296550846493572610 -40 57 -123456789012345678901234567/890 1606938044258990275541962092341162602522202993782792835301376 9000000000900000000090 true 1-1 18ee90ff6c373e0ee4e3f0ad2 101 -255 97 100 54 falsetrue 145752050628652680975897013633443949312730317455360 -836575751 121512828827855409466171785234 -985710360914275162674813760554 -1107223189742130572140985545788 987654321098765432109876543209 -4362896299872285998 775520534 1.2345678901234568E29 88674128772643470410848833361 793820 truefalse [-1, 0] -65535 16711681 truetrue 01 zero bad
 booleans	true true false false 1231 1237 true false
 boxing	Integer=1 Long=2 Float=3.0 Double=4.0 Character=c Boolean=true Short=5 Byte=6 30 true 9.0
 byteStreams	14 14 [0, 30, 60, 90, 120, -106, -76, -46, -16, 14, 2, 3, 4, 5] 0 5 [30, 60, 90, 120, -106] 2 90 10
@@ -31,6 +34,8 @@ moreStringMethods	4 4 true true 101 true World dc1ba< 6 1
 oldCollections	3 6 2 null true 3 npe true [z, a, b] a 2 z b ab 2
 printStream	안녕/7xtrue2.5/pi=003.1/1/null/A false
 readersAndWriters	5 [첫 줄][42 1.5][1+2=3][끝에서 둘째][마지막 (줄바꿈 없음)] abcde 5 -1
+regex	2020-01-02@0-10:2020/02 2021-12-31@13-23:2021/31 3 a#b#c# 1234567 world hello $aa -a-b-c- 한글 ___ 가나 truefalsetrue [a, b, c, d] [, a, b, c] [a, b, c] [a, b, c, , ] [a, b;c] [a, b, c] [a, b] [a, b] truefalsetrue2 truecc true500 truenull-1b true2 EdUcAtIOn a$b true syntax state
+serialization	42 7 1099511627776 2.5 true 가 글자 null [1, 2, 3] [[a], [b, null]] 3 3.5 22 {가=1, 나=2} [1.50, -0.0025] 4 15241578753238836750495351562536198787501905199875019052100 모으는 중! WAITINGtrue truetruetrue 사이 null java.lang.Object 2000019999true
 sets	10 false true [-4, 0, 1, 2, 3, 4, 6, 7, 8, 9] -4 9 [-4, 0, 1, 2] 6 [c, a, b]
 smallNumbers	-300 -56 32767 -128 -300 -56 32767 -128
 sorting	true 1 998 0 [Alpha, bravo, charlie, delta, echo] [echo, Alpha, bravo, delta, charlie] [-1.0, 0.0, 2.5, 9.75] [-3, 0, 5, 1099511627776]

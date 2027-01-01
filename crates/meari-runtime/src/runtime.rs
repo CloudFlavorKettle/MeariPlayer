@@ -85,6 +85,8 @@ pub struct Runtime {
     pub(crate) clipboard: Box<dyn crate::android::parts::Clipboard>,
     /// 앱이 내는 소리들.
     pub(crate) audio: crate::audio::Mixer,
+    /// 앱이 만든 정규식들.
+    pub(crate) regexes: crate::regex::Regexes,
     /// 앱 전체에 하나 있는 객체 (`android.app.Application`). 매니페스트에 클래스가 적혀
     /// 있을 때만 있다.
     pub(crate) application: Option<ObjRef>,
@@ -212,6 +214,7 @@ impl Runtime {
             app_files: None,
             clipboard: Box::new(crate::android::parts::MemoryClipboard::default()),
             audio: crate::audio::Mixer::default(),
+            regexes: Default::default(),
             application: None,
             app_version: (0, None),
             dark_theme: false,
@@ -236,6 +239,9 @@ impl Runtime {
         runtime.load_shared_dex(core_dex()?)?;
         java::register(&mut runtime)?;
         crate::intrinsics::register(&mut runtime)?;
+        crate::bigint::register(&mut runtime);
+        crate::serial::register(&mut runtime);
+        crate::regex::register(&mut runtime);
         crate::files::register(&mut runtime)?;
         crate::threads::register(&mut runtime);
         crate::reflect::register(&mut runtime)?;
@@ -320,6 +326,7 @@ impl Runtime {
             methods,
             fields: HashMap::new(),
             field_defaults,
+            transient_fields: Vec::new(),
             static_fields: HashMap::new(),
             statics: Vec::new(),
             clinit,
@@ -394,6 +401,7 @@ impl Runtime {
                         methods: HashMap::new(),
                         fields: HashMap::new(),
                         field_defaults: Vec::new(),
+                        transient_fields: Vec::new(),
                         static_fields: HashMap::new(),
                         statics: Vec::new(),
                         clinit: None,
@@ -434,14 +442,16 @@ impl Runtime {
             .map(|s| self.class(s).field_defaults.clone())
             .unwrap_or_default();
         let mut fields = HashMap::new();
+        let mut transient_fields = Vec::new();
         for field in &definition.instance_fields {
             let id = &dex.fields()[field.field as usize];
             let descriptor = type_of(id.type_);
             let kind = Kind::of(descriptor).ok_or_else(|| bad_type(descriptor))?;
-            fields.insert(
-                format!("{}:{descriptor}", text(id.name)),
-                field_defaults.len(),
-            );
+            let key = format!("{}:{descriptor}", text(id.name));
+            if field.access_flags & access::TRANSIENT_OR_VARARGS != 0 {
+                transient_fields.push(key.clone());
+            }
+            fields.insert(key, field_defaults.len());
             field_defaults.push(kind.default_value());
         }
 
@@ -535,6 +545,7 @@ impl Runtime {
             methods,
             fields,
             field_defaults,
+            transient_fields,
             static_fields,
             statics,
             clinit,

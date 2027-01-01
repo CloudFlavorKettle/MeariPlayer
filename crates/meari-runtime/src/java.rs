@@ -260,6 +260,8 @@ pub(crate) fn register(runtime: &mut Runtime) -> Result<()> {
     runtime.define_class(
         NativeClass::interface(CHAR_SEQUENCE)
             .abstract_method("length", "()I")
+            .abstract_method("charAt", "(I)C")
+            .abstract_method("subSequence", "(II)Ljava/lang/CharSequence;")
             .abstract_method("toString", "()Ljava/lang/String;"),
     )?;
 

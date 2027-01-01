@@ -71,7 +71,10 @@ public class AlertDialog extends Dialog {
             TextView text = new TextView(context);
             text.setText(message);
             text.setPadding(4, 4, 4, 12);
-            panel.addView(text);
+            // 긴 글은 밀어 가며 읽는다: 자리가 모자라면 글 쪽이 줄어든다.
+            ScrollView scroll = new ScrollView(context);
+            scroll.addView(text);
+            panel.addView(scroll, new LinearLayout.LayoutParams(-1, -2, 1f));
         }
         if (view != null) {
             panel.addView(view);
@@ -98,7 +101,7 @@ public class AlertDialog extends Dialog {
             }
             ScrollView scroll = new ScrollView(context);
             scroll.addView(list);
-            panel.addView(scroll);
+            panel.addView(scroll, new LinearLayout.LayoutParams(-1, -2, 1f));
         }
         LinearLayout row = new LinearLayout(context);
         row.setOrientation(LinearLayout.HORIZONTAL);

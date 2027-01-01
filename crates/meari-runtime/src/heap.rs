@@ -198,6 +198,8 @@ impl Native {
                     tag,
                     keyed_tags,
                     min_size: _,
+                    measure_hook: _,
+                    measure_ask: _,
                     backdrop,
                     backdrop_picture: _,
                     on_long_click,
@@ -266,6 +268,7 @@ impl Native {
                     result_data,
                     saved_focus,
                     back_pressed: _,
+                    window_focus: _,
                     menu,
                     dialogs,
                 } = activity;
