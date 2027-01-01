@@ -9,7 +9,8 @@
 바이너리 XML 파서(`crates/meari-apk/src/axml.rs`)는 AOSP `ResourceTypes.h`에 공개된
 파일 형식을 참고해 직접 작성했으며, AOSP 코드를 복사하지 않았다.
 DEX 파서(`crates/meari-dex`)도 AOSP 문서 "Dalvik Executable format"에 공개된 형식을
-참고해 직접 작성했다.
+참고해 직접 작성했다. 명령어 표(`insn/table.rs`)는 AOSP 문서 "Dalvik bytecode"에 공개된
+명령어 이름과 형식을 옮긴 것이다.
 
 ## Rust 의존성 (실행 파일에 포함됨)
 

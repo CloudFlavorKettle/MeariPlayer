@@ -42,13 +42,14 @@ Wine처럼 앱의 요청을 가로채 윈도우 기능으로 대답한다.
 ```
 crates/
   meari-apk/       zip 열기, 바이너리 XML, 매니페스트            (있음)
-  meari-dex/       DEX 파서 (있음), 명령어 디코더 (3단계에서 추가)
-  meari-runtime/   메아리 런타임                                 (3단계에서 추가)
+  meari-dex/       DEX 파서, 명령어 디코더                       (있음)
+  meari-runtime/   메아리 런타임                                 (있음)
+    runtime.rs       클래스 준비, 객체, 메서드 호출
     exec/            Executor 트레이트 + 해석기 (JIT 교체 지점)
-    heap/            객체, 문자열, 배열
-    java/            java.lang.* 최소 구현
-    android/         Activity, View, TextView, Button …
-    host/            창·그리기·입력 트레이트 + 헤드리스 구현
+    heap.rs          객체 저장소 (핸들 방식)
+    java.rs          java.lang.* 최소 구현 (4단계에서 채움)
+    android/         Activity, View, TextView, Button …          (5단계에서 추가)
+    host/            창·그리기·입력 트레이트 + 헤드리스 구현       (5~6단계에서 추가)
   meari-player/    `meari` 실행 파일, Win32 구현                 (있음)
   meari-link/      메아리 링크                                   (나중에)
 testapps/hello/    테스트 앱 자바 소스와 build.sh
@@ -62,7 +63,8 @@ cargo test                                   # 전체 테스트
 cargo clippy --all-targets -- -D warnings    # 린트 (CI에서 경고는 실패)
 cargo fmt                                    # 포맷
 cargo run -- manifest tests/fixtures/hello.apk
-cargo run -- dex tests/fixtures/hello.apk
+cargo run -- dex tests/fixtures/hello.apk --code   # 명령어까지
+cargo run -- run tests/fixtures/hello.apk          # 아직 없는 것에서 멈추고 이름을 알려 준다
 ```
 테스트 앱을 고쳤을 때만 `testapps/hello/build.sh`로 hello.apk를 다시 만든다
 (필요한 도구는 스크립트 머리말 참고).
@@ -76,7 +78,7 @@ cargo run -- dex tests/fixtures/hello.apk
 | 0 | 워크스페이스, CI, 테스트 앱과 hello.apk | CI 통과 | 완료 |
 | 1 | zip 열기, 바이너리 매니페스트에서 시작 Activity 찾기 | `meari manifest hello.apk` | 완료 |
 | 2 | classes.dex 파싱 | `meari dex hello.apk`가 클래스·메서드 목록 출력 | 완료 |
-| 3 | `Executor` 트레이트와 해석기 (hello.apk가 쓰는 명령어만) | 미지원 명령어는 이름을 찍고 중단 | |
+| 3 | `Executor` 트레이트와 해석기 (hello.apk가 쓰는 명령어 17종만) | 미지원 명령어는 이름을 찍고 중단 | 완료 |
 | 4 | `Object`, `String`, `StringBuilder` 등 자바 기본 클래스 | 미구현 메서드는 `클래스->메서드` 로그 | |
 | 5 | `Activity`, `TextView`, `Button`, `OnClickListener` | 헤드리스 테스트: onCreate → 클릭 → 글자 변경 | |
 | 6 | Win32 창, 그리기, 클릭을 onClick으로 전달 | `meari run hello.apk` | |
@@ -93,6 +95,11 @@ ARM 번역, .so 로딩, OpenGL ES, 구글 플레이 서비스, 게임 호환, �
 - 첫 통합 작업: `.apk` 더블클릭 실행 (파일 연결).
 - 미뤄 둔 것: 매니페스트의 리소스 참조(`@string/...`) 해석, DEX의 예외 처리표,
   짝 없는 서러게이트가 든 문자열의 정확한 표현.
+- 런타임에서 미뤄 둔 것 (만나면 이름을 담은 오류로 멈춘다): 자바 예외(throw,
+  try/catch), long·double 값, static 필드와 정적 초기화(`<clinit>`), 배열,
+  분기·반복 명령어, 인터페이스의 default 메서드, 쓰레기 수집(지금은 객체가 계속 남음).
+- 해석기는 자바 호출마다 Rust 스택을 쓴다. 호출 깊이를 256으로 제한해 두었으니,
+  실제 앱을 돌릴 때는 큰 스택을 가진 전용 스레드에서 실행하고 한도를 올린다.
 - 검토 후보로만 기록: 윈도우 커널 드라이버로 안드로이드(리눅스)의 요청을 직접
   받는 방식(WSL 1이 리눅스용으로 쓴 방법). 기계어 부품(`.so`)을 다룰 때 다시 본다.
   드라이버 오류는 윈도우 전체를 멈추고 배포에 마이크로소프트 서명이 필요하므로

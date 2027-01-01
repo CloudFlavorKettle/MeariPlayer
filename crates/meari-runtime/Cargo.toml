@@ -1,0 +1,13 @@
+[package]
+name = "meari-runtime"
+description = "메아리 런타임: DEX 실행과 안드로이드 API 구현"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+repository.workspace = true
+
+[dependencies]
+meari-dex.workspace = true
+
+[dev-dependencies]
+meari-apk.workspace = true

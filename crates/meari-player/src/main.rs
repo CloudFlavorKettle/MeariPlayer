@@ -2,10 +2,11 @@
 
 use std::process::ExitCode;
 
-use meari_apk::axml::Value;
+use meari_apk::axml::Value as XmlValue;
 use meari_apk::Apk;
 use meari_dex::access::{self, Kind};
-use meari_dex::{Dex, EncodedMethod};
+use meari_dex::{insn, Dex, EncodedMethod};
+use meari_runtime::{Runtime, Value};
 
 const USAGE: &str = "\
 메아리 플레이어 — 윈도우에서 안드로이드 앱 실행
@@ -13,7 +14,8 @@ const USAGE: &str = "\
 사용법:
   meari manifest <apk>   패키지와 시작 Activity 출력
   meari dex <apk>        클래스·메서드 목록 출력
-  meari run <apk>        앱 실행 (아직 구현되지 않음)
+  meari dex <apk> --code 명령어까지 출력
+  meari run <apk>        앱 실행 (만드는 중: 아직 화면이 없어 도중에 멈춥니다)
 ";
 
 fn main() -> ExitCode {
@@ -21,8 +23,9 @@ fn main() -> ExitCode {
     let args: Vec<&str> = args.iter().map(String::as_str).collect();
     let result = match args.as_slice() {
         ["manifest", apk] => cmd_manifest(apk),
-        ["dex", apk] => cmd_dex(apk),
-        ["run", _apk] => Err("`meari run`은 아직 구현되지 않았습니다".into()),
+        ["dex", apk] => cmd_dex(apk, false),
+        ["dex", apk, "--code"] | ["dex", "--code", apk] => cmd_dex(apk, true),
+        ["run", apk] => cmd_run(apk),
         [] | ["help" | "--help" | "-h"] => {
             print!("{USAGE}");
             return ExitCode::SUCCESS;
@@ -59,8 +62,8 @@ fn cmd_manifest(path: &str) -> Result<(), Box<dyn std::error::Error>> {
     println!(
         "앱 이름:       {}",
         match &manifest.application_label {
-            Some(Value::String(s)) => s.clone(),
-            Some(Value::Reference(id)) =>
+            Some(XmlValue::String(s)) => s.clone(),
+            Some(XmlValue::Reference(id)) =>
                 format!("(리소스 참조 {id:#010x} — 리소스 해석은 아직 구현되지 않음)"),
             Some(other) => format!("(알 수 없는 값 {other:?})"),
             None => "(없음)".to_string(),
@@ -100,7 +103,7 @@ fn dex_file_names(apk: &Apk<std::fs::File>) -> Vec<String> {
     names.into_iter().map(|(_, name)| name).collect()
 }
 
-fn cmd_dex(path: &str) -> Result<(), Box<dyn std::error::Error>> {
+fn cmd_dex(path: &str, show_code: bool) -> Result<(), Box<dyn std::error::Error>> {
     let mut apk = Apk::open(path)?;
     let names = dex_file_names(&apk);
     if names.is_empty() {
@@ -118,13 +121,13 @@ fn cmd_dex(path: &str) -> Result<(), Box<dyn std::error::Error>> {
             dex.classes().len()
         );
         for class in dex.classes() {
-            print_class(&dex, class);
+            print_class(&dex, class, show_code);
         }
     }
     Ok(())
 }
 
-fn print_class(dex: &Dex, class: &meari_dex::ClassDef) {
+fn print_class(dex: &Dex, class: &meari_dex::ClassDef, show_code: bool) {
     // Dex가 만들어질 때 번호 검사가 끝났으므로 이 조회들은 실패하지 않는다.
     let type_name = |index| dex.type_name(index).unwrap_or_default();
     let flags = |flags, kind| match access::describe(flags, kind) {
@@ -169,7 +172,44 @@ fn print_class(dex: &Dex, class: &meari_dex::ClassDef) {
             flags(method.access_flags, Kind::Method),
             dex.method_display(method.method).unwrap_or_default()
         );
+        if let (true, Some(code)) = (show_code, &method.code) {
+            match insn::decode_all(&code.insns) {
+                Ok(instructions) => {
+                    for (pc, instruction) in instructions {
+                        println!("    {pc:04x}  {}", dex.disassemble(pc, &instruction));
+                    }
+                }
+                Err(e) => println!("    (명령어를 읽지 못했습니다: {e})"),
+            }
+        }
     };
     class.direct_methods.iter().for_each(print_method);
     class.virtual_methods.iter().for_each(print_method);
+}
+
+/// 앱을 실행한다. 지금은 시작 Activity를 만들고 onCreate를 부르는 데까지다.
+fn cmd_run(path: &str) -> Result<(), Box<dyn std::error::Error>> {
+    let mut apk = Apk::open(path)?;
+    let manifest = apk.manifest()?;
+    let launcher = manifest
+        .launcher_activity()
+        .ok_or("시작 Activity(MAIN + LAUNCHER)를 찾지 못했습니다")?;
+    let descriptor = format!("L{};", launcher.class_name.replace('.', "/"));
+
+    let mut runtime = Runtime::new()?;
+    let names = dex_file_names(&apk);
+    if names.is_empty() {
+        return Err("APK 안에 classes.dex가 없습니다".into());
+    }
+    for name in names {
+        runtime.load_dex(Dex::parse(&apk.read_file(&name)?)?)?;
+    }
+
+    println!("시작 Activity: {}", launcher.class_name);
+    let class = runtime.find_class(&descriptor)?;
+    let activity = runtime.new_object(class)?;
+    runtime.call(&descriptor, "<init>()V", &[activity.into()])?;
+    runtime.call_virtual(activity, "onCreate(Landroid/os/Bundle;)V", &[Value::NULL])?;
+    println!("onCreate까지 실행했습니다. 화면 표시는 아직 구현되지 않았습니다.");
+    Ok(())
 }

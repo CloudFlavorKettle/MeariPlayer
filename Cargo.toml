@@ -11,3 +11,4 @@ repository = "https://github.com/CloudFlavorKettle/MeariPlayer"
 [workspace.dependencies]
 meari-apk = { path = "crates/meari-apk" }
 meari-dex = { path = "crates/meari-dex" }
+meari-runtime = { path = "crates/meari-runtime" }

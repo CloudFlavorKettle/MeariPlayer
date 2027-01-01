@@ -7,7 +7,8 @@ Wine처럼 앱의 요청을 가로채 윈도우 기능으로 대답합니다.
 
 ```
 cargo run -- manifest tests/fixtures/hello.apk   # 패키지 이름과 시작 Activity
-cargo run -- dex tests/fixtures/hello.apk        # 클래스·필드·메서드 목록
+cargo run -- dex tests/fixtures/hello.apk        # 클래스·필드·메서드 목록 (--code로 명령어까지)
+cargo run -- run tests/fixtures/hello.apk        # 실행 (만드는 중: 아직 없는 것에서 멈춤)
 ```
 
 목표와 진행 상황은 [CLAUDE.md](CLAUDE.md)에 있습니다.

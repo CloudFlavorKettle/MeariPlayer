@@ -113,6 +113,15 @@ version = "0.1.0"
 dependencies = [
  "meari-apk",
  "meari-dex",
+ "meari-runtime",
+]
+
+[[package]]
+name = "meari-runtime"
+version = "0.1.0"
+dependencies = [
+ "meari-apk",
+ "meari-dex",
 ]
 
 [[package]]

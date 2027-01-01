@@ -12,6 +12,7 @@
 //! 확인하므로, [`Dex`]가 만들어진 뒤에는 안에 든 번호를 믿고 쓸 수 있다.
 
 pub mod access;
+pub mod insn;
 mod mutf8;
 mod reader;
 
@@ -406,6 +407,77 @@ impl Dex {
             self.str(method.name),
             parameters.join(", ")
         ))
+    }
+
+    /// 프로토를 디스크립터로 적는다 (예: `(Landroid/os/Bundle;)V`).
+    pub fn proto_descriptor(&self, index: u32) -> Option<String> {
+        let proto = self.proto(index)?;
+        let mut out = String::from("(");
+        for &parameter in &proto.parameters {
+            out.push_str(self.type_str(parameter));
+        }
+        out.push(')');
+        out.push_str(self.type_str(proto.return_type));
+        Some(out)
+    }
+
+    /// 메서드 이름표를 smali 표기로 (예: `Landroid/app/Activity;->onCreate(Landroid/os/Bundle;)V`).
+    pub fn method_ref_display(&self, index: u32) -> Option<String> {
+        let method = self.method(index)?;
+        Some(format!(
+            "{}->{}{}",
+            self.type_str(method.class),
+            self.str(method.name),
+            self.proto_descriptor(method.proto)?
+        ))
+    }
+
+    /// 필드 이름표를 smali 표기로 (예: `Lcom/example/Foo;->count:I`).
+    pub fn field_ref_display(&self, index: u32) -> Option<String> {
+        let field = self.field(index)?;
+        Some(format!(
+            "{}->{}:{}",
+            self.type_str(field.class),
+            self.str(field.name),
+            self.type_str(field.type_)
+        ))
+    }
+
+    /// 명령어 하나를 smali와 비슷한 글로 적는다. `pc`는 분기 목적지를 계산하는 데 쓴다.
+    pub fn disassemble(&self, pc: usize, insn: &insn::Instruction) -> String {
+        use insn::Format::*;
+        let name = insn.opcode.name();
+        let (a, b, c, literal) = (insn.a, insn.b, insn.c, insn.literal);
+        let target = || format!("{:04x}", (pc as i64).wrapping_add(literal));
+        // 표 번호가 무엇을 가리키는지는 명령어 종류에 따라 다르다.
+        let reference = |index: u32| -> String {
+            let found = match insn.opcode.0 {
+                0x1a | 0x1b => self.string(index).map(|s| format!("{s:?}")),
+                0x1c | 0x1f | 0x20 | 0x22..=0x25 => self.type_descriptor(index).map(str::to_string),
+                0x52..=0x6d => self.field_ref_display(index),
+                0x6e..=0x78 => self.method_ref_display(index),
+                _ => None,
+            };
+            found.unwrap_or_else(|| format!("@{index}"))
+        };
+        match insn.opcode.format() {
+            F10x => name.to_string(),
+            F12x | F22x | F32x => format!("{name} v{a}, v{b}"),
+            F11x => format!("{name} v{a}"),
+            F11n | F21s | F31i | F51l | F21h => format!("{name} v{a}, #{literal}"),
+            F10t | F20t | F30t => format!("{name} {}", target()),
+            F21t | F31t => format!("{name} v{a}, {}", target()),
+            F22t => format!("{name} v{a}, v{b}, {}", target()),
+            F21c | F31c => format!("{name} v{a}, {}", reference(b)),
+            F22c => format!("{name} v{a}, v{b}, {}", reference(c)),
+            F23x => format!("{name} v{a}, v{b}, v{c}"),
+            F22b | F22s => format!("{name} v{a}, v{b}, #{literal}"),
+            F35c | F3rc | F45cc | F4rcc => {
+                let registers: Vec<String> =
+                    insn.arg_registers().map(|r| format!("v{r}")).collect();
+                format!("{name} {{{}}}, {}", registers.join(", "), reference(b))
+            }
+        }
     }
 
     // 파싱할 때 검사를 마친 번호 전용.
