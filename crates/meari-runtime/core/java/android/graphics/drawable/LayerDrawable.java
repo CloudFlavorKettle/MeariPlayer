@@ -12,11 +12,26 @@ public class LayerDrawable extends Drawable {
     private final Drawable[] layers;
     private final int[][] insets;
     private final int[] ids;
+    /** 장마다 정해 둔 크기(없으면 -1)와 놓을 자리(Gravity. 0이면 꽉 채움). */
+    private final int[][] boxes;
 
     public LayerDrawable(Drawable[] layers) {
         this.layers = layers;
         this.insets = new int[layers.length][4];
         this.ids = new int[layers.length];
+        this.boxes = new int[layers.length][];
+        for (int i = 0; i < layers.length; i++) {
+            boxes[i] = new int[] {-1, -1, 0};
+        }
+    }
+
+    public void setLayerSize(int index, int width, int height) {
+        boxes[index][0] = width;
+        boxes[index][1] = height;
+    }
+
+    public void setLayerGravity(int index, int gravity) {
+        boxes[index][2] = gravity;
     }
 
     public int getNumberOfLayers() {
@@ -77,8 +92,30 @@ public class LayerDrawable extends Drawable {
         Rect bounds = getBounds();
         for (int i = 0; i < layers.length; i++) {
             if (layers[i] != null) {
-                layers[i].setBounds(bounds.left + insets[i][0], bounds.top + insets[i][1],
-                        bounds.right - insets[i][2], bounds.bottom - insets[i][3]);
+                int left = bounds.left + insets[i][0];
+                int top = bounds.top + insets[i][1];
+                int right = bounds.right - insets[i][2];
+                int bottom = bounds.bottom - insets[i][3];
+                int gravity = boxes[i][2];
+                // 크기나 자리가 정해진 장은 그 크기로, 정해진 쪽에 (없으면 가운데) 놓는다.
+                int width = boxes[i][0] >= 0 ? boxes[i][0]
+                        : gravity != 0 && (gravity & 7) != 7 ? layers[i].getIntrinsicWidth() : -1;
+                int height = boxes[i][1] >= 0 ? boxes[i][1]
+                        : gravity != 0 && (gravity & 0x70) != 0x70
+                                ? layers[i].getIntrinsicHeight() : -1;
+                if (width >= 0 && width < right - left) {
+                    int side = gravity & 7;
+                    left = side == 3 ? left : side == 5 ? right - width
+                            : left + (right - left - width) / 2;
+                    right = left + width;
+                }
+                if (height >= 0 && height < bottom - top) {
+                    int side = gravity & 0x70;
+                    top = side == 0x30 ? top : side == 0x50 ? bottom - height
+                            : top + (bottom - top - height) / 2;
+                    bottom = top + height;
+                }
+                layers[i].setBounds(left, top, right, bottom);
                 layers[i].draw(canvas);
             }
         }

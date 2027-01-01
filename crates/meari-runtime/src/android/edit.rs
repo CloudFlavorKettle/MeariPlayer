@@ -239,6 +239,50 @@ pub(crate) fn type_text(runtime: &mut Runtime, object: ObjRef, typed: &str) -> R
     Ok(true)
 }
 
+/// 클립보드의 글자를 커서 자리에 붙여 넣는다 (Ctrl+V). 여러 줄 입력창은 줄 바꿈을 그대로
+/// 두고, 한 줄짜리는 빈칸으로 바꾼다. 넣은 것이 있으면 `true`.
+pub(crate) fn paste(runtime: &mut Runtime, object: ObjRef) -> Result<bool> {
+    let Some((_, edit)) = state(runtime, object)? else {
+        return Ok(false);
+    };
+    if !view(runtime, object)?.enabled {
+        return Ok(false);
+    }
+    let (input_type, cursor, single_line) = (edit.input_type, edit.cursor, edit.single_line);
+    let Some(text) = runtime.clipboard.text() else {
+        return Ok(false);
+    };
+    let accepted: String = text
+        .replace("\r\n", "\n")
+        .chars()
+        .map(|letter| match letter {
+            '\n' | '\r' | '\t' if single_line => ' ',
+            '\r' => '\n',
+            other => other,
+        })
+        .filter(|&letter| (letter == '\n' || !letter.is_control()) && accepts(input_type, letter))
+        .collect();
+    if accepted.is_empty() {
+        return Ok(false);
+    }
+    replace(runtime, object, cursor, cursor, &accepted, false)?;
+    Ok(true)
+}
+
+/// 입력창의 글자를 클립보드에 담는다 (Ctrl+C). 글자를 골라 두는 기능이 없어서 입력창의
+/// 글 전체다. 비밀번호 입력창과 빈 입력창은 담지 않는다. 담았으면 `true`.
+pub(crate) fn copy(runtime: &mut Runtime, object: ObjRef) -> Result<bool> {
+    let Some((text, edit)) = state(runtime, object)? else {
+        return Ok(false);
+    };
+    if text.is_empty() || is_password(edit.input_type) {
+        return Ok(false);
+    }
+    let text = text.to_string();
+    runtime.clipboard.set_text(&text);
+    Ok(true)
+}
+
 /// 입력창이 스스로 처리하는 키: 지우기, 커서 옮기기, Enter. 처리했으면 `true`.
 pub(crate) fn key(runtime: &mut Runtime, object: ObjRef, code: i32, event: Value) -> Result<bool> {
     let Some((text, edit)) = state(runtime, object)? else {

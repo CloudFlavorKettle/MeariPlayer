@@ -250,6 +250,45 @@ fn multi_line_field_grows_and_wraps() {
     assert_eq!(label(&mut app), " / 1줄");
 }
 
+/// Ctrl+C(제어 문자 3)는 입력창의 글을 클립보드에 담고, Ctrl+V(22)는 커서 자리에 붙인다.
+/// 한 줄 입력창에 붙일 때 줄 바꿈은 빈칸이 되고, 숫자 입력창은 숫자만 받는다.
+#[test]
+fn copy_and_paste_go_through_the_clipboard() {
+    let mut app = open();
+    assert!(!app.text("\u{16}").unwrap(), "클립보드가 비어 있다");
+    assert!(!app.text("\u{3}").unwrap(), "빈 입력창은 담을 것이 없다");
+    app.text("가나").unwrap();
+    assert!(app.text("\u{3}").unwrap());
+    assert!(app.text("\u{16}").unwrap());
+    assert!(shows(&mut app, "가나가나"));
+    assert!(shows(&mut app, "4자 (2에서 -0 +2)"));
+
+    // 여러 줄 입력창에서 줄을 바꿔 쓴 글을 담아, 한 줄 입력창에 붙인다.
+    let (x, y) = position(&mut app, "여러 줄");
+    app.click(x + 5, y + 5).unwrap();
+    app.text("12").unwrap();
+    press_key(&mut app, keys::ENTER);
+    app.text("3a").unwrap();
+    assert!(app.text("\u{3}").unwrap());
+    assert!(app.text("\u{16}").unwrap());
+    assert_eq!(
+        position(&mut app, "3a12"),
+        (x, y + FONT),
+        "줄 바꿈이 그대로 붙는다"
+    );
+
+    let (x, y) = position(&mut app, "가나가나");
+    app.click(x + 200, y + 5).unwrap();
+    assert!(app.text("\u{16}").unwrap());
+    assert!(shows(&mut app, "가나가나12 3a"));
+
+    // 숫자 입력창(세 자까지)은 숫자만 받는다.
+    let (x, y) = position(&mut app, "숫자");
+    app.click(x + 5, y + 5).unwrap();
+    assert!(app.text("\u{16}").unwrap());
+    assert!(shows(&mut app, "123"));
+}
+
 /// "지우기"는 `Editable.clear()`와 `setText("")`로 비운다. 지켜보는 쪽에도 알려진다.
 #[test]
 fn the_app_can_edit_through_editable() {

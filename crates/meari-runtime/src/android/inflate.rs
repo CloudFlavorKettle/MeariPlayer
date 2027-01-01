@@ -403,6 +403,50 @@ fn color(value: &ResValue) -> Option<u32> {
     }
 }
 
+/// 뷰에 적용할 속성 하나: 화면 XML의 요소에 적힌 것이거나 스타일에서 온 것.
+struct Item {
+    name: String,
+    /// 속성의 번호 (`android.R.attr`).
+    resource_id: Option<u32>,
+    /// 값이 리소스를 가리키면 그 번호.
+    reference: Option<u32>,
+    /// 값이 글자이면 그 글자.
+    text: Option<String>,
+    /// 값. 리소스를 가리키면 따라간 것.
+    value: Option<ResValue>,
+}
+
+/// 스타일의 항목들을 모은다. 물려받은 스타일의 것이 먼저다 (나중 것이 덮는다).
+/// 안드로이드 자체의 스타일(번호가 0x01로 시작)은 메아리에 없어서 건너뛴다.
+fn style_items(runtime: &Runtime, style: u32, depth: usize, items: &mut Vec<Item>) {
+    let resources = runtime.resources();
+    let Some(ResValue::Bag { parent, items: own }) = resources.get(style) else {
+        return;
+    };
+    if *parent != 0 && depth < 16 {
+        style_items(runtime, *parent, depth + 1, items);
+    }
+    for (attribute, value) in own {
+        let reference = match value {
+            ResValue::Reference(id) => Some(*id),
+            _ => None,
+        };
+        items.push(Item {
+            name: String::new(),
+            resource_id: Some(*attribute),
+            reference,
+            text: match value {
+                ResValue::String(text) => Some(text.clone()),
+                _ => None,
+            },
+            value: match reference {
+                Some(id) => resources.resolve(id).cloned(),
+                None => Some(value.clone()),
+            },
+        });
+    }
+}
+
 /// 요소의 속성들을 뷰에 적용한다. 뷰의 `(Context, AttributeSet)` 생성자가 부른다.
 /// 아직 뜻을 모르는 속성은 넘어가되 이름을 적어 둔다.
 pub(crate) fn apply_attributes(
@@ -417,7 +461,30 @@ pub(crate) fn apply_attributes(
     let attributes: Rc<Vec<Attribute>> = attributes.clone();
     let mut layout = LayoutParams::new(Dim::Wrap, Dim::Wrap);
     let mut has_layout = false;
+    // 스타일에 적힌 속성이 먼저이고, 요소에 직접 적힌 속성이 그것을 덮는다.
+    let mut items = Vec::new();
+    let style = attributes
+        .iter()
+        .find(|attribute| attribute.name == "style" && attribute.namespace.is_none());
+    if let Some(XmlValue::Reference(style)) = style.map(|attribute| &attribute.value) {
+        style_items(runtime, *style, 0, &mut items);
+    }
     for attribute in attributes.iter() {
+        items.push(Item {
+            name: attribute.name.clone(),
+            resource_id: attribute.resource_id,
+            reference: match attribute.value {
+                XmlValue::Reference(id) => Some(id),
+                _ => None,
+            },
+            text: match &attribute.value {
+                XmlValue::String(text) => Some(text.clone()),
+                _ => None,
+            },
+            value: value_of(runtime, &attribute.value),
+        });
+    }
+    for attribute in &items {
         // 이름이 있으면 이름으로 찾는다 (번호는 이름이 없는 파일에서만 쓴다).
         let id = NAMES
             .iter()
@@ -426,23 +493,21 @@ pub(crate) fn apply_attributes(
             .or(attribute.resource_id.filter(|id| *id != 0));
         // 뷰의 번호는 리소스를 가리키는 것이 아니라 번호 그 자체다.
         if id == Some(ATTR_ID) {
-            if let XmlValue::Reference(view_id) = attribute.value {
+            if let Some(view_id) = attribute.reference {
                 view_mut(runtime, object)?.id = view_id as i32;
             }
             continue;
         }
         // 형제 뷰를 가리키는 규칙의 값도 뷰의 번호다.
-        if let (
-            Some(id @ ATTR_LAYOUT_TO_LEFT_OF..=ATTR_LAYOUT_ALIGN_BOTTOM),
-            XmlValue::Reference(view_id),
-        ) = (id, &attribute.value)
+        if let (Some(id @ ATTR_LAYOUT_TO_LEFT_OF..=ATTR_LAYOUT_ALIGN_BOTTOM), Some(view_id)) =
+            (id, attribute.reference)
         {
-            layout.rules[(id - ATTR_LAYOUT_TO_LEFT_OF) as usize] = *view_id as i32;
+            layout.rules[(id - ATTR_LAYOUT_TO_LEFT_OF) as usize] = view_id as i32;
             has_layout = true;
             continue;
         }
         // 눌렸을 때 부를 메서드의 이름.
-        if let (Some(ATTR_ON_CLICK), XmlValue::String(name)) = (id, &attribute.value) {
+        if let (Some(ATTR_ON_CLICK), Some(name)) = (id, &attribute.text) {
             view_mut(runtime, object)?.click_method = Some(name.clone());
             continue;
         }
@@ -454,13 +519,13 @@ pub(crate) fn apply_attributes(
             continue;
         }
         // 바탕이 그림이나 XML로 된 도형이면 그릴 것을 만들어 단다.
-        if let (Some(ATTR_BACKGROUND), XmlValue::Reference(target)) = (id, &attribute.value) {
-            if super::parts::resource_file(runtime, *target).is_some() || *target >> 24 == 0x01 {
+        if let (Some(ATTR_BACKGROUND), Some(target)) = (id, attribute.reference) {
+            if super::parts::resource_file(runtime, target).is_some() || target >> 24 == 0x01 {
                 let context = view(runtime, object)?.context;
                 let made = runtime.call(
                     "Ldev/meari/android/Host;",
                     "drawable(Landroid/content/Context;I)Landroid/graphics/drawable/Drawable;",
-                    &[Value::Ref(context), Value::Int(*target as i32)],
+                    &[Value::Ref(context), Value::Int(target as i32)],
                 )?;
                 if let Some(Value::Ref(Some(drawable))) = made {
                     super::views::set_backdrop(runtime, object, Some(drawable))?;
@@ -468,13 +533,12 @@ pub(crate) fn apply_attributes(
                 continue;
             }
         }
-        if let (Some(ATTR_TAG), XmlValue::String(tag)) = (id, &attribute.value) {
+        if let (Some(ATTR_TAG), Some(tag)) = (id, &attribute.text) {
             let tag = runtime.new_string(tag)?;
             view_mut(runtime, object)?.tag = Some(tag);
             continue;
         }
-        let value = value_of(runtime, &attribute.value);
-        let applied = match (id, &value) {
+        let applied = match (id, &attribute.value) {
             (Some(id), Some(value)) => apply_layout(&mut layout, id, value)
                 .inspect(|_| has_layout = true)
                 .or_else(|| apply_view(view_mut(runtime, object).ok()?, id, value)),

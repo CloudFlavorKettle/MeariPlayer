@@ -43,6 +43,7 @@ const ATTR_ANGLE: u32 = 0x0101_01a0;
 const ATTR_COLOR: u32 = 0x0101_01a5;
 const ATTR_RADIUS: u32 = 0x0101_01a8;
 const ATTR_LEFT: u32 = 0x0101_01ad;
+const ATTR_GRAVITY: u32 = 0x0101_00af;
 const ATTR_CHECKABLE_BEHAVIOR: u32 = 0x0101_01e0;
 const ATTR_TITLE: u32 = 0x0101_01e1;
 const ATTR_CHECKABLE: u32 = 0x0101_01e5;
@@ -117,7 +118,7 @@ fn attribute_pixels(runtime: &Runtime, element: &Element, name: &str, id: u32) -
 /// 파일로 된 리소스(그림, XML)의 APK 안 경로와 그 파일이 맞춰진 화면 밀도.
 ///
 /// 밀도별로 여러 장이 있으면 기준 밀도(160) 이상에서 가장 가까운 것을 고른다: 큰 그림을
-/// 줄이는 편이 작은 그림을 늘이는 것보다 낫다. 벡터 XML(anydpi)은 그릴 수 없어서 맨 뒤다.
+/// 줄이는 편이 작은 그림을 늘이는 것보다 낫다. 밀도와 무관한 것(anydpi: 벡터 XML)은 맨 뒤다.
 pub(crate) fn resource_file(runtime: &Runtime, id: u32) -> Option<(String, u16)> {
     let resources = runtime.resources();
     let mut id = id;
@@ -518,11 +519,38 @@ fn drawable_element(
                     Value::Int(height),
                 ],
             )?;
-            Ok(match made {
-                Some(Value::Ref(object)) => object,
-                _ => None,
-            })
+            let made = match made {
+                Some(Value::Ref(Some(object))) => object,
+                _ => return Ok(None),
+            };
+            // 모서리마다 다른 둥글기: 왼쪽 위, 오른쪽 위, 오른쪽 아래, 왼쪽 아래.
+            if let Some(corners) = child("corners") {
+                let names = [
+                    ("topLeftRadius", ATTR_RADIUS + 1),
+                    ("topRightRadius", ATTR_RADIUS + 2),
+                    ("bottomRightRadius", ATTR_RADIUS + 4),
+                    ("bottomLeftRadius", ATTR_RADIUS + 3),
+                ];
+                let each: Vec<Option<i32>> = names
+                    .iter()
+                    .map(|(name, id)| attribute_pixels(runtime, corners, name, *id))
+                    .collect();
+                if each.iter().any(Option::is_some) {
+                    let class = runtime.find_class("[F")?;
+                    let array = runtime.new_array(class, 8)?;
+                    if let Some(ArrayData::Float(slots)) = runtime.array_mut(array) {
+                        for (at, corner) in each.iter().enumerate() {
+                            let value = corner.unwrap_or(radius) as f32;
+                            slots[at * 2] = value;
+                            slots[at * 2 + 1] = value;
+                        }
+                    }
+                    runtime.call_virtual(made, "setCornerRadii([F)V", &[array.into()])?;
+                }
+            }
+            Ok(Some(made))
         }
+        "vector" => vector(runtime, element).map(Some),
         "selector" => {
             let list = new_object(
                 runtime,
@@ -584,13 +612,20 @@ fn drawable_element(
                         inset("right", 2),
                         inset("bottom", 3),
                     ];
-                    layers.push((layer, insets));
+                    // 장의 크기와 놓을 자리 (안드로이드 6.0부터).
+                    let size = (
+                        attribute_pixels(runtime, item, "width", ATTR_WIDTH).unwrap_or(-1),
+                        attribute_pixels(runtime, item, "height", ATTR_HEIGHT).unwrap_or(-1),
+                    );
+                    let gravity =
+                        attribute_int(runtime, item, "gravity", ATTR_GRAVITY).unwrap_or(0);
+                    layers.push((layer, insets, size, gravity));
                 }
             }
             let class = runtime.find_class(&format!("[{DRAWABLE}"))?;
             let array = runtime.new_array(class, layers.len() as i32)?;
             if let Some(ArrayData::Ref(slots)) = runtime.array_mut(array) {
-                for (at, (layer, _)) in layers.iter().enumerate() {
+                for (at, (layer, ..)) in layers.iter().enumerate() {
                     slots[at] = Some(*layer);
                 }
             }
@@ -600,10 +635,19 @@ fn drawable_element(
                 "([Landroid/graphics/drawable/Drawable;)V",
                 &[array.into()],
             )?;
-            for (at, (_, insets)) in layers.iter().enumerate() {
-                let mut args = vec![Value::Int(at as i32)];
+            for (at, (_, insets, size, gravity)) in layers.iter().enumerate() {
+                let index = Value::Int(at as i32);
+                let mut args = vec![index];
                 args.extend(insets.iter().map(|inset| Value::Int(*inset)));
                 runtime.call_virtual(made, "setLayerInset(IIIII)V", &args)?;
+                if *size != (-1, -1) {
+                    let args = [index, Value::Int(size.0), Value::Int(size.1)];
+                    runtime.call_virtual(made, "setLayerSize(III)V", &args)?;
+                }
+                if *gravity != 0 {
+                    let args = [index, Value::Int(*gravity)];
+                    runtime.call_virtual(made, "setLayerGravity(II)V", &args)?;
+                }
             }
             Ok(Some(made))
         }
@@ -625,6 +669,144 @@ fn drawable_element(
             Ok(None)
         }
     }
+}
+
+fn attribute_float(runtime: &Runtime, element: &Element, name: &str, id: u32) -> Option<f32> {
+    match attribute_value(runtime, element, name, id)? {
+        ResValue::Float(number) => Some(number),
+        ResValue::Int(number) => Some(number as f32),
+        value @ ResValue::Dimension { .. } => pixels_of(&value).map(|px| px as f32),
+        _ => None,
+    }
+}
+
+/// 두 변환을 잇는다: `inner`를 먼저 하고 `outer`를 한다. 변환은 (a, b, c, d, e, f)로
+/// x' = a·x + c·y + e, y' = b·x + d·y + f.
+fn compose(outer: [f32; 6], inner: [f32; 6]) -> [f32; 6] {
+    [
+        outer[0] * inner[0] + outer[2] * inner[1],
+        outer[1] * inner[0] + outer[3] * inner[1],
+        outer[0] * inner[2] + outer[2] * inner[3],
+        outer[1] * inner[2] + outer[3] * inner[3],
+        outer[0] * inner[4] + outer[2] * inner[5] + outer[4],
+        outer[1] * inner[4] + outer[3] * inner[5] + outer[5],
+    ]
+}
+
+/// `<vector>`: 선과 굽은 선으로 적힌 그림.
+fn vector(runtime: &mut Runtime, element: &Element) -> Result<ObjRef> {
+    let width = attribute_pixels(runtime, element, "width", ATTR_WIDTH).unwrap_or(24);
+    let height = attribute_pixels(runtime, element, "height", ATTR_HEIGHT).unwrap_or(24);
+    let viewport = (
+        attribute_float(runtime, element, "viewportWidth", 0x0101_0402).unwrap_or(width as f32),
+        attribute_float(runtime, element, "viewportHeight", 0x0101_0403).unwrap_or(height as f32),
+    );
+    let made = new_object(
+        runtime,
+        "Landroid/graphics/drawable/VectorDrawable;",
+        "(IIFF)V",
+        &[
+            Value::Int(width),
+            Value::Int(height),
+            Value::Float(viewport.0),
+            Value::Float(viewport.1),
+        ],
+    )?;
+    const IDENTITY: [f32; 6] = [1.0, 0.0, 0.0, 1.0, 0.0, 0.0];
+    vector_children(runtime, made, element, IDENTITY, 0)?;
+    Ok(made)
+}
+
+fn vector_children(
+    runtime: &mut Runtime,
+    vector: ObjRef,
+    parent: &Element,
+    matrix: [f32; 6],
+    depth: usize,
+) -> Result<()> {
+    if depth > MAX_DEPTH {
+        let what = "XML 그림의 묶음이 너무 깊게 중첩되어 있습니다";
+        return Err(ErrorKind::Unsupported(what.into()).into());
+    }
+    for child in &parent.children {
+        match child.name.as_str() {
+            "group" => {
+                let number = |runtime: &Runtime, name: &str, id: u32, default: f32| {
+                    attribute_float(runtime, child, name, id).unwrap_or(default)
+                };
+                let pivot = (
+                    number(runtime, "pivotX", 0x0101_01b5, 0.0),
+                    number(runtime, "pivotY", 0x0101_01b6, 0.0),
+                );
+                let scale = (
+                    number(runtime, "scaleX", 0x0101_0324, 1.0),
+                    number(runtime, "scaleY", 0x0101_0325, 1.0),
+                );
+                let turn = number(runtime, "rotation", 0x0101_0326, 0.0).to_radians();
+                let shift = (
+                    number(runtime, "translateX", 0x0101_045a, 0.0),
+                    number(runtime, "translateY", 0x0101_045b, 0.0),
+                );
+                // 중심점을 원점으로 옮기고, 늘이고, 돌리고, 제자리로 돌려놓으며 옮긴다.
+                let (sin, cos) = turn.sin_cos();
+                let local = compose(
+                    [1.0, 0.0, 0.0, 1.0, shift.0 + pivot.0, shift.1 + pivot.1],
+                    compose(
+                        [cos, sin, -sin, cos, 0.0, 0.0],
+                        compose(
+                            [scale.0, 0.0, 0.0, scale.1, 0.0, 0.0],
+                            [1.0, 0.0, 0.0, 1.0, -pivot.0, -pivot.1],
+                        ),
+                    ),
+                );
+                vector_children(runtime, vector, child, compose(matrix, local), depth + 1)?;
+            }
+            "path" => {
+                let Some(ResValue::String(data)) =
+                    attribute_value(runtime, child, "pathData", 0x0101_0405)
+                else {
+                    continue;
+                };
+                let faded = |color: Option<u32>, alpha: Option<f32>| {
+                    let color = color.unwrap_or(0);
+                    let alpha = alpha.unwrap_or(1.0).clamp(0.0, 1.0);
+                    let faded = ((color >> 24) as f32 * alpha).round() as u32;
+                    (color & 0x00FF_FFFF) | (faded << 24)
+                };
+                let fill = faded(
+                    attribute_color(runtime, child, "fillColor", 0x0101_0404),
+                    attribute_float(runtime, child, "fillAlpha", 0x0101_04cc),
+                );
+                let stroke = faded(
+                    attribute_color(runtime, child, "strokeColor", 0x0101_0406),
+                    attribute_float(runtime, child, "strokeAlpha", 0x0101_04cb),
+                );
+                let stroke_width =
+                    attribute_float(runtime, child, "strokeWidth", 0x0101_0407).unwrap_or(0.0);
+                let even_odd = attribute_int(runtime, child, "fillType", 0x0101_051e) == Some(1);
+                let data = runtime.new_string(&data)?;
+                let class = runtime.find_class("[F")?;
+                let array = runtime.new_array(class, 6)?;
+                if let Some(ArrayData::Float(slots)) = runtime.array_mut(array) {
+                    slots.copy_from_slice(&matrix);
+                }
+                runtime.call_virtual(
+                    vector,
+                    "addPath(Ljava/lang/String;IIFZ[F)V",
+                    &[
+                        data.into(),
+                        Value::Int(fill as i32),
+                        Value::Int(stroke as i32),
+                        Value::Float(stroke_width),
+                        Value::Int(even_odd as i32),
+                        array.into(),
+                    ],
+                )?;
+            }
+            other => runtime.notice(format!("XML 그림(vector)의 <{other}>")),
+        }
+    }
+    Ok(())
 }
 
 /// 메뉴 XML의 항목들을 `menu`에 넣는다.

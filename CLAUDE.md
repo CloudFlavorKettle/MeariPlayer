@@ -74,12 +74,17 @@ crates/
     files.rs         앱이 보는 경로를 이 컴퓨터의 폴더로 잇기, 파일 읽고 쓰기
     intrinsics.rs    가져온 클래스의 메서드 중 Rust로 대신 구현하는 것 (Math, Character 등의 네이티브)
     core/core.dex    AOSP에서 가져온 자바 기본 부품을 변환한 것. 실행 파일에 담긴다 (커밋됨)
+    core/nested/     Rust로 구현한 클래스 안에 든 클래스의 자바 껍데기 (`ViewGroup.LayoutParams`,
+                     `View.OnLongClickListener` 등). 안쪽 클래스만 core.dex에 들어간다
     core/java/       AOSP 것을 쓸 수 없어 메아리가 자바로 직접 쓴 부품. core.dex에 함께 들어간다.
                      안드로이드 부품 가운데 자바로 쓰는 편이 쉬운 것도 여기 있다 (android/:
                      Bundle, Handler, Message, Looper, Intent, MotionEvent, KeyEvent,
                      SurfaceView, Display, SharedPreferences, SensorManager,
                      app/의 Dialog·AlertDialog, widget/Toast, preference/의 설정 화면,
-                     graphics/의 Canvas·Bitmap·Path·Paint·Rect·RectF·Color 등.
+                     graphics/의 Canvas·Bitmap·Path·Paint·Rect·RectF·Color 등,
+                     widget/의 목록(ListView·ArrayAdapter·Spinner)·켜고 끄는 단추·
+                     ImageView·SeekBar, graphics/drawable/, view/의 메뉴·LayoutInflater,
+                     os/AsyncTask, content/의 클립보드 등.
                      java/lang/Thread도 여기 있다.
                      dev/meari/android/: 그 구현과, 런타임에 묻는 창구 Host)
     android/         Context(저장 폴더, 리소스, 설정 저장소), Resources, Activity, Log
@@ -87,6 +92,9 @@ crates/
                        TableRow, RelativeLayout, ScrollView, TextView, Button, EditText
       edit.rs          입력창(EditText): 글자 넣고 지우기, 커서, 바뀐 것 알리기, 그리기
       inflate.rs       화면 XML(res/layout)을 읽어 뷰 만들기, XML 속성 적용
+      parts.rs         자바로 쓴 부품이 런타임에 묻는 것: 앱 안의 파일과 그림(PNG), XML로 된
+                       그릴 것(도형 등), 메뉴 XML, 값 묶음(TypedArray), 클립보드, 그리고
+                       Context·Resources·Activity의 나머지 메서드
       graphics.rs      앱이 직접 그리는 길: Canvas·Bitmap·Path의 Rust 구현, SurfaceView의
                        그릴 곳, onDraw 부르기
       ui.rs            뷰 트리의 측정·배치, 그리기, 눌린 뷰·키 받을 뷰 찾기
@@ -106,6 +114,7 @@ crates/
                      오류 알림 상자
     input.rs         윈도우 키 번호 ↔ 안드로이드 키 번호
     assoc.rs         .apk 파일 연결 등록·해제 (현재 사용자의 레지스트리)
+    clipboard.rs     윈도우의 클립보드를 앱에 잇기
     journal.rs       앱 실행 기록 (앱 창이 적고 관리 창이 읽는다)
     manager/         관리 창
       mod.rs           Manager: 앱 목록, 시작·끄기, 누른 것 처리
@@ -126,11 +135,13 @@ testapps/motion/   스레드·입력 테스트 앱 (스레드가 공을 굴리�
                    터치·방향키를 받고, 두 번째 화면을 열었다 닫는다)
 testapps/settings/ 대화 상자·설정 화면 테스트 앱 (AlertDialog, Toast, PreferenceActivity,
                    RelativeLayout, ScrollView, XML의 onClick)
+testapps/widgets/  부품 테스트 앱 (목록, 켜고 끄는 단추, 막대, 고르는 상자, 그림, 도형 바탕,
+                   스타일, 옵션 메뉴, 클립보드, AsyncTask, 앱 클래스)
 testapps/interp/   해석기 검사용 자바 프로그램(Cases.java)과 build.sh
 testapps/corelib/  자바 기본 부품 검사용 자바 프로그램(Cases.java)과 build.sh
 third_party/aosp-libcore/  AOSP 6.0.1에서 가져온 자바 소스(src/, 원본 그대로), NOTICE,
                    add.sh(파일 가져오기), build.sh(core.dex 만들기), README.md
-tests/fixtures/    빌드된 hello.apk, counter.apk, memo.apk, label.apk, menu.apk, draw.apk, motion.apk, settings.apk, web.apk, interp*.dex, corelib.dex, *.expected.txt (커밋됨)
+tests/fixtures/    빌드된 hello.apk, counter.apk, memo.apk, label.apk, menu.apk, draw.apk, motion.apk, settings.apk, widgets.apk, web.apk, interp*.dex, corelib.dex, *.expected.txt (커밋됨)
 docs/THIRD-PARTY.md  외부 코드·도구 라이선스 기록
 ```
 
@@ -162,7 +173,7 @@ cargo build && target\debug\meariw                        # 관리 창 (윈도�
 cargo build && target\debug\meari register                 # .apk 더블클릭 등록 (윈도우)
 target\debug\meari unregister                              # 등록 해제
 ```
-테스트 앱을 고쳤을 때만 `testapps/hello/build.sh`로 hello.apk를 다시 만든다 (`testapps/counter`, `testapps/memo`, `testapps/label`, `testapps/menu`, `testapps/draw`, `testapps/motion`, `testapps/settings`, `testapps/web`도 같다)
+테스트 앱을 고쳤을 때만 `testapps/hello/build.sh`로 hello.apk를 다시 만든다 (`testapps/counter`, `testapps/memo`, `testapps/label`, `testapps/menu`, `testapps/draw`, `testapps/motion`, `testapps/settings`, `testapps/widgets`, `testapps/web`도 같다)
 (필요한 도구는 스크립트 머리말 참고). `testapps/interp/build.sh`도 같다: Cases.java를
 고쳤을 때만 돌리며, DEX 둘과 함께 진짜 자바에서 돌린 기대 결과도 다시 만든다.
 
@@ -241,7 +252,7 @@ ARM 번역, .so 로딩, OpenGL ES, 구글 플레이 서비스, 게임 호환, �
   `meariw.exe 파일.apk`를 직접 실행하는 것은 Wine에서도 된다.
 - 윈도우 CI가 릴리스 실행 파일을 `meari-windows-x64` 아티팩트로 올린다.
 - 통합에서 남은 것: 앱 아이콘(APK의 리소스와 PNG를 읽어야 함), 시작 메뉴 등록,
-  복사·붙여넣기, 알림, 설치 프로그램.
+  알림, 설치 프로그램. (복사·붙여넣기는 아래 "일반 앱을 위한 부품"에서 이었다.)
 
 ### 통합: 관리 창 (완료)
 - `meariw`를 파일 없이 실행하면(또는 `meari manager`) 뜬다. 모양은 사용자가 만든 디자인
@@ -267,7 +278,7 @@ ARM 번역, .so 로딩, OpenGL ES, 구글 플레이 서비스, 게임 호환, �
   직접 시작한 앱만 안다), 시작 메뉴 등록, 관리 창 하나만 뜨게 하기.
 
 ### 호환성: 자바 기본 부품 가져오기 (숫자·컬렉션·문자열·스트림 완료)
-- AOSP 6.0.1(libcore, 태그 `android-6.0.1_r81`)의 자바 소스 113개를 고치지 않고 가져와
+- AOSP 6.0.1(libcore, 태그 `android-6.0.1_r81`)의 자바 소스 120개를 고치지 않고 가져와
   `core.dex`로 변환했다. 런타임이 시작할 때 올리고, 클래스는 처음 쓰일 때 준비된다.
   - 숫자: `Integer`, `Long`, `Short`, `Byte`, `Character`, `Boolean`, `Float`, `Double`,
     `Number`, `Math`
@@ -291,7 +302,7 @@ ARM 번역, .so 로딩, OpenGL ES, 구글 플레이 서비스, 게임 호환, �
   `Runtime::capture_console`로 모아서 본다. `String.split`은 구분자가 평범한 글자일 때만
   된다(AOSP의 빠른 경로). 서식(`String.format`, `printf`)은 언어 설정과 무관하게 영어식
   숫자 표기이고, 반올림은 요즘 자바(OpenJDK)와 같게 맞췄다.
-- 확인 방법: `testapps/corelib/Cases.java`의 검사 49개를 진짜 자바에서 돌린 결과와
+- 확인 방법: `testapps/corelib/Cases.java`의 검사 52개를 진짜 자바에서 돌린 결과와
   비교한다 (`crates/meari-runtime/tests/corelib.rs`). 구현마다 달라도 되는 동작
   (`HashMap`의 순서, `skip`이 건너뛰는 양)에는 검사가 기대지 않게 썼다.
 - 파일을 더하는 방법은 `third_party/aosp-libcore/README.md`.
@@ -320,6 +331,12 @@ ARM 번역, .so 로딩, OpenGL ES, 구글 플레이 서비스, 게임 호환, �
   옵션 메뉴 `Menu`(4, Dodge 포함), `Toast`(4), 설정 화면 `PreferenceActivity`(3, Dodge 포함),
   `RelativeLayout`(3), `ScrollView`(2), `ImageView`(2), `Timer`(2), 클립보드(2), `Build.VERSION`(2).
 
+- 그 뒤 "일반 앱을 위한 부품"까지 만들고 나서 다시 조사한 결과 (없는 클래스 / 쓰는 클래스):
+  Expression Evaluator 0/15, Simple Chess Clock 0/30, Patolli 0/44, Page 0/29 (이 넷은
+  실제로 동작한다), Dodge 1/69 (사진 고르기의 `ContentResolver`), RPN 8/51 (`BigDecimal`·
+  `BigInteger`, `GridLayout`, `HorizontalScrollView`, 직렬화), Bouncy 11/43 (`RuntimeShader`,
+  소리, 제스처), Giant Stopwatch 18/96 (소리, 음성, 날짜 서식, 제스처, 글자 꾸미기).
+
 - 그 뒤 대화 상자·설정 화면을 만들고 나서: Simple Chess Clock은 없는 것이 0/30이 되어
   실제로 동작한다 (아래 "대화 상자와 설정 화면"). 조사는 앱이 자기 클래스를 거쳐 부른
   물려받은 메서드(`this.showDialog(…)` 등)도 보게 고쳤다.
@@ -328,8 +345,7 @@ ARM 번역, .so 로딩, OpenGL ES, 구글 플레이 서비스, 게임 호환, �
 - 목표였던 Simple Chess Clock(`com.chessclock.android`, GPL-3.0. 저장소에 넣지 않는다)이
   된다: 두 시계가 번갈아 흐르고, 멈추고, "Reset both clocks?" 대화 상자로 되돌리고, 설정
   화면에서 시간·방식 등을 바꾸면 저장되고, "About" 대화 상자를 밀어 가며 읽는다. Wine의
-  창에서 직접 눌러 확인했다. 안 되는 것: 메뉴·멈춤 단추의 그림(그림 리소스를 못 읽어
-  회색 네모로 나온다), 시간이 다 됐을 때의 벨소리(소리 기능 없음. 고르는 항목은 "소리
+  창에서 직접 눌러 확인했다. 안 되는 것: 시간이 다 됐을 때의 벨소리(소리 기능 없음. 고르는 항목은 "소리
   없음"만 보여 준다), 진동, 화면을 돌려 놓는 `rotation` 속성(위쪽 시계가 뒤집히지 않는다).
 - Dodge의 "Preferences"도 열리고 값이 저장된다. "Select Background..."(사진 고르기)는
   다른 앱을 여는 일이라 알림만 남긴다.
@@ -363,9 +379,64 @@ ARM 번역, .so 로딩, OpenGL ES, 구글 플레이 서비스, 게임 호환, �
   목록 고르기, 알림이 사라지는 때, 설정 값이 파일에 적히고 다시 읽히는지, 휠·끌기, 닫은
   화면의 대화 상자가 수집으로 지워지는지), 진짜 창이 휠·끌기 메시지를 받는 길은
   `tests/cli.rs`(윈도우 CI와 Wine). 캡처는 `docs/screenshots/settings.png`.
-- 아직 없는 것: 옵션 메뉴, `ProgressDialog`·날짜 고르기 등 다른 대화
-  상자, 여러 개 고르기 목록, `PreferenceFragment`, 설정 화면 안의 설정 화면, 그림 바탕
-  (`drawable`의 XML·PNG), 소리.
+- 아직 없는 것: `ProgressDialog`·날짜 고르기 등 다른 대화
+  상자, 여러 개 고르기 목록, `PreferenceFragment`, 설정 화면 안의 설정 화면, 소리.
+
+### 일반 앱을 위한 부품 (완료)
+- 이것으로 진짜 앱 셋이 새로 된다 (모두 F-Droid의 오픈소스 앱. 저장소에 넣지 않는다):
+  - Expression Evaluator (`dudeofx.eval`): 식을 치고 Enter를 누르면 결과가 목록에 쌓인다.
+  - Patolli (`ru.henridellal.patolli`): 말판 놀이. 혼자(컴퓨터와) 또는 둘이 하고, 주사위를
+    굴리고 말을 옮긴다. 설정(이름 바꾸기, 색 고르기)과 도움말 화면도 열린다.
+  - Page (`com.page.bizzle`): 메모장. 쓴 글이 저장되고, 메뉴로 글자 크기 바꾸기·복사·
+    지우기를 한다. "Share"와 "Source code"는 다른 앱을 여는 일이라 알림만 남긴다.
+  폰 모양 창(360×640)의 Wine에서 눌러 확인했다. 캡처(직접 만든 테스트 앱)는
+  `docs/screenshots/widgets.png`.
+- 새 뷰는 자바로 썼다 (`core/java/android/widget`): 스스로 그리는 뷰(`onDraw`)와 터치를
+  받는 뷰(`onTouchEvent`)를 위한 길을 그대로 쓴다. 런타임(Rust)은 그 밑을 받친다: 뷰의
+  최소 크기, 그림 바탕, 꼬리표(`setTag`), 코드로 만든 `LayoutParams`.
+  - 목록: `ListView`, `ArrayAdapter`·`BaseAdapter`, `Spinner`(누르면 대화 상자로 펼침),
+    `ListActivity`. 목록은 항목을 한꺼번에 모두 만들어 세로로 쌓고 밀어 본다 (폰처럼
+    보이는 것만 만들지 않는다. 항목이 수천 개면 느리다). 앱이 알리지 않고(`notifyDataSetChanged`
+    없이) 어댑터를 바꿔도 다음에 목록을 건드릴 때 알아챈다. 하나·여러 개 고르기.
+    안드로이드 자체의 줄 모양(`simple_list_item_1` 등)은 비슷하게 만든 것이다.
+  - 켜고 끄는 단추: `CheckBox`, `RadioButton`·`RadioGroup`, `ToggleButton`, `Switch`.
+  - `ImageView`·`ImageButton`(그림을 자리에 맞춰 늘이거나 줄임), `ProgressBar`(끝을 모르는
+    것은 돌지 않는다), `SeekBar`(끌어서 값 바꾸기).
+- 그림: APK 안의 PNG를 읽는다 (`png` 크레이트. `BitmapFactory`, `getDrawable`, `src`·
+  `background` 속성). 화면 밀도별로 여러 장이면 기준(160dpi) 이상에서 가장 가까운 것을
+  골라 기준 크기로 줄인다. XML로 된 그릴 것: `<shape>`(색·둥근 모서리·테두리·색의 흐름),
+  `<selector>`(지금은 조건 없는 항목만 보인다: 눌린 모습 등 상태별 그림은 아직),
+  `<layer-list>`(장마다 크기와 놓을 자리), `<inset>`, `<vector>`(선과 굽은 선으로 적힌
+  그림: 경로 문법 전부, 묶음의 옮기기·늘이기·돌리기, 칠·테두리. 잘라 내기와 색의 흐름은
+  없다. Simple Chess Clock의 단추 그림이 이것이다). 9-patch는 보통 그림처럼 늘인다.
+  JPEG는 없다.
+- 옵션 메뉴: 메뉴 키(윈도우의 메뉴 키. 명령줄은 `--keydown menu`)를 누르면 항목들이 대화
+  상자로 뜬다. `onCreateOptionsMenu`·`onPrepareOptionsMenu`·`onOptionsItemSelected`,
+  메뉴 XML(`MenuInflater`), 딸린 메뉴, 숨긴·꺼 둔 항목. 항목의 그림과 화면 위의 액션 바는
+  없다. 뷰를 길게 눌러 여는 메뉴(context menu)도 없다.
+- 길게 누르기: 0.5초 넘게 누르고 있다가 떼거나, 마우스 오른쪽 단추를 누른다
+  (`OnLongClickListener`, 목록의 `OnItemLongClickListener`).
+- 클립보드: 앱의 `ClipboardManager`가 윈도우의 클립보드다 (글자만). 입력창에서 Ctrl+C는
+  그 입력창의 글 전체를 복사하고 Ctrl+V는 커서 자리에 붙인다.
+- 화면 XML의 `style` 속성(물려받은 스타일 포함), `LayoutInflater`, 코드로 만든
+  `LayoutParams`(`setLayoutParams`·`getLayoutParams`. 앱이 필드를 고치면 다음 배치에
+  반영된다), `addView`의 나머지 꼴, `getLeft`·`getLocationOnScreen` 등 자리 묻기.
+- 그 밖: 매니페스트의 앱 클래스(`Application`. 첫 화면보다 먼저 `onCreate`), `AsyncTask`
+  (일마다 스레드를 하나씩 쓴다), `TypedArray`, `SparseArray`들, `Build`, `PackageManager`
+  (자기 앱의 판 이름·번호만), `AssetManager`(assets 폴더의 파일), 크기·정수 배열·복수형
+  리소스, `getString(id, 값들)`. AOSP에서 `Hashtable`·`Vector`·`Stack`·`Timer`·`TimerTask`를
+  더 가져왔다.
+- `RelativeLayout`이 내용만큼만 커지는 것이어도 부모의 끝에 붙는 자식은 폰에서처럼 쓸 수
+  있는 자리의 끝에 붙는다.
+- 확인: `testapps/widgets`와 `crates/meari-runtime/tests/widgets.rs`(13개: 단추들, 목록,
+  막대 끌기, 고르는 상자, 그림의 점 색, 벡터 그림, 도형 바탕, 스타일, 메뉴, 복사·붙여넣기, 길게
+  누르기, AsyncTask, 코드로 바꾼 크기, 수집 뒤에도 남는지), 입력창의 Ctrl+C·Ctrl+V
+  (`tests/memo.rs`), 윈도우 클립보드를 거치는 길(`clipboard.rs`의 테스트. 윈도우 CI와 Wine),
+  깨진 PNG에서 패닉하지 않는지.
+- 아직 없는 것: `GridView`·`GridLayout`·`HorizontalScrollView`, `RecyclerView` 등 AndroidX,
+  `Fragment`, 액션 바, 상태별 그림(눌린 모습), 그림에 색 입히기(`setColorFilter`), 글꼴
+  바꾸기(`Typeface`는 받기만 한다), `Matrix`, 제스처(`GestureDetector`), 소리, `BigDecimal`,
+  날짜(`Date`·`Calendar`·`SimpleDateFormat`), 직렬화, 다른 앱 열기.
 
 ### 입력창 (완료)
 - `EditText`: 키보드로 친 글자가 커서 자리에 들어간다. 글자를 보여 주는 뷰(`Widget::Text`)에
@@ -399,10 +470,8 @@ ARM 번역, .so 로딩, OpenGL ES, 구글 플레이 서비스, 게임 호환, �
   포함. 윈도우 CI와 Wine). Wine의 창에 키보드로 영문자·한글을 쳐서 확인했다 (`xdotool`이
   글자를 바로 보내는 것이라, 윈도우 한글 입력기로 조합하는 것은 확인하지 못했다).
   캡처는 `docs/screenshots/memo.png`.
-- 이것만으로 새로 켜지는 진짜 앱은 없다: 입력창을 쓰는 조사 대상 앱 넷은 모두 다른 것
-  (ListView, 옵션 메뉴, ImageView 등)도 찾는다.
-- 아직 없는 것: 글자 골라 두기(범위 선택. `setSelection(a, b)`는 커서를 `b`에 둔다)와
-  복사·붙여넣기, 위아래 방향키로 줄 옮기기, 조합 중인 한글을 입력창 안에 보여 주기(조합
+- 아직 없는 것: 글자 골라 두기(범위 선택. `setSelection(a, b)`는 커서를 `b`에 둔다.
+  그래서 Ctrl+C는 입력창의 글 전체를 복사한다), 위아래 방향키로 줄 옮기기, 조합 중인 한글을 입력창 안에 보여 주기(조합
   창은 윈도우가 따로 띄운다), 커서 깜박임, Tab으로 다음 입력창 가기, `InputFilter`,
   글자 꾸미기(`Spannable`), `setError`, `AutoCompleteTextView`, 높이가 정해진 여러 줄
   입력창 안에서 밀어 보기.
@@ -433,7 +502,7 @@ ARM 번역, .so 로딩, OpenGL ES, 구글 플레이 서비스, 게임 호환, �
   다시 쓰지 않아, 쓰이는 객체를 잘못 지웠을 때 그 객체를 읽는 자리에서 바로 멈춘다
   ("쓸어 낸 객체를 읽으려 했습니다"). `reuse`면 평소처럼 자리를 다시 쓴다. CI가 전체
   테스트를 두 가지로 한 번씩 더 돌린다.
-- 확인 (`crates/meari-runtime/tests/gc.rs`): 자바 기본 부품 검사 49개를 런타임 하나에서
+- 확인 (`crates/meari-runtime/tests/gc.rs`): 자바 기본 부품 검사 52개를 런타임 하나에서
   사이사이 수집하며 세 바퀴 돌려도 결과가 진짜 자바와 같고 남는 객체 수가 같다. 스레드가
   객체 90만 개를 만들고 버리는 동안 수집이 스스로 돌고 스레드의 지역 변수만 쥔 객체는
   살아남는다. 스레드 3000개를 차례로 만들고 끝낸다. 움직임 앱을 10분 돌려도 객체 수가
@@ -494,7 +563,8 @@ ARM 번역, .so 로딩, OpenGL ES, 구글 플레이 서비스, 게임 호환, �
   Esc(뒤로 가기)는 게임을 멈추고 메뉴를 보여 준다. "Help/About"은 두 번째 화면으로 열린다.
   Wine의 창에서 직접 눌러 확인했고, 릴리스 빌드로 CPU의 10~16%쯤을 쓴다.
   - "Preferences"는 그 뒤 설정 화면을 만들면서 열리게 됐다.
-  - 안 되는 것: 기울여서 조종하기(센서 없음), 메뉴 키의 옵션 메뉴, 배경 사진 고르기.
+  - 안 되는 것: 기울여서 조종하기(센서 없음), 배경 사진 고르기. (메뉴 키의 옵션 메뉴는
+    그 뒤에 됐다.)
 - 스레드 (`threads.rs`, `exec/`):
   - 운영체제의 스레드를 쓰지 않는다. 자바 스레드 하나는 "멈췄다 이어 갈 수 있는 실행"
     (`exec::Task`: 해석기의 호출 기록 묶음)이고, 런타임이 한 번에 하나씩 차례를 준다.
@@ -520,7 +590,7 @@ ARM 번역, .so 로딩, OpenGL ES, 구글 플레이 서비스, 게임 호환, �
     `removeCallbacks`·`removeMessages`, `View.post`, `Activity.runOnUiThread`). 다른
     스레드에서 맡겨도 메인 스레드의 차례에 돈다.
   - 아직 없는 것: 다른 스레드의 `Looper`(`Looper.prepare`·`loop`, `HandlerThread`),
-    `java.util.concurrent`(잠금, 스레드 풀, `Atomic*` 대부분), `AsyncTask`, `Timer`,
+    `java.util.concurrent`(잠금, 스레드 풀, `Atomic*` 대부분),
     데몬 스레드·우선순위의 실제 효과, `Thread.getStackTrace`, 여러 CPU 쓰기(스레드가
     많아도 한 번에 하나만 돈다).
 - 화면과 입력 (`android/screens.rs`):
@@ -539,8 +609,7 @@ ARM 번역, .so 로딩, OpenGL ES, 구글 플레이 서비스, 게임 호환, �
     키를 받을 뷰는 앱이 `requestFocus`한 뷰, 없으면 화면에 보이는 첫 focusable 뷰다.
   - 글자가 뷰의 너비를 넘으면 낱말 사이에서 줄을 바꾼다.
   - 아직 없는 것: 다른 앱 열기(웹 주소 등. 알림만 남긴다), 여러 손가락,
-    Tab·방향키로 초점 옮기기, XML의 `focusable` 속성,
-    옵션 메뉴(`Menu`), 센서(없다고 대답한다).
+    Tab·방향키로 초점 옮기기, 센서(없다고 대답한다).
 - 확인: `testapps/motion`과 `crates/meari-runtime/tests/motion.rs`(손으로 돌리는 시계로
   공의 자리와 글자를 확인), 진짜 자바와 비교하는 스레드 검사 7개(`testapps/corelib`),
   스레드의 오류·서로 기다림이 멈춤이 아니라 오류가 되는지 보는 테스트, 윈도우 CI의
@@ -564,7 +633,7 @@ ARM 번역, .so 로딩, OpenGL ES, 구글 플레이 서비스, 게임 호환, �
     내주고, `unlockCanvasAndPost`가 그 내용을 앞쪽으로 넘겨 화면에 보이게 한다. 바탕은 검정.
   - 앱의 뷰가 `onDraw`를 재정의했으면 그릴 때마다 투명한 그림을 주고 불러, 뷰의 바탕 위에
     올린다. `onSizeChanged`도 크기가 바뀔 때 부른다. `onMeasure` 재정의는 알림만 남긴다.
-  - 아직 없는 것: 그림 파일 읽기(`BitmapFactory`: PNG·JPEG), 그림을 늘일 때 부드럽게 하기,
+  - 아직 없는 것: JPEG 그림 읽기, 그림을 늘일 때 부드럽게 하기,
     `Matrix`·`Typeface`·`Shader`(그러데이션)·`PorterDuff` 나머지, `clipPath`, `drawArc`,
     `Path.arcTo`, 선 끝·꺾임 모양 고르기, `SurfaceHolder.setFixedSize`, `surfaceDestroyed`.
 - 화면 XML과 배치:
@@ -580,11 +649,12 @@ ARM 번역, .so 로딩, OpenGL ES, 구글 플레이 서비스, 게임 호환, �
   - 크기 단위는 화면 밀도를 보지 않는다: 1dp = 1sp = 1픽셀.
   - 테마: 매니페스트의 테마가 안드로이드의 밝은 테마를 물려받았는지만 본다. 어두우면
     창 바탕·글자·버튼 색이 바뀐다. 테마를 정하지 않은 앱은 밝은 바탕으로 둔다 (폰에서는
-    안드로이드 버전에 따라 다르다). 스타일의 항목들은 아직 쓰지 않는다.
+    안드로이드 버전에 따라 다르다). 테마에 적힌 스타일 항목들은 아직 쓰지 않는다 (화면
+    XML의 `style` 속성은 쓴다).
   - 받아 주기만 하고 하는 일이 없는 것은 `Runtime::notice`로 이름을 적어 둔다 (모르는 XML
     속성, 키보드 초점, 없는 시스템 서비스). `meari run`은 표준 오류에 알리고, 앱 창은
     기록에 적는다.
-  - 아직 없는 것: `<include>`·`<merge>`, GridLayout 등 다른 배치, 그림 바탕, `LayoutParams`를 코드로 바꾸기, `LayoutInflater`.
+  - 아직 없는 것: `<include>`·`<merge>`, GridLayout 등 다른 배치.
 - 자바로 쓴 안드로이드 부품 (`core/java/android`): `Bundle`, `Message`, `Handler`, `Looper`,
   `SystemClock`, `Intent`, `Uri`, `MotionEvent`, `KeyEvent`, `Window`, `SensorManager`, `SurfaceView`·`SurfaceHolder`, `android.graphics`의
   클래스들, `Display`·`WindowManager`·`DisplayMetrics`(화면 = 앱 창), `SharedPreferences`와
@@ -592,8 +662,9 @@ ARM 번역, .so 로딩, OpenGL ES, 구글 플레이 서비스, 게임 호환, �
   XML로 적고, 읽을 때는 자기가 쓴 모양만 알아듣는다. `core.dex`를 만들 때 android.jar가
   필요해졌다 (Rust로 구현한 클래스의 모양을 컴파일 때 읽는다. 결과물에는 들어가지 않는다).
 - 리소스에서 아직 없는 것: 언어·화면 밀도에 맞춰 고르기(지금은 조건 없는 기본값, 없으면
-  밀도가 가장 높은 것), 스타일·배열·복수형(묶음으로 읽기만 함), 크기(`getDimension`),
-  그림(`getDrawable`), 안드로이드 자체 리소스(`@android:...`, 번호가 `0x01`로 시작).
+  밀도가 가장 높은 것. 그림 파일만 화면 밀도를 본다), 복수형의 언어별 규칙(하나와 그
+  밖으로만 나눈다), 안드로이드 자체 리소스(`@android:...`, 번호가 `0x01`로 시작. 목록의
+  줄 모양 몇 가지만 비슷하게 만들어 준다), 테마 속성(`?attr/...`).
 - 확인: `testapps/label`(리소스 테스트 앱)과 `crates/meari-apk/tests/label_apk.rs`(깨진
   표에서 패닉하지 않는지 포함). F-Droid의 진짜 앱 8개의 리소스 표도 모두 읽힌다.
 

@@ -30,6 +30,7 @@ mod survey;
 mod threads;
 mod value;
 
+pub use android::parts::{Clipboard, MemoryClipboard};
 pub use android::screens::Touch;
 pub use app::{default_data_root, keys, App};
 pub use class::{Body, Class, ClassId, Element, Kind, Method, MethodId, NativeClass, NativeFn};

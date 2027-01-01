@@ -41,8 +41,8 @@ use windows_sys::Win32::UI::WindowsAndMessaging::{
     SetWindowLongPtrW, ShowWindow, TranslateMessage, CREATESTRUCTW, CS_HREDRAW, CS_VREDRAW,
     CW_USEDEFAULT, GWLP_USERDATA, IDC_ARROW, MB_ICONERROR, MB_OK, MSG, PM_REMOVE, QS_ALLINPUT,
     SW_SHOW, WHEEL_DELTA, WM_CHAR, WM_DESTROY, WM_ERASEBKGND, WM_KEYDOWN, WM_KEYUP, WM_LBUTTONDOWN,
-    WM_LBUTTONUP, WM_MOUSEMOVE, WM_MOUSEWHEEL, WM_NCCREATE, WM_PAINT, WM_QUIT, WNDCLASSW,
-    WS_OVERLAPPEDWINDOW,
+    WM_LBUTTONUP, WM_MOUSEMOVE, WM_MOUSEWHEEL, WM_NCCREATE, WM_PAINT, WM_QUIT, WM_RBUTTONUP,
+    WNDCLASSW, WS_OVERLAPPEDWINDOW,
 };
 
 /// 한글이 들어 있는 윈도우 기본 글꼴. 없으면 윈도우가 다른 글꼴로 대신한다.
@@ -158,7 +158,9 @@ impl Window {
     }
 
     /// [`Window::open`]과 같지만, 창에서 일어난 일을 `journal`에 적는다.
-    pub fn open_with(app: App, size: (i32, i32), journal: Journal) -> Result<Window, String> {
+    pub fn open_with(mut app: App, size: (i32, i32), journal: Journal) -> Result<Window, String> {
+        // 앱의 클립보드는 윈도우의 클립보드다.
+        app.set_clipboard(Box::new(crate::clipboard::WindowsClipboard));
         let title = wide(app.title());
         let state = Box::new(RefCell::new(State {
             app,
@@ -610,6 +612,20 @@ unsafe extern "system" fn window_proc(
                         None => failed = true,
                     }
                 }
+            }
+            if failed {
+                DestroyWindow(hwnd);
+            }
+            0
+        }
+        // 마우스 오른쪽 단추는 폰에서 길게 누르는 것이다.
+        WM_RBUTTONUP => {
+            let (x, y) = (lparam as i16 as i32, (lparam >> 16) as i16 as i32);
+            let mut failed = false;
+            if let Ok(mut state) = state.try_borrow_mut() {
+                let state = &mut *state;
+                let result = state.app.long_click(x, y);
+                failed = after_input(hwnd, state, result).is_none();
             }
             if failed {
                 DestroyWindow(hwnd);

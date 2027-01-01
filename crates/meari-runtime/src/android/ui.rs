@@ -748,7 +748,7 @@ fn measure_relative(
 }
 
 /// [`measure_relative`]의 한 바퀴. `loose`가 참인 방향(가로, 세로)에서는 부모의 크기에
-/// 기대는 규칙(가운데, 부모의 끝)을 보지 않는다.
+/// 기대는 규칙 가운데 "가운데에 두기"를 보지 않는다.
 fn relative_pass(
     runtime: &mut Runtime,
     canvas: &mut dyn Canvas,
@@ -785,12 +785,12 @@ fn relative_pass(
     let mut ids = Vec::with_capacity(children.len());
     for &child in children {
         let mut layout = layout_of(runtime, child, GroupKind::Relative)?;
+        // 부모의 끝에 붙는 자식은 폰에서처럼 쓸 수 있는 자리의 끝에 붙는다 (그래서 부모가
+        // 그만큼 커진다). 가운데에 두는 것만 부모의 크기가 정해진 뒤로 미룬다.
         if loose.0 {
-            layout.rules[RULE_PARENT_RIGHT] = 0;
             layout.rules[RULE_CENTER_HORIZONTAL] = 0;
         }
         if loose.1 {
-            layout.rules[RULE_PARENT_BOTTOM] = 0;
             layout.rules[RULE_CENTER_VERTICAL] = 0;
         }
         layouts.push(layout);
@@ -1295,6 +1295,24 @@ pub fn click(runtime: &mut Runtime, root: ObjRef, x: i32, y: i32) -> Result<bool
             runtime.call_virtual(context, &key, &[Value::from(object)])?;
             return Ok(true);
         }
+    }
+    Ok(false)
+}
+
+/// `(x, y)`를 길게 눌렀다. 그 자리의 뷰들을 차례로 보며 길게 누름 처리기가 있는 첫 뷰의
+/// `onLongClick`을 부른다. 그 처리기가 처리했다고 하면 `true` (그러면 클릭은 없다).
+pub fn long_click(runtime: &mut Runtime, root: ObjRef, x: i32, y: i32) -> Result<bool> {
+    for object in views_at(runtime, root, x, y)? {
+        let data = view(runtime, object)?;
+        let Some(listener) = data.on_long_click else {
+            continue;
+        };
+        if !data.enabled {
+            return Ok(false);
+        }
+        let key = "onLongClick(Landroid/view/View;)Z";
+        let handled = runtime.call_virtual(listener, key, &[Value::from(object)])?;
+        return Ok(matches!(handled, Some(Value::Int(1))));
     }
     Ok(false)
 }

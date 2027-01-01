@@ -45,6 +45,8 @@ target\release\meari register
 
 ![테스트 앱: 입력창에 글자를 치고 적는다](docs/screenshots/memo.png)
 
+![테스트 앱: 목록, 켜고 끄는 단추, 막대, 그림, 도형 바탕](docs/screenshots/widgets.png)
+
 ```
 cargo run -- run tests/fixtures/motion.apk                          # 창을 띄워 실행 (윈도우)
 cargo run -- run tests/fixtures/motion.apk --headless --wait 5000   # 5초 흐른 뒤의 화면을 글로 출력
@@ -58,7 +60,10 @@ cargo run -- run tests/fixtures/motion.apk --headless --wait 5000   # 5초 흐�
 첫 목표였던 Dodge는 메뉴에서 게임을 시작해 마우스나 방향키로 공을 움직이며 판을 넘길 수
 있고, 설정 화면도 열립니다. 두 번째로 된 앱은
 [Simple Chess Clock](https://f-droid.org/packages/com.chessclock.android/)입니다 (시계, 대화
-상자, 설정 화면이 되고, 단추 그림과 벨소리는 아직 없습니다). 두 앱 모두 GPL이라 이 저장소에
+상자, 설정 화면이 되고, 벨소리는 아직 없습니다). 그 뒤로 계산기
+[Expression Evaluator](https://f-droid.org/packages/dudeofx.eval/), 말판 놀이
+[Patolli](https://f-droid.org/packages/ru.henridellal.patolli/), 메모장
+[Page](https://f-droid.org/packages/com.page.bizzle/)도 됩니다. 남의 앱은 이 저장소에
 들어 있지 않습니다.
 직접 받아서 `meari run dodge.apk`로 실행합니다.
 

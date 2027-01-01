@@ -184,6 +184,12 @@ impl App {
         })
     }
 
+    /// 앱의 클립보드를 이 컴퓨터의 것과 잇는다 (창을 가진 쪽이 부른다). 잇지 않으면 이
+    /// 앱 안에서만 기억한다.
+    pub fn set_clipboard(&mut self, clipboard: Box<dyn crate::android::parts::Clipboard>) {
+        self.runtime.set_clipboard(clipboard);
+    }
+
     /// 창 제목으로 쓸 앱 이름.
     pub fn title(&self) -> &str {
         &self.title
@@ -244,6 +250,14 @@ impl App {
     /// 입력창이면 커서 자리에 들어가고 `true`. 지우기·방향키·Enter는 [`App::key`]로 보낸다.
     pub fn text(&mut self, typed: &str) -> Result<bool> {
         screens::text(&mut self.runtime, typed)
+    }
+
+    /// `(x, y)`를 길게 누른 것을 앱에 전한다 (창에서는 마우스 오른쪽 단추). 앱이 처리했으면
+    /// `true`.
+    pub fn long_click(&mut self, x: i32, y: i32) -> Result<bool> {
+        let handled = screens::long_click(&mut self.runtime, x, y);
+        self.runtime.collect_garbage_if_due();
+        handled
     }
 
     /// 키를 누르거나(`down`) 뗀 것을 앱에 전한다. `code`는 안드로이드의 키 번호

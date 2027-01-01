@@ -11,6 +11,8 @@ use crate::{ErrorKind, Native, NativeClass, ObjRef, Result, Runtime, Value};
 const MOTION_EVENT: &str = "Landroid/view/MotionEvent;";
 const KEY_EVENT: &str = "Landroid/view/KeyEvent;";
 
+/// 이보다 오래 누르고 있으면 길게 누른 것이다 (밀리초).
+const LONG_PRESS_MILLIS: i64 = 500;
 /// `KeyEvent.KEYCODE_BACK`.
 pub const KEYCODE_BACK: i32 = 4;
 const KEYCODE_MENU: i32 = 82;
@@ -625,11 +627,32 @@ pub(crate) fn touch(runtime: &mut Runtime, action: Touch, x: i32, y: i32) -> Res
                     }
                 }
                 (None, _) if action == Touch::Up => {
-                    super::edit::tap(runtime, root, x, y)? || ui::click(runtime, root, x, y)?
+                    // 오래 누르고 있다가 뗐으면 길게 누른 것이다. 받는 뷰가 없으면 클릭이다.
+                    let held = now_millis(runtime) - press.down_time >= LONG_PRESS_MILLIS;
+                    (held && ui::long_click(runtime, root, x, y)?)
+                        || super::edit::tap(runtime, root, x, y)?
+                        || ui::click(runtime, root, x, y)?
                 }
                 (None, _) => false,
             }
         }
+    };
+    settle(runtime)?;
+    Ok(handled)
+}
+
+/// `(x, y)`를 길게 눌렀다 (창에서는 마우스 오른쪽 단추). 앱이 처리했으면 `true`.
+pub(crate) fn long_click(runtime: &mut Runtime, x: i32, y: i32) -> Result<bool> {
+    let Some(current) = top(runtime) else {
+        return Ok(false);
+    };
+    let root = match top_dialog(runtime) {
+        Some(window) => Some(window.view),
+        None => activity(runtime, current)?.content,
+    };
+    let handled = match root {
+        Some(root) => ui::long_click(runtime, root, x, y)?,
+        None => false,
     };
     settle(runtime)?;
     Ok(handled)
@@ -675,6 +698,9 @@ pub(crate) fn text(runtime: &mut Runtime, typed: &str) -> Result<bool> {
         return Ok(false);
     };
     let handled = match ui::key_target(runtime, root, runtime.focused_view())? {
+        // 윈도우는 Ctrl+C와 Ctrl+V를 제어 문자(3, 22)로 알려 준다.
+        Some(target) if typed == "\u{3}" => super::edit::copy(runtime, target)?,
+        Some(target) if typed == "\u{16}" => super::edit::paste(runtime, target)?,
         Some(target) => super::edit::type_text(runtime, target, typed)?,
         None => false,
     };

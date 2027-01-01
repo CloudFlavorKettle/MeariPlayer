@@ -7,6 +7,8 @@
 
 #[cfg(windows)]
 pub mod assoc;
+#[cfg(windows)]
+pub mod clipboard;
 pub mod input;
 pub mod journal;
 pub mod manager;

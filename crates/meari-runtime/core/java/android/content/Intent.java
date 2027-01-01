@@ -19,7 +19,16 @@ public class Intent {
     public static final String ACTION_PICK = "android.intent.action.PICK";
     public static final String CATEGORY_LAUNCHER = "android.intent.category.LAUNCHER";
     public static final String EXTRA_TEXT = "android.intent.extra.TEXT";
+    public static final String EXTRA_SUBJECT = "android.intent.extra.SUBJECT";
     public static final int FLAG_ACTIVITY_NEW_TASK = 0x10000000;
+
+    /**
+     * 어느 앱으로 열지 고르게 하는 화면을 거치는 Intent. 메아리에는 다른 앱이 없어서
+     * 원래의 Intent를 그대로 돌려준다 (열려고 하면 알림만 남는다).
+     */
+    public static Intent createChooser(Intent target, CharSequence title) {
+        return target;
+    }
     public static final int FLAG_ACTIVITY_CLEAR_TOP = 0x04000000;
 
     private String action;

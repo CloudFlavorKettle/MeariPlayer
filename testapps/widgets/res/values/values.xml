@@ -1,0 +1,28 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="app_name">부품들</string>
+    <string name="ready">준비</string>
+    <string name="count">%1$d개 가운데 %2$s</string>
+    <color name="badge">#3F51B5</color>
+    <color name="badge_edge">#1A237E</color>
+    <dimen name="row_pad">6dp</dimen>
+    <string-array name="colors">
+        <item>빨강</item>
+        <item>초록</item>
+        <item>파랑</item>
+    </string-array>
+    <integer-array name="steps">
+        <item>1</item>
+        <item>5</item>
+        <item>10</item>
+    </integer-array>
+    <style name="Big">
+        <item name="android:textSize">20sp</item>
+        <item name="android:textColor">#FFFFFF</item>
+        <item name="android:layout_width">match_parent</item>
+        <item name="android:layout_height">wrap_content</item>
+    </style>
+    <style name="Big.Badge">
+        <item name="android:background">@drawable/round</item>
+    </style>
+</resources>

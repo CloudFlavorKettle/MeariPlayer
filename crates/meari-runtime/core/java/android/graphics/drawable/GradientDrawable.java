@@ -80,11 +80,16 @@ public class GradientDrawable extends Drawable {
         invalidateSelf();
     }
 
-    /** 모서리마다 다른 둥글기는 없다: 첫 값을 모두에 쓴다. */
+    /** 모서리마다 다른 둥글기: 왼쪽 위, 오른쪽 위, 오른쪽 아래, 왼쪽 아래의 (가로, 세로). */
     public void setCornerRadii(float[] radii) {
-        radius = radii == null || radii.length == 0 ? 0 : radii[0];
+        this.radii = radii != null && radii.length >= 8 ? radii.clone() : null;
+        if (this.radii == null) {
+            radius = radii == null || radii.length == 0 ? 0 : radii[0];
+        }
         invalidateSelf();
     }
+
+    private float[] radii;
 
     public void setStroke(int width, int color) {
         strokeWidth = width;
@@ -130,7 +135,37 @@ public class GradientDrawable extends Drawable {
         return height;
     }
 
+    /** 모서리마다 둥글기가 다른 네모. 둥글기는 변의 절반을 넘지 않게 줄인다. */
+    private android.graphics.Path corners(RectF area) {
+        final float k = 0.5523f;
+        float[] r = new float[8];
+        for (int i = 0; i < 8; i++) {
+            float limit = (i % 2 == 0 ? area.width() : area.height()) / 2;
+            r[i] = Math.max(0, Math.min(radii[i], limit));
+        }
+        android.graphics.Path path = new android.graphics.Path();
+        path.moveTo(area.left + r[0], area.top);
+        path.lineTo(area.right - r[2], area.top);
+        path.cubicTo(area.right - r[2] + r[2] * k, area.top, area.right,
+                area.top + r[3] - r[3] * k, area.right, area.top + r[3]);
+        path.lineTo(area.right, area.bottom - r[5]);
+        path.cubicTo(area.right, area.bottom - r[5] + r[5] * k,
+                area.right - r[4] + r[4] * k, area.bottom, area.right - r[4], area.bottom);
+        path.lineTo(area.left + r[6], area.bottom);
+        path.cubicTo(area.left + r[6] - r[6] * k, area.bottom, area.left,
+                area.bottom - r[7] + r[7] * k, area.left, area.bottom - r[7]);
+        path.lineTo(area.left, area.top + r[1]);
+        path.cubicTo(area.left, area.top + r[1] - r[1] * k, area.left + r[0] - r[0] * k,
+                area.top, area.left + r[0], area.top);
+        path.close();
+        return path;
+    }
+
     private void shape(Canvas canvas, RectF area, Paint paint) {
+        if (shape != OVAL && radii != null) {
+            canvas.drawPath(corners(area), paint);
+            return;
+        }
         if (shape == OVAL) {
             canvas.drawOval(area, paint);
         } else if (radius > 0) {
