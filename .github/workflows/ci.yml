@@ -78,5 +78,6 @@ jobs:
             tests/fixtures/ledger.apk
             tests/fixtures/pages.apk
             tests/fixtures/web.apk
+            tests/fixtures/camera.apk
             LICENSE
             third_party/aosp-libcore/NOTICE

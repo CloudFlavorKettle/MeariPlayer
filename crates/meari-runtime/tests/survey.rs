@@ -26,21 +26,18 @@ fn apps_that_run_have_nothing_missing() {
     }
 }
 
-/// 웹 앱은 웹 페이지를 보여 주는 뷰(WebView)를 쓴다. 메아리에 없으므로 그것만 나와야 한다.
+/// 카메라 앱은 카메라를 쓴다. 메아리에 없으므로 그것만 나와야 한다.
 #[test]
 fn the_missing_class_is_named_with_what_the_app_uses_from_it() {
-    let survey = App::survey(fixture("web.apk")).unwrap();
+    let survey = App::survey(fixture("camera.apk")).unwrap();
     assert!(!survey.is_complete());
     let classes: Vec<&str> = survey.missing_classes.keys().map(String::as_str).collect();
-    assert_eq!(classes, ["android.webkit.WebView"]);
-    let uses: Vec<&str> = survey.missing_classes["android.webkit.WebView"]
+    assert_eq!(classes, ["android.hardware.Camera"]);
+    let uses: Vec<&str> = survey.missing_classes["android.hardware.Camera"]
         .iter()
         .map(String::as_str)
         .collect();
-    assert_eq!(
-        uses,
-        ["<init>(Context)", "loadData(String, String, String)"]
-    );
+    assert_eq!(uses, ["open()", "startPreview()"]);
     assert!(survey.missing_members.is_empty(), "{survey:#?}");
     assert!(survey.missing_views.is_empty());
     assert!(survey.native_libraries.is_empty());

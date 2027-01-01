@@ -64,10 +64,10 @@ fn apps_can_be_added_started_and_stopped() {
     // 앱이 아닌 파일은 거절한다.
     assert!(window.add(Path::new(file!())).is_err());
     window.add(&fixture("hello.apk")).unwrap();
-    window.add(&fixture("web.apk")).unwrap();
+    window.add(&fixture("camera.apk")).unwrap();
     let texts = window.scene().texts().join("\n");
     assert!(
-        texts.contains("Hello Meari") && texts.contains("Meari Web"),
+        texts.contains("Hello Meari") && texts.contains("Meari Camera"),
         "{texts}"
     );
 
@@ -95,14 +95,14 @@ fn apps_can_be_added_started_and_stopped() {
     assert!(scene.texts().contains(&"아직 대답 못 하는 기능 1개"));
     press(&window, Action::Open(Panel::Missing));
     let texts = window.scene().texts().join("\n");
-    assert!(texts.contains("WebView"), "{texts}");
-    assert!(texts.contains("android.webkit.WebView"), "{texts}");
+    assert!(texts.contains("Camera"), "{texts}");
+    assert!(texts.contains("android.hardware.Camera"), "{texts}");
 
     // 작은 창에서는 까닭을 말로 보여 준다. 다시 크게 할 수 있다.
     press(&window, Action::ClosePanel);
     press(&window, Action::Small);
     let texts = window.scene().texts().join(" ");
-    assert!(texts.contains("WebView 기능이 없어서"), "{texts}");
+    assert!(texts.contains("Camera 기능이 없어서"), "{texts}");
     press(&window, Action::Large);
     assert!(window.scene().texts().contains(&"메아리 플레이어"));
 
@@ -113,12 +113,12 @@ fn apps_can_be_added_started_and_stopped() {
     press(&window, Action::Remove);
     let texts = window.scene().texts().join("\n");
     assert!(
-        !texts.contains("Meari Web") && texts.contains("Hello Meari"),
+        !texts.contains("Meari Camera") && texts.contains("Hello Meari"),
         "{texts}"
     );
     let saved = std::fs::read_to_string(root.join(".meari").join("library.txt")).unwrap();
     assert!(
-        saved.contains("size\t1") && !saved.contains("web.apk"),
+        saved.contains("size\t1") && !saved.contains("camera.apk"),
         "{saved}"
     );
 

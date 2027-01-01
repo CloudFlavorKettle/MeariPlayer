@@ -343,16 +343,19 @@ fn check_lists_what_is_missing() {
     assert!(output.contains("가운데 0개가 메아리에 없음"), "{output}");
     assert!(output.contains("빠진 것이 없습니다."), "{output}");
 
-    // 웹 앱은 웹 페이지를 보여 주는 뷰(WebView)가 없어서 켜지지 않는다.
-    let web = concat!(env!("CARGO_MANIFEST_DIR"), "/../../tests/fixtures/web.apk");
+    // 카메라 앱은 메아리에 카메라가 없어서 켜지지 않는다.
+    let web = concat!(
+        env!("CARGO_MANIFEST_DIR"),
+        "/../../tests/fixtures/camera.apk"
+    );
     let output = stdout(&["check", web]);
     assert!(
-        output.contains("android.webkit.WebView  (쓰는 메서드·필드 2개)"),
+        output.contains("android.hardware.Camera  (쓰는 메서드·필드 2개)"),
         "{output}"
     );
     assert!(!output.contains("빠진 것이 없습니다."), "{output}");
     let output = stdout(&["check", web, "--all"]);
-    assert!(output.contains("    <init>(Context)"), "{output}");
+    assert!(output.contains("    startPreview()"), "{output}");
 }
 
 #[test]

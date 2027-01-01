@@ -9,6 +9,7 @@
 pub(crate) mod db;
 pub(crate) mod edit;
 pub mod graphics;
+mod html;
 pub mod inflate;
 pub mod parts;
 pub mod screens;

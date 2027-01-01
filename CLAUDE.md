@@ -100,6 +100,7 @@ crates/
                        Context·Resources·Activity의 나머지 메서드
       sound.rs         자바로 쓴 소리 부품이 런타임의 믹서에 묻는 창구
       db.rs            자바로 쓴 데이터베이스 부품이 SQLite에 묻는 창구
+      html.rs          웹 화면(WebView)을 위해 HTML을 문단들로 풀기
       graphics.rs      앱이 직접 그리는 길: Canvas·Bitmap·Path의 Rust 구현, SurfaceView의
                        그릴 곳, onDraw 부르기
       ui.rs            뷰 트리의 측정·배치, 그리기, 눌린 뷰·키 받을 뷰 찾기
@@ -135,7 +136,9 @@ crates/
 testapps/hello/    테스트 앱 자바 소스와 build.sh
 testapps/counter/  파일 저장 테스트 앱 (누른 횟수를 저장해 두고 다시 켜면 이어서 센다)
 testapps/memo/     글자 입력 테스트 앱 (한 줄·숫자·여러 줄 입력창, 글자 수 세기, Enter로 적기)
-testapps/web/      "켜지지 않는 앱"의 본보기 (메아리에 없는 WebView를 쓴다. 관리 창과
+testapps/web/      웹 화면 테스트 앱 (앱 안의 문서를 WebView로 보여 주고, 링크로 오가고,
+                   앱만의 주소를 가로챈다. assets의 문서와 그림은 직접 만든 것)
+testapps/camera/   "켜지지 않는 앱"의 본보기 (메아리에 없는 카메라를 쓴다. 관리 창과
                    `meari check`가 그 까닭을 보여 주는지 확인하는 데 쓴다)
 testapps/label/    리소스 테스트 앱 (앱 이름·글자·색을 리소스 번호로 꺼낸다)
 testapps/menu/     화면 XML 테스트 앱 (화면을 res/layout/main.xml로 만들고, 설정 저장소를 쓴다)
@@ -157,7 +160,7 @@ testapps/interp/   해석기 검사용 자바 프로그램(Cases.java)과 build.
 testapps/corelib/  자바 기본 부품 검사용 자바 프로그램(Cases.java)과 build.sh
 third_party/aosp-libcore/  AOSP 6.0.1에서 가져온 자바 소스(src/, 원본 그대로), NOTICE,
                    add.sh(파일 가져오기), build.sh(core.dex 만들기), README.md
-tests/fixtures/    빌드된 hello.apk, counter.apk, memo.apk, label.apk, menu.apk, draw.apk, motion.apk, settings.apk, widgets.apk, sound.apk, stack.apk, ledger.apk, pages.apk, web.apk, interp*.dex, corelib.dex, *.expected.txt (커밋됨)
+tests/fixtures/    빌드된 hello.apk, counter.apk, memo.apk, label.apk, menu.apk, draw.apk, motion.apk, settings.apk, widgets.apk, sound.apk, stack.apk, ledger.apk, pages.apk, web.apk, camera.apk, interp*.dex, corelib.dex, *.expected.txt (커밋됨)
 docs/THIRD-PARTY.md  외부 코드·도구 라이선스 기록
 ```
 
@@ -170,7 +173,7 @@ cargo run -- manifest tests/fixtures/hello.apk
 cargo run -- resources tests/fixtures/label.apk    # 리소스(글자·색·파일) 목록
 cargo run -- xml tests/fixtures/menu.apk res/layout/main.xml   # 화면 XML을 글로
 cargo run -- dex tests/fixtures/hello.apk --code   # 명령어까지
-cargo run -- check tests/fixtures/web.apk          # 앱이 쓰는 기능 가운데 메아리에 없는 것 (--all: 자세히)
+cargo run -- check tests/fixtures/camera.apk       # 앱이 쓰는 기능 가운데 메아리에 없는 것 (--all: 자세히)
 cargo run -- run tests/fixtures/hello.apk                  # 창을 띄운다 (윈도우)
 cargo run -- run tests/fixtures/hello.apk --click 200,45   # 클릭하고 화면 내용을 글로 출력한 뒤 끝냄
 cargo run -- run tests/fixtures/hello.apk --headless       # 창 없이 화면 내용만 출력
@@ -421,6 +424,49 @@ ARM 번역, .so 로딩, OpenGL ES, 구글 플레이 서비스, 게임 호환, �
   `java.util.concurrent`·`java.nio`(3), 창 가장자리 알림(`OnApplyWindowInsetsListener`, 3).
   다음에 넓힌다면 `org.json`·날짜·`ViewTreeObserver`·`GridView`가 값이 싸고, WebView·
   데이터베이스·`Fragment`는 큰 일이다.
+- 그 뒤 데이터베이스·화면 조각·웹 화면(글 위주)을 만들고 나서 다시 조사한 결과 (없는 클래스 /
+  쓰는 클래스): Noir Gym 1/10 (켜지기는 하지만 화면 전체가 스크립트로 된 웹 페이지라 내용이
+  나오지 않는다), Scribe4 6/76, Signboard 10/62, Ethic Notes 11/75, Geological Time Scale 12/63,
+  Box Breathing 15/76, Minos 24/97, Cat Hunt 29/126. 이제 여럿이 함께 찾는 것은 날짜·숫자
+  서식(`java.text`), `org.json`, `ViewTreeObserver`, 진동, `java.util.concurrent`·`java.nio`다.
+
+### 웹 화면 (글 위주의 문서만; 완료)
+- `android.webkit.WebView`는 브라우저가 아니다. 메아리에는 웹 엔진이 없어서, 이것은 글 위주의
+  문서(도움말, 라이선스, "About" 같은 것)를 읽는 뷰다: 런타임(`android/html.rs`)이 HTML을
+  문단들로 풀고, 자바 쪽(`core/java/android/webkit/WebView.java`)이 문단마다 글자 뷰를 만들어
+  세로로 쌓고 밀어 본다. 요즘 앱에 흔한 "화면 전체가 웹 페이지인 앱"은 이것으로 되지 않는다.
+- 되는 것:
+  - 글의 구조: 제목(`h1`~`h6`, 크기가 다르다), 문단, 줄 바꿈, 목록(점·번호, 겹친 것은 들여
+    씀), 인용(들여 씀), 그대로 둔 글(`pre`), 가로줄, 가운데 맞춤, 글자색(`font color`,
+    `style="color"`), 문서의 바탕색·글자색(`body`), 글자 참조(`&amp;`, `&#65;` 등), 문서 제목.
+  - 그림: 앱 안의 PNG(`file:///android_asset/…`)와 문서에 박힌 PNG(`data:`). 읽지 못하는
+    그림은 대신 적어 둔 글(`alt`)로 보여 준다.
+  - 링크: 문단을 누르면 그 안의 링크로 간다 (여럿이면 어느 것인지 대화 상자로 묻는다).
+    문단 전체가 링크 하나이면 파란 글자다. 상대 주소를 푼다.
+  - 여는 길: 앱 안의 문서(`loadUrl("file:///android_asset/…")`), 앱이 준 글(`loadData`,
+    `loadDataWithBaseURL`; base64 포함), `data:` 주소, 꾸밈없는 글(`text/plain`, `.txt`).
+  - 지나온 문서: `canGoBack`·`goBack`·`goForward`·`reload`·`clearHistory`.
+  - 앱이 듣는 것: `WebViewClient`의 `shouldOverrideUrlLoading`(앱만의 주소 가로채기)·
+    `onPageStarted`·`onPageFinished`·`onReceivedError`, `WebChromeClient`의 `onReceivedTitle`·
+    `onProgressChanged`. 폰에서처럼 부른 쪽이 돌아간 뒤에 온다.
+  - `WebSettings`: 글자 크기(`setTextZoom`, `setDefaultFontSize`)만 쓰고 나머지는 기억만 한다.
+- 안 되는 것 (알림을 남기거나 그냥 무시한다):
+  - 스크립트 전부: `<script>`는 건너뛰고, `setJavaScriptEnabled`·`addJavascriptInterface`·
+    `evaluateJavascript`·`loadUrl("javascript:…")`은 알림만 남긴다.
+  - 스타일시트(`<style>`, `class`), 글꼴·굵기·기울임, 표의 칸 맞추기(칸은 한 줄에 띄어 쓴다),
+    입력 양식, 문서 안의 자리로 가기(`#이름`), 확대·축소.
+  - 인터넷 주소: 메아리는 인터넷에 나가지 않는다. 열라고 하면 "열 수 없습니다" 문서를 보여
+    주고 `onReceivedError`를 부른다. 링크로 누른 바깥 주소는 앱이 듣는 것(`WebViewClient`)을
+    달지 않았으면 폰에서처럼 다른 앱을 여는 일이 된다 (알림만 남긴다).
+  - 쿠키(`CookieManager`는 비어 있다고 답한다), 내려받기, `shouldInterceptRequest`.
+- 깨진 HTML, 잘린 HTML에서 멈추지 않는다: 모르는 것은 넘어가고 닫히지 않은 것은 끝에서
+  닫힌 셈 친다.
+- 확인: `html.rs`의 단위 테스트(문서 풀기, 목록·링크·그림, 글자 참조와 색, 글자마다 자른
+  HTML과 이상한 조각들에서 패닉하지 않는지), `testapps/web`과
+  `crates/meari-runtime/tests/web.rs`(6개: 문단의 순서·색·그림과 스크립트가 안 보이는지, 링크로
+  오가기와 돌아가기, 앱이 가로채는 주소, 없는 문서·인터넷 주소의 오류 문서, 앱이 준 글과
+  글자 크기, 수집 뒤). 캡처는 `docs/screenshots/web.png`.
+- 이 일로 "켜지지 않는 앱"의 본보기는 카메라를 쓰는 `testapps/camera`로 바꿨다.
 
 ### 화면 조각 (완료)
 - `android.app`의 `Fragment`·`FragmentManager`·`FragmentTransaction`·`DialogFragment`·

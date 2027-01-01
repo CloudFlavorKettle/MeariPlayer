@@ -24,7 +24,8 @@ javac -encoding UTF-8 --release 8 -Xlint:-options -cp "$android_jar" -d "$work/c
 java -cp "$R8_JAR" com.android.tools.r8.D8 --min-api 21 --lib "$android_jar" \
     --output "$work/dex" $(find "$work/classes" -name '*.class')
 
-aapt package -f -M "$here/AndroidManifest.xml" -I "$android_jar" -F "$work/web.apk"
+aapt package -f -M "$here/AndroidManifest.xml" -A "$here/assets" -I "$android_jar" \
+    -F "$work/web.apk"
 (cd "$work/dex" && zip -q -X "$work/web.apk" classes.dex)
 
 mkdir -p "$(dirname "$out")"

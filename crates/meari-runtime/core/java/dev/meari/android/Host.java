@@ -31,6 +31,12 @@ public final class Host {
     /** 이름(점으로 나눈 것)으로 클래스를 찾아 인자 없는 생성자로 만든다. */
     public static native Object newInstance(String className);
 
+    /**
+     * HTML(plain이면 꾸밈없는 글)을 덩어리들로 푼다. 돌려주는 것: 제목, 바탕색, 글자색, 그리고
+     * 덩어리마다 글 일곱 개 (종류, 글, 링크들, 덧붙임, 들여쓰기, 가운데 여부, 색).
+     */
+    public static native String[] parseHtml(String html, boolean plain);
+
     public static native int windowWidth();
 
     public static native int windowHeight();

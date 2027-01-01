@@ -1489,6 +1489,7 @@ pub(crate) fn register_host(runtime: &mut Runtime) {
     register_app_info(runtime);
     super::sound::register(runtime);
     super::db::register(runtime);
+    super::html::register(runtime);
     runtime.register_intrinsic(
         HOST,
         "attrResource",
