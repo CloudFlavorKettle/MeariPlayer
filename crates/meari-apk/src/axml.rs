@@ -13,7 +13,7 @@ use crate::{Error, Result};
 /// `android:` 속성의 네임스페이스 URI.
 pub const ANDROID_NS: &str = "http://schemas.android.com/apk/res/android";
 
-const CHUNK_STRING_POOL: u16 = 0x0001;
+pub(crate) const CHUNK_STRING_POOL: u16 = 0x0001;
 const CHUNK_XML: u16 = 0x0003;
 const CHUNK_XML_START_NAMESPACE: u16 = 0x0100;
 const CHUNK_XML_END_NAMESPACE: u16 = 0x0101;
@@ -191,14 +191,14 @@ fn err(msg: impl Into<String>) -> Error {
 }
 
 /// 모든 청크에 공통인 8바이트 헤더.
-struct Chunk {
-    kind: u16,
-    header_size: usize,
-    size: usize,
+pub(crate) struct Chunk {
+    pub(crate) kind: u16,
+    pub(crate) header_size: usize,
+    pub(crate) size: usize,
 }
 
 impl Chunk {
-    fn read(data: &[u8], offset: usize) -> Result<Chunk> {
+    pub(crate) fn read(data: &[u8], offset: usize) -> Result<Chunk> {
         let kind = read_u16(data, offset)?;
         let header_size = read_u16(data, offset + 2)? as usize;
         let size = read_u32(data, offset + 4)? as usize;
@@ -215,13 +215,13 @@ impl Chunk {
     }
 }
 
-fn read_u8(data: &[u8], offset: usize) -> Result<u8> {
+pub(crate) fn read_u8(data: &[u8], offset: usize) -> Result<u8> {
     data.get(offset)
         .copied()
         .ok_or_else(|| err(format!("데이터가 중간에 끊겼습니다 (오프셋 {offset:#x})")))
 }
 
-fn read_u16(data: &[u8], offset: usize) -> Result<u16> {
+pub(crate) fn read_u16(data: &[u8], offset: usize) -> Result<u16> {
     offset
         .checked_add(2)
         .and_then(|end| data.get(offset..end))
@@ -229,7 +229,7 @@ fn read_u16(data: &[u8], offset: usize) -> Result<u16> {
         .ok_or_else(|| err(format!("데이터가 중간에 끊겼습니다 (오프셋 {offset:#x})")))
 }
 
-fn read_u32(data: &[u8], offset: usize) -> Result<u32> {
+pub(crate) fn read_u32(data: &[u8], offset: usize) -> Result<u32> {
     offset
         .checked_add(4)
         .and_then(|end| data.get(offset..end))
@@ -238,7 +238,7 @@ fn read_u32(data: &[u8], offset: usize) -> Result<u32> {
 }
 
 /// 문자열 풀 청크를 통째로 디코드한다. `chunk`는 청크 헤더부터 시작한다.
-fn parse_string_pool(chunk: &[u8]) -> Result<Vec<String>> {
+pub(crate) fn parse_string_pool(chunk: &[u8]) -> Result<Vec<String>> {
     let header_size = read_u16(chunk, 2)? as usize;
     let string_count = read_u32(chunk, 8)? as usize;
     let flags = read_u32(chunk, 16)?;

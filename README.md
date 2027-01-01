@@ -38,6 +38,10 @@ target\release\meari register
 실행되지 않습니다. 없는 기능을 만나면 그 이름을
 알려 주며 멈춥니다. 목표와 진행 상황은 [CLAUDE.md](CLAUDE.md)에 있습니다.
 
+지금 목표는 진짜 앱 하나를 고치지 않고 실행하는 것입니다: F-Droid의 오픈소스 게임
+[Dodge](https://f-droid.org/packages/com.dozingcatsoftware.dodge/). 첫 관문인 리소스 읽기
+(앱 이름·글자·색)는 됐고, XML 화면, 직접 그리기, 스레드가 남았습니다.
+
 ## 라이선스
 
 [Apache License 2.0](LICENSE). 외부 코드와 도구는 [docs/THIRD-PARTY.md](docs/THIRD-PARTY.md)에 기록합니다.

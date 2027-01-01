@@ -10,7 +10,6 @@
 use std::fs;
 use std::path::{Path, PathBuf};
 
-use meari_apk::axml::Value;
 use meari_apk::Apk;
 
 use crate::journal::META_DIR;
@@ -109,8 +108,8 @@ impl Library {
             .file_name()
             .map(|name| name.to_string_lossy().into_owned())
             .unwrap_or_default();
-        let manifest = Apk::open(path)
-            .and_then(|mut apk| apk.manifest())
+        let (manifest, resources) = Apk::open(path)
+            .and_then(|mut apk| Ok((apk.manifest()?, apk.resources()?)))
             .map_err(|e| format!("{file_name}을(를) 읽지 못했습니다.\n\n{e}"))?;
         // 상대 경로로 적어 두면 다른 곳에서 실행했을 때 찾지 못한다.
         let path = fs::canonicalize(path).unwrap_or_else(|_| path.to_path_buf());
@@ -120,10 +119,9 @@ impl Library {
                 .map(str::to_string)
                 .unwrap_or_else(|| path.to_string_lossy().into_owned()),
         );
-        let name = match &manifest.application_label {
-            Some(Value::String(label)) if !label.is_empty() => label.clone(),
-            _ => manifest.package.clone(),
-        };
+        let name = manifest
+            .label(&resources)
+            .unwrap_or_else(|| manifest.package.clone());
         if has_control(&path.to_string_lossy())
             || has_control(&manifest.package)
             || manifest.package.is_empty()

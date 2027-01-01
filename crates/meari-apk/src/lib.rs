@@ -3,10 +3,12 @@
 //! - [`Apk`]: zip으로서의 APK. 안에 든 파일을 꺼낸다.
 //! - [`axml`]: 안드로이드 바이너리 XML 파서.
 //! - [`Manifest`]: 매니페스트에서 실행에 필요한 정보만 뽑은 것.
+//! - [`Resources`]: 리소스 표. 번호로 글자·색·파일 경로를 찾는다.
 
 pub mod axml;
 mod error;
 mod manifest;
+pub mod resources;
 
 use std::fs::File;
 use std::io::{Cursor, Read, Seek};
@@ -14,6 +16,7 @@ use std::path::Path;
 
 pub use error::{Error, Result};
 pub use manifest::{Activity, Manifest};
+pub use resources::{ResValue, Resources};
 
 /// `read_file`이 한 번에 풀어 주는 최대 크기. 손상되었거나 악의적인 zip이
 /// 메모리를 다 쓰지 못하게 막는다.
@@ -94,5 +97,14 @@ impl<R: Read + Seek> Apk<R> {
         let bytes = self.read_file("AndroidManifest.xml")?;
         let document = axml::parse(&bytes)?;
         Manifest::from_document(&document)
+    }
+
+    /// 리소스 표(`resources.arsc`)를 읽는다. 없는 앱이면 빈 표를 돌려준다.
+    pub fn resources(&mut self) -> Result<Resources> {
+        match self.read_file("resources.arsc") {
+            Ok(bytes) => Resources::parse(&bytes),
+            Err(Error::MissingEntry(_)) => Ok(Resources::empty()),
+            Err(e) => Err(e),
+        }
     }
 }

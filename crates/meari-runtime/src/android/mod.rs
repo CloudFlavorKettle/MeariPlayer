@@ -15,6 +15,8 @@ use crate::{ErrorKind, Native, NativeClass, ObjRef, Result, Runtime, Value};
 
 pub const CONTEXT: &str = "Landroid/content/Context;";
 pub const ACTIVITY: &str = "Landroid/app/Activity;";
+pub const RESOURCES: &str = "Landroid/content/res/Resources;";
+pub const RESOURCES_NOT_FOUND: &str = "Landroid/content/res/Resources$NotFoundException;";
 pub const BUNDLE: &str = "Landroid/os/Bundle;";
 pub const VIEW: &str = "Landroid/view/View;";
 pub const ON_CLICK_LISTENER: &str = "Landroid/view/View$OnClickListener;";
@@ -195,10 +197,81 @@ fn stream(
     Ok(Some(object.into()))
 }
 
+/// 리소스 번호로 값을 찾는다. 없으면 폰에서처럼 `Resources.NotFoundException`.
+fn resource(runtime: &mut Runtime, id: i32) -> Result<meari_apk::ResValue> {
+    let resources = runtime.resources();
+    match resources.resolve(id as u32) {
+        Some(value) => Ok(value.clone()),
+        None => {
+            let message = format!("Resource ID #0x{:x}", id as u32);
+            Err(runtime.throw(RESOURCES_NOT_FOUND, &message))
+        }
+    }
+}
+
+/// 리소스가 기대한 종류가 아닐 때.
+fn wrong_resource(runtime: &mut Runtime, id: i32, wanted: &str) -> crate::Error {
+    let message = format!(
+        "Resource ID #0x{:x} ({})은(는) {wanted}이(가) 아닙니다",
+        id as u32,
+        runtime.resources().describe(id as u32)
+    );
+    runtime.throw(RESOURCES_NOT_FOUND, &message)
+}
+
+/// `getString(int)`·`getText(int)`: 글자 리소스.
+fn resource_string(runtime: &mut Runtime, args: &[Value]) -> Result<Option<Value>> {
+    let id = int(args, 1);
+    match resource(runtime, id)? {
+        meari_apk::ResValue::String(text) => Ok(Some(runtime.new_string(&text)?.into())),
+        _ => Err(wrong_resource(runtime, id, "글자")),
+    }
+}
+
 /// 안드로이드 클래스들을 런타임에 등록한다.
 pub fn register(runtime: &mut Runtime) -> Result<()> {
+    runtime.define_class(NativeClass::new(
+        RESOURCES_NOT_FOUND,
+        Some(crate::java::RUNTIME_EXCEPTION),
+    ))?;
+    runtime.define_class(
+        NativeClass::new(RESOURCES, Some(OBJECT))
+            .method("getString", "(I)Ljava/lang/String;", resource_string)
+            .method("getText", "(I)Ljava/lang/CharSequence;", resource_string)
+            .method("getColor", "(I)I", |runtime, args| {
+                let id = int(args, 1);
+                match resource(runtime, id)? {
+                    meari_apk::ResValue::Color(color) => Ok(Some(Value::Int(color as i32))),
+                    _ => Err(wrong_resource(runtime, id, "색")),
+                }
+            })
+            .method("getInteger", "(I)I", |runtime, args| {
+                let id = int(args, 1);
+                match resource(runtime, id)? {
+                    meari_apk::ResValue::Int(number) => Ok(Some(Value::Int(number))),
+                    _ => Err(wrong_resource(runtime, id, "정수")),
+                }
+            })
+            .method("getBoolean", "(I)Z", |runtime, args| {
+                let id = int(args, 1);
+                match resource(runtime, id)? {
+                    meari_apk::ResValue::Bool(flag) => Ok(Some(Value::Int(flag as i32))),
+                    _ => Err(wrong_resource(runtime, id, "참·거짓")),
+                }
+            }),
+    )?;
     runtime.define_class(
         NativeClass::new(CONTEXT, Some(OBJECT))
+            .method("getString", "(I)Ljava/lang/String;", resource_string)
+            .method("getText", "(I)Ljava/lang/CharSequence;", resource_string)
+            .method(
+                "getResources",
+                "()Landroid/content/res/Resources;",
+                |runtime, _| {
+                    let class = runtime.find_class(RESOURCES)?;
+                    Ok(Some(runtime.new_object(class)?.into()))
+                },
+            )
             .method("getPackageName", "()Ljava/lang/String;", |runtime, _| {
                 let package = package(runtime)?;
                 Ok(Some(runtime.new_string(&package)?.into()))

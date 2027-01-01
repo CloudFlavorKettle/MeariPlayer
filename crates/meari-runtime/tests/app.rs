@@ -290,3 +290,32 @@ fn without_a_data_folder_saving_fails_visibly() {
     assert!(app.click(200, 45).unwrap());
     assert_eq!(render(&mut app).texts(), ["저장하지 못했어요", "하나 더"]);
 }
+
+#[test]
+fn text_and_colors_come_from_resources() {
+    let apk = concat!(
+        env!("CARGO_MANIFEST_DIR"),
+        "/../../tests/fixtures/label.apk"
+    );
+    let mut app = App::open_in(apk, None).unwrap();
+    // 앱 이름도 리소스에서 온다.
+    assert_eq!(app.title(), "메아리 이름표");
+    let canvas = render(&mut app);
+    assert_eq!(
+        canvas.texts(),
+        [
+            "리소스에서 온 글자",
+            // 다른 리소스를 가리키는 리소스
+            "리소스에서 온 글자",
+            "42 true",
+            "색 보기"
+        ]
+    );
+    let (x, y) = button_rect(&canvas).center();
+    assert!(app.click(x, y).unwrap());
+    // 없는 번호와 종류가 다른 리소스는 앱이 잡을 수 있는 예외가 된다.
+    assert_eq!(
+        render(&mut app).texts()[2],
+        "ff1b2450 80ffd98a 없음 글자아님"
+    );
+}

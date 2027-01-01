@@ -90,6 +90,25 @@ fn manifest_prints_the_launcher_activity() {
 }
 
 #[test]
+fn resources_are_listed_and_name_the_app() {
+    let apk = concat!(
+        env!("CARGO_MANIFEST_DIR"),
+        "/../../tests/fixtures/label.apk"
+    );
+    let manifest = stdout(&["manifest", apk]);
+    assert!(manifest.contains("메아리 이름표"), "{manifest}");
+    let resources = stdout(&["resources", apk]);
+    assert!(
+        resources.contains("string/app_name = \"메아리 이름표\""),
+        "{resources}"
+    );
+    assert!(resources.contains("color/sky = #ff1b2450"), "{resources}");
+    assert!(resources.contains("dimen/gap = 16dp"), "{resources}");
+    // 리소스가 없는 앱도 오류가 아니다.
+    assert!(stdout(&["resources", HELLO_APK]).contains("리소스가 없는 앱"));
+}
+
+#[test]
 fn dex_lists_classes_and_code() {
     let output = stdout(&["dex", HELLO_APK, "--code"]);
     assert!(

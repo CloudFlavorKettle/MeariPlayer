@@ -74,6 +74,8 @@ pub struct Runtime {
     properties: HashMap<String, String>,
     /// 실행 중인 앱의 패키지 이름. 앱 없이 런타임만 쓰는 경우는 `None`.
     package: Option<String>,
+    /// 실행 중인 앱의 리소스 표. 앱 없이 쓰면 비어 있다.
+    resources: Rc<meari_apk::Resources>,
 }
 
 /// 처음부터 있는 시스템 속성. 앱이 보는 세계는 안드로이드(리눅스)다.
@@ -148,6 +150,7 @@ impl Runtime {
             files: Default::default(),
             properties: default_properties(),
             package: None,
+            resources: Rc::new(meari_apk::Resources::empty()),
         };
         // AOSP에서 가져온 자바 기본 부품을 먼저 올리고(쓰일 때 준비된다), 그 위에
         // 런타임이 직접 구현하는 클래스들을 등록한다.
@@ -672,6 +675,15 @@ impl Runtime {
 
     pub fn package(&self) -> Option<&str> {
         self.package.as_deref()
+    }
+
+    /// 실행 중인 앱의 리소스 표를 정한다.
+    pub fn set_resources(&mut self, resources: meari_apk::Resources) {
+        self.resources = Rc::new(resources);
+    }
+
+    pub fn resources(&self) -> Rc<meari_apk::Resources> {
+        self.resources.clone()
     }
 
     /// 앱이 `System.out`·`System.err`에 쓰는 글을 화면에 내보내지 않고 모아 둔다 (테스트용).

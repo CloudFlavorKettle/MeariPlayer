@@ -15,6 +15,7 @@ const USAGE: &str = "\
 
 사용법:
   meari manifest <apk>   패키지와 시작 Activity 출력
+  meari resources <apk>  리소스(글자·색·파일 등) 목록 출력
   meari dex <apk>        클래스·메서드 목록 출력
   meari dex <apk> --code 명령어까지 출력
   meari run <apk>        앱을 창에 띄워 실행 (윈도우)
@@ -32,6 +33,7 @@ fn main() -> ExitCode {
     let args: Vec<&str> = args.iter().map(String::as_str).collect();
     let result = match args.as_slice() {
         ["manifest", apk] => cmd_manifest(apk),
+        ["resources", apk] => cmd_resources(apk),
         ["dex", apk] => cmd_dex(apk, false),
         ["dex", apk, "--code"] | ["dex", "--code", apk] => cmd_dex(apk, true),
         ["run", apk, rest @ ..] => match parse_run_options(rest) {
@@ -62,8 +64,46 @@ fn main() -> ExitCode {
     }
 }
 
+/// 리소스 표의 내용을 한 줄에 하나씩 보여 준다.
+fn cmd_resources(path: &str) -> Result<(), Box<dyn std::error::Error>> {
+    use meari_apk::ResValue;
+    let resources = Apk::open(path)?.resources()?;
+    let ids = resources.ids();
+    if ids.is_empty() {
+        println!("(리소스가 없는 앱입니다)");
+    }
+    for id in ids {
+        let (kind, name) = resources.name(id).unwrap_or(("?", "?"));
+        let value = match resources.get(id) {
+            Some(ResValue::String(text)) => format!("{text:?}"),
+            Some(ResValue::Color(color)) => format!("#{color:08x}"),
+            Some(ResValue::Reference(to)) => format!("→ {}", resources.describe(*to)),
+            Some(ResValue::Bag(items)) => format!("(묶음 {}개)", items.len()),
+            Some(ResValue::Dimension { value, unit }) => format!("{value}{unit:?}").to_lowercase(),
+            Some(ResValue::Int(n)) => n.to_string(),
+            Some(ResValue::Bool(b)) => b.to_string(),
+            Some(ResValue::Float(f)) => f.to_string(),
+            Some(ResValue::Null) => "null".to_string(),
+            Some(ResValue::Other { data_type, data }) => {
+                format!("(종류 {data_type:#04x}, 값 {data:#010x})")
+            }
+            None => "(없음)".to_string(),
+        };
+        let variants = resources.variants(id).len();
+        let more = if variants > 1 {
+            format!("  [조건별 값 {variants}개]")
+        } else {
+            String::new()
+        };
+        println!("{id:#010x}  {kind}/{name} = {value}{more}");
+    }
+    Ok(())
+}
+
 fn cmd_manifest(path: &str) -> Result<(), Box<dyn std::error::Error>> {
-    let manifest = Apk::open(path)?.manifest()?;
+    let mut apk = Apk::open(path)?;
+    let manifest = apk.manifest()?;
+    let resources = apk.resources()?;
     let or_unknown = |v: Option<String>| v.unwrap_or_else(|| "(없음)".to_string());
 
     println!("패키지:        {}", manifest.package);
@@ -79,12 +119,12 @@ fn cmd_manifest(path: &str) -> Result<(), Box<dyn std::error::Error>> {
     );
     println!(
         "앱 이름:       {}",
-        match &manifest.application_label {
-            Some(XmlValue::String(s)) => s.clone(),
-            Some(XmlValue::Reference(id)) =>
-                format!("(리소스 참조 {id:#010x} — 리소스 해석은 아직 구현되지 않음)"),
-            Some(other) => format!("(알 수 없는 값 {other:?})"),
-            None => "(없음)".to_string(),
+        match (manifest.label(&resources), &manifest.application_label) {
+            (Some(label), _) => label,
+            (None, Some(XmlValue::Reference(id))) =>
+                format!("(리소스 {}를 찾지 못함)", resources.describe(*id)),
+            (None, Some(other)) => format!("(알 수 없는 값 {other:?})"),
+            (None, None) => "(없음)".to_string(),
         }
     );
     println!("Activity:");

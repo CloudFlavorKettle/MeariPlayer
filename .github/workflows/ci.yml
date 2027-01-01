@@ -59,5 +59,6 @@ jobs:
             tests/fixtures/hello.apk
             tests/fixtures/counter.apk
             tests/fixtures/memo.apk
+            tests/fixtures/label.apk
             LICENSE
             third_party/aosp-libcore/NOTICE

@@ -1,7 +1,6 @@
 use std::io::{Read, Seek};
 use std::path::{Path, PathBuf};
 
-use meari_apk::axml::Value as XmlValue;
 use meari_apk::Apk;
 use meari_dex::Dex;
 
@@ -63,6 +62,10 @@ impl App {
 
     pub fn from_apk_in<R: Read + Seek>(mut apk: Apk<R>, data_root: Option<&Path>) -> Result<App> {
         let manifest = apk.manifest()?;
+        let resources = apk.resources()?;
+        let title = manifest
+            .label(&resources)
+            .unwrap_or_else(|| manifest.package.clone());
         let launcher = manifest.launcher_activity().ok_or_else(|| {
             ErrorKind::Apk("시작 Activity(MAIN + LAUNCHER)를 찾지 못했습니다".into())
         })?;
@@ -73,6 +76,7 @@ impl App {
         // 앱이 보는 `/data/data/<패키지>`를 이 컴퓨터의 폴더에 잇는다. 폴더는 앱이
         // 처음 파일을 쓸 때 생긴다. 패키지 이름이 폴더 이름으로 위험하면 잇지 않는다.
         runtime.set_package(&manifest.package);
+        runtime.set_resources(resources);
         let virtual_dir = android::data_dir(&manifest.package);
         if let Some(root) = data_root.filter(|_| package_is_safe(&manifest.package)) {
             let host = root.join(&manifest.package);
@@ -101,11 +105,6 @@ impl App {
         runtime.call(&descriptor, "<init>()V", &[activity.into()])?;
         runtime.call_virtual(activity, "onCreate(Landroid/os/Bundle;)V", &[Value::NULL])?;
 
-        // 앱 이름이 리소스 참조면 아직 풀 수 없으므로 패키지 이름을 쓴다.
-        let title = match &manifest.application_label {
-            Some(XmlValue::String(label)) if !label.is_empty() => label.clone(),
-            _ => manifest.package.clone(),
-        };
         Ok(App {
             runtime,
             activity,

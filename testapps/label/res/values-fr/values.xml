@@ -1,0 +1,5 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <!-- 언어 조건이 붙은 값. 메아리는 아직 조건 없는 기본값을 고른다. -->
+    <string name="greeting">Texte venu des ressources</string>
+</resources>

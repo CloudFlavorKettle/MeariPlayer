@@ -1,0 +1,13 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="app_name">메아리 이름표</string>
+    <string name="greeting">리소스에서 온 글자</string>
+    <string name="button">색 보기</string>
+    <!-- 다른 리소스를 가리키는 리소스 -->
+    <string name="alias">@string/greeting</string>
+    <color name="sky">#1B2450</color>
+    <color name="moon">#80FFD98A</color>
+    <integer name="answer">42</integer>
+    <bool name="yes">true</bool>
+    <dimen name="gap">16dp</dimen>
+</resources>

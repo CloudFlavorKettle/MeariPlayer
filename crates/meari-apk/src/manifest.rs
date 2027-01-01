@@ -95,6 +95,17 @@ impl Manifest {
         })
     }
 
+    /// 사용자에게 보여 줄 앱 이름. 리소스를 가리키면 표에서 찾는다. 이름이 없거나 찾지
+    /// 못하면 `None`.
+    pub fn label(&self, resources: &crate::Resources) -> Option<String> {
+        let label = match self.application_label.as_ref()? {
+            Value::String(label) => label.clone(),
+            Value::Reference(id) => resources.string(*id)?.to_string(),
+            _ => return None,
+        };
+        (!label.is_empty()).then_some(label)
+    }
+
     /// 앱을 실행하면 처음 띄울 Activity. 런처 Activity가 여럿이면 먼저 나온 것.
     pub fn launcher_activity(&self) -> Option<&Activity> {
         self.activities.iter().find(|a| a.is_launcher)

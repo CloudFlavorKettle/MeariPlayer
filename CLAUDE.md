@@ -48,7 +48,7 @@ Wine처럼 앱의 요청을 가로채 윈도우 기능으로 대답한다.
 ## 폴더 구조
 ```
 crates/
-  meari-apk/       zip 열기, 바이너리 XML, 매니페스트            (있음)
+  meari-apk/       zip 열기, 바이너리 XML, 매니페스트, 리소스 표 (있음)
   meari-dex/       DEX 파서, 명령어 디코더                       (있음)
   meari-runtime/   메아리 런타임                                 (있음)
     runtime.rs       클래스 준비, 객체, 메서드 호출
@@ -62,12 +62,12 @@ crates/
     intrinsics.rs    가져온 클래스의 메서드 중 Rust로 대신 구현하는 것 (Math, Character 등의 네이티브)
     core/core.dex    AOSP에서 가져온 자바 기본 부품을 변환한 것. 실행 파일에 담긴다 (커밋됨)
     core/java/       AOSP 것을 쓸 수 없어 메아리가 자바로 직접 쓴 부품. core.dex에 함께 들어간다
-    android/         Context(저장 폴더), Activity, View, LinearLayout, TextView, Button
+    android/         Context(저장 폴더, 리소스), Resources, Activity, View, LinearLayout, TextView, Button
       ui.rs            뷰 트리의 배치, 그리기, 클릭 전달
     canvas.rs        Canvas 트레이트(그리기 인터페이스) + 기록용 HeadlessCanvas
     app.rs           App: APK를 열어 실행. 플레이어는 render와 click만 부른다
   meari-player/    실행 파일 둘                                  (있음)
-    main.rs          `meari`: 명령줄 (manifest, dex, run, register, unregister)
+    main.rs          `meari`: 명령줄 (manifest, resources, dex, run, register, unregister)
     bin/meariw.rs    `meariw`: .apk 더블클릭이 부르는 프로그램. 콘솔 없이 창만 띄움.
                      파일 없이 실행하면 관리 창
     win32.rs         윈도우 창: GDI로 그리는 Canvas, 클릭 전달, 오류 알림 상자
@@ -83,11 +83,12 @@ crates/
 testapps/hello/    테스트 앱 자바 소스와 build.sh
 testapps/counter/  파일 저장 테스트 앱 (누른 횟수를 저장해 두고 다시 켜면 이어서 센다)
 testapps/memo/     글자 입력 테스트 앱. 입력창(EditText)이 없는 동안은 "켜지지 않는 앱"의 본보기
+testapps/label/    리소스 테스트 앱 (앱 이름·글자·색을 리소스 번호로 꺼낸다)
 testapps/interp/   해석기 검사용 자바 프로그램(Cases.java)과 build.sh
 testapps/corelib/  자바 기본 부품 검사용 자바 프로그램(Cases.java)과 build.sh
 third_party/aosp-libcore/  AOSP 6.0.1에서 가져온 자바 소스(src/, 원본 그대로), NOTICE,
                    add.sh(파일 가져오기), build.sh(core.dex 만들기), README.md
-tests/fixtures/    빌드된 hello.apk, counter.apk, memo.apk, interp*.dex, corelib.dex, *.expected.txt (커밋됨)
+tests/fixtures/    빌드된 hello.apk, counter.apk, memo.apk, label.apk, interp*.dex, corelib.dex, *.expected.txt (커밋됨)
 docs/THIRD-PARTY.md  외부 코드·도구 라이선스 기록
 ```
 
@@ -97,6 +98,7 @@ cargo test                                   # 전체 테스트
 cargo clippy --all-targets -- -D warnings    # 린트 (CI에서 경고는 실패)
 cargo fmt                                    # 포맷
 cargo run -- manifest tests/fixtures/hello.apk
+cargo run -- resources tests/fixtures/label.apk    # 리소스(글자·색·파일) 목록
 cargo run -- dex tests/fixtures/hello.apk --code   # 명령어까지
 cargo run -- run tests/fixtures/hello.apk                  # 창을 띄운다 (윈도우)
 cargo run -- run tests/fixtures/hello.apk --click 200,45   # 클릭하고 화면 내용을 글로 출력한 뒤 끝냄
@@ -106,7 +108,7 @@ cargo build && target\debug\meariw                        # 관리 창 (윈도�
 cargo build && target\debug\meari register                 # .apk 더블클릭 등록 (윈도우)
 target\debug\meari unregister                              # 등록 해제
 ```
-테스트 앱을 고쳤을 때만 `testapps/hello/build.sh`로 hello.apk를 다시 만든다 (`testapps/counter`, `testapps/memo`도 같다)
+테스트 앱을 고쳤을 때만 `testapps/hello/build.sh`로 hello.apk를 다시 만든다 (`testapps/counter`, `testapps/memo`, `testapps/label`도 같다)
 (필요한 도구는 스크립트 머리말 참고). `testapps/interp/build.sh`도 같다: Cases.java를
 고쳤을 때만 돌리며, DEX 둘과 함께 진짜 자바에서 돌린 기대 결과도 다시 만든다.
 
@@ -261,8 +263,29 @@ ARM 번역, .so 로딩, OpenGL ES, 구글 플레이 서비스, 게임 호환, �
 - 아직 없는 것: 공유 저장소(`/sdcard`, `getExternalFilesDir`), `SharedPreferences`,
   데이터베이스, 남은 용량 묻기, `deleteOnExit`, 심볼릭 링크.
 
-- 미뤄 둔 것: 매니페스트의 리소스 참조(`@string/...`) 해석,
-  짝 없는 서러게이트가 든 문자열의 정확한 표현.
+### 첫 진짜 앱: Dodge (진행 중)
+- 목표: F-Droid의 오픈소스 게임 Dodge(`com.dozingcatsoftware.dodge`, GPL-3.0)를 고치지
+  않고 실행한다. 공을 움직여 적을 피하는 게임으로, 자바로 화면을 직접 그린다.
+  APK는 GPL이라 저장소에 넣지 않는다. 시험할 때만 f-droid.org에서 받아 쓴다.
+- 고른 까닭: 후보 8개(F-Droid의 작은 앱, AndroidX·기계어 부품 없는 것)를 돌려 보니
+  모두 리소스에서 막혔고, Dodge는 게임에 필요한 것(스레드, 직접 그리기)을 한 번에 넘게 한다.
+- 순서:
+
+| 단계 | 내용 | 상태 |
+|---|---|---|
+| 1 | 리소스 표 읽기: 앱 이름, 글자, 색, 숫자 (`Resources`, `Context.getString`) | 완료 |
+| 2 | XML 화면 읽기(`setContentView(int)`, `findViewById`)와 Dodge가 쓰는 뷰들 | |
+| 3 | 직접 그리기: `Canvas`, `Paint`, `Path`, `Bitmap`, `SurfaceView` | |
+| 4 | 스레드와 `Handler`(게임이 스스로 움직이게) | |
+| 5 | 터치·키보드 입력, 설정 저장(`SharedPreferences`), 나머지 자잘한 것 | |
+
+- 리소스에서 아직 없는 것: 언어·화면 밀도에 맞춰 고르기(지금은 조건 없는 기본값, 없으면
+  밀도가 가장 높은 것), 스타일·배열·복수형(묶음으로 읽기만 함), 크기(`getDimension`),
+  그림(`getDrawable`), 안드로이드 자체 리소스(`@android:...`, 번호가 `0x01`로 시작).
+- 확인: `testapps/label`(리소스 테스트 앱)과 `crates/meari-apk/tests/label_apk.rs`(깨진
+  표에서 패닉하지 않는지 포함). F-Droid의 진짜 앱 8개의 리소스 표도 모두 읽힌다.
+
+- 미뤄 둔 것: 짝 없는 서러게이트가 든 문자열의 정확한 표현.
 - 런타임에서 미뤄 둔 것: 쓰레기 수집(지금은 객체가 계속 남음), 스레드(`synchronized`는
   null 검사만 한다), 메서드 핸들 명령어 넷(`invoke-polymorphic`, `invoke-custom`,
   `const-method-handle`, `const-method-type`; 만나면 이름을 담은 오류로 멈춘다),

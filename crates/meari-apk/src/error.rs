@@ -14,6 +14,8 @@ pub enum Error {
     Axml(String),
     /// XML은 읽었지만 매니페스트로서 필요한 내용이 없다.
     Manifest(String),
+    /// 리소스 표(resources.arsc)가 깨졌거나 지원하지 않는 형태다.
+    Resources(String),
 }
 
 impl fmt::Display for Error {
@@ -25,6 +27,7 @@ impl fmt::Display for Error {
             Error::EntryTooLarge(name) => write!(f, "APK 안의 {name} 파일이 너무 큽니다"),
             Error::Axml(msg) => write!(f, "바이너리 XML 오류: {msg}"),
             Error::Manifest(msg) => write!(f, "매니페스트 오류: {msg}"),
+            Error::Resources(msg) => write!(f, "리소스 표 오류: {msg}"),
         }
     }
 }
