@@ -88,6 +88,11 @@ const READ_BY_VIEWS: &[&str] = &[
     "textOff",
     "indeterminate",
     "dividerHeight",
+    "numColumns",
+    "columnWidth",
+    "horizontalSpacing",
+    "verticalSpacing",
+    "stretchMode",
     "stackFromBottom",
     "transcriptMode",
     "style",
@@ -437,6 +442,8 @@ fn value_text(runtime: &Runtime, value: &ResValue) -> Option<String> {
         ResValue::Int(number) => number.to_string(),
         ResValue::Bool(flag) => flag.to_string(),
         ResValue::Float(number) => number.to_string(),
+        // 크기는 픽셀 수로 ("4dp" → "4").
+        ResValue::Dimension { .. } => pixels(value)?.to_string(),
         ResValue::Reference(id) => return value_text(runtime, runtime.resources().resolve(*id)?),
         _ => return None,
     })
@@ -526,11 +533,14 @@ pub(crate) fn find_view_class(runtime: &mut Runtime, tag: &str) -> Result<crate:
     match runtime.find_class(&widget) {
         Ok(class) => Ok(class),
         Err(error) if matches!(error.kind, ErrorKind::ClassNotFound(_)) => {
-            match runtime.find_class(&format!("Landroid/view/{tag};")) {
-                Ok(class) => Ok(class),
-                // 없는 뷰는 android.widget의 이름으로 알린다 (대부분 거기 있다).
-                Err(_) => Err(error),
+            // 폰에서처럼 android.view와 android.webkit(WebView)에서도 찾는다.
+            for package in ["view", "webkit"] {
+                if let Ok(class) = runtime.find_class(&format!("Landroid/{package}/{tag};")) {
+                    return Ok(class);
+                }
             }
+            // 없는 뷰는 android.widget의 이름으로 알린다 (대부분 거기 있다).
+            Err(error)
         }
         Err(error) => Err(error),
     }

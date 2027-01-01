@@ -6,6 +6,34 @@ package android.text;
 
 /** 글자를 다루는 잔일들. 앱들이 자주 쓰는 것만 있다. */
 public class TextUtils {
+    /** HTML에서 뜻이 있는 글자(<, >, &, 따옴표)를 글자 그대로 보이게 바꾼다. */
+    public static String htmlEncode(String s) {
+        StringBuilder out = new StringBuilder();
+        for (int i = 0; i < s.length(); i++) {
+            char c = s.charAt(i);
+            switch (c) {
+                case '<':
+                    out.append("&lt;");
+                    break;
+                case '>':
+                    out.append("&gt;");
+                    break;
+                case '&':
+                    out.append("&amp;");
+                    break;
+                case '\'':
+                    out.append("&#39;");
+                    break;
+                case '"':
+                    out.append("&quot;");
+                    break;
+                default:
+                    out.append(c);
+            }
+        }
+        return out.toString();
+    }
+
     private TextUtils() {
     }
 

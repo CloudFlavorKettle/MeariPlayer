@@ -138,6 +138,30 @@ impl App {
             manifest.version_name.clone(),
         );
         runtime.set_resources(resources);
+        for activity in &manifest.activities {
+            let values = activity
+                .meta_data
+                .iter()
+                .filter_map(|(name, value)| {
+                    use meari_apk::axml::Value as Xml;
+                    let (kind, text) = match value {
+                        Xml::String(text) => ("s", text.clone()),
+                        Xml::Int(number) => ("i", number.to_string()),
+                        Xml::Bool(flag) => ("b", flag.to_string()),
+                        // 리소스를 가리키면 글이면 글로, 아니면 번호 그대로.
+                        Xml::Reference(id) => match runtime.resources().resolve(*id) {
+                            Some(meari_apk::resources::ResValue::String(text)) => {
+                                ("s", text.clone())
+                            }
+                            _ => ("i", (*id as i32).to_string()),
+                        },
+                        Xml::Other { .. } => return None,
+                    };
+                    Some((name.clone(), kind, text))
+                })
+                .collect();
+            runtime.add_activity_meta(&activity.class_name, values);
+        }
         let virtual_dir = android::data_dir(&manifest.package);
         if let Some(root) = data_root.filter(|_| package_is_safe(&manifest.package)) {
             let host = root.join(&manifest.package);

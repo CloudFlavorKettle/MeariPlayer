@@ -17,6 +17,12 @@ public class ObjectInputStream extends InputStream implements ObjectInput {
 
         public abstract boolean get(String name, boolean defaultValue) throws IOException;
 
+        public abstract byte get(String name, byte defaultValue) throws IOException;
+
+        public abstract char get(String name, char defaultValue) throws IOException;
+
+        public abstract short get(String name, short defaultValue) throws IOException;
+
         public abstract int get(String name, int defaultValue) throws IOException;
 
         public abstract long get(String name, long defaultValue) throws IOException;

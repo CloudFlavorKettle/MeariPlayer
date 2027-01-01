@@ -76,6 +76,7 @@ jobs:
             tests/fixtures/sound.apk
             tests/fixtures/stack.apk
             tests/fixtures/ledger.apk
+            tests/fixtures/diary.apk
             tests/fixtures/pages.apk
             tests/fixtures/web.apk
             tests/fixtures/camera.apk

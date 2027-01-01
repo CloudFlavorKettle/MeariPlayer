@@ -6,6 +6,8 @@ const ATTR_THEME: u32 = 0x0101_0000;
 const ATTR_LABEL: u32 = 0x0101_0001;
 const ATTR_ICON: u32 = 0x0101_0002;
 const ATTR_NAME: u32 = 0x0101_0003;
+const ATTR_VALUE: u32 = 0x0101_0024;
+const ATTR_RESOURCE: u32 = 0x0101_0025;
 const ATTR_TARGET_ACTIVITY: u32 = 0x0101_0202;
 const ATTR_MIN_SDK_VERSION: u32 = 0x0101_020c;
 const ATTR_VERSION_CODE: u32 = 0x0101_021b;
@@ -42,6 +44,8 @@ pub struct Activity {
     pub is_launcher: bool,
     /// 이 Activity만의 테마 (`android:theme`).
     pub theme: Option<Value>,
+    /// 이 Activity에 적어 둔 이름 붙은 값들 (`<meta-data android:name=… android:value=…>`).
+    pub meta_data: Vec<(String, Value)>,
 }
 
 impl Manifest {
@@ -85,6 +89,16 @@ impl Manifest {
                 class_name: resolve_class_name(&package, name),
                 is_launcher: is_launcher(element),
                 theme: element.android_attr(ATTR_THEME, "theme").cloned(),
+                meta_data: element
+                    .children_named("meta-data")
+                    .filter_map(|meta| {
+                        let name = meta.android_attr(ATTR_NAME, "name")?.as_str()?;
+                        let value = meta
+                            .android_attr(ATTR_VALUE, "value")
+                            .or_else(|| meta.android_attr(ATTR_RESOURCE, "resource"))?;
+                        Some((name.to_string(), value.clone()))
+                    })
+                    .collect(),
             });
         }
 

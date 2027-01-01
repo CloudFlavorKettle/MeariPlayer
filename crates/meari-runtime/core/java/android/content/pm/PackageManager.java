@@ -36,6 +36,36 @@ public class PackageManager {
         return info;
     }
 
+    /** 이 앱의 매니페스트에 적힌 화면 하나에 대한 것. */
+    public ActivityInfo getActivityInfo(android.content.ComponentName component, int flags)
+            throws NameNotFoundException {
+        String[] values = Host.packageName().equals(component.getPackageName())
+                ? Host.activityMetaData(component.getClassName()) : null;
+        if (values == null) {
+            throw new NameNotFoundException(component.toString());
+        }
+        ActivityInfo info = new ActivityInfo();
+        info.name = component.getClassName();
+        info.packageName = component.getPackageName();
+        info.applicationInfo = new ApplicationInfo();
+        info.applicationInfo.packageName = info.packageName;
+        if ((flags & GET_META_DATA) != 0 && values.length > 0) {
+            android.os.Bundle bundle = new android.os.Bundle();
+            for (int i = 0; i + 2 < values.length; i += 3) {
+                String kind = values[i + 1];
+                if ("i".equals(kind)) {
+                    bundle.putInt(values[i], Integer.parseInt(values[i + 2]));
+                } else if ("b".equals(kind)) {
+                    bundle.putBoolean(values[i], "true".equals(values[i + 2]));
+                } else {
+                    bundle.putString(values[i], values[i + 2]);
+                }
+            }
+            info.metaData = bundle;
+        }
+        return info;
+    }
+
     /** 다른 앱은 없다: 어떤 기능도 갖추지 않았다고 대답한다. */
     public boolean hasSystemFeature(String name) {
         return false;

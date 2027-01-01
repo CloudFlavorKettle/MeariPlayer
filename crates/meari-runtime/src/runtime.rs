@@ -42,6 +42,9 @@ fn core_dex() -> Result<Rc<LoadedDex>> {
     })
 }
 
+/// 화면에 적어 둔 값들: (이름, 종류, 값을 적은 글).
+pub type ActivityMeta = Vec<(String, &'static str, String)>;
+
 /// 실행 중인 앱 하나의 세계: 클래스, 객체, 메서드 호출.
 pub struct Runtime {
     pub(crate) classes: Vec<Class>,
@@ -94,6 +97,9 @@ pub struct Runtime {
     pub(crate) application: Option<ObjRef>,
     /// 매니페스트에 적힌 앱의 판 번호와 이름.
     pub(crate) app_version: (i32, Option<String>),
+    /// 매니페스트에서 화면(Activity)마다 적어 둔 값들: (클래스 이름, [(이름, 종류, 값)]).
+    /// 종류는 "s"(글), "i"(정수), "b"(참·거짓).
+    pub(crate) activity_meta: Vec<(String, ActivityMeta)>,
     /// 앱의 테마가 어두운 바탕인가.
     dark_theme: bool,
     /// 앱 창 안쪽의 크기. 앱이 화면 크기를 물으면 이것으로 대답한다.
@@ -220,6 +226,7 @@ impl Runtime {
             databases: Default::default(),
             application: None,
             app_version: (0, None),
+            activity_meta: Vec::new(),
             dark_theme: false,
             window_size: (480, 360),
             notices: Vec::new(),
@@ -784,6 +791,11 @@ impl Runtime {
     /// 앱 안의 파일을 꺼낼 곳을 정한다.
     pub fn set_app_files(&mut self, files: Box<dyn AppFiles>) {
         self.app_files = Some(files);
+    }
+
+    /// 매니페스트에 적힌 화면 하나와 그 화면에 적어 둔 값들을 알려 준다.
+    pub fn add_activity_meta(&mut self, class_name: &str, values: ActivityMeta) {
+        self.activity_meta.push((class_name.to_string(), values));
     }
 
     /// 앱의 판 번호와 이름을 정한다 (매니페스트의 versionCode, versionName).

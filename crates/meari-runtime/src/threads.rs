@@ -257,6 +257,11 @@ impl Runtime {
     /// 시계를 손으로 돌리는 것으로 바꾼다. 그 뒤로 시간은 [`Runtime::advance`]를 부를
     /// 때와, 모든 스레드가 잠들어 다음 깰 시각으로 건너뛸 때만 흐른다. 달력 시각
     /// (`System.currentTimeMillis`)도 진짜 시각이 아니라 정해진 날(2020년 1월 1일)부터 센다.
+    /// 시계가 손으로 돌리는 것인가.
+    pub(crate) fn clock_is_manual(&self) -> bool {
+        matches!(self.threads.clock, Clock::Manual(_))
+    }
+
     pub fn use_manual_clock(&mut self) {
         if matches!(self.threads.clock, Clock::Real) {
             self.threads.clock = Clock::Manual(self.now_nanos());

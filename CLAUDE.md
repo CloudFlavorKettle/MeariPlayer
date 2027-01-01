@@ -65,7 +65,7 @@ crates/
     heap.rs          객체 저장소 (핸들 방식): 만들기, 표시하기, 쓸어 내기
     gc.rs            쓰레기 수집: 언제 할지, 어디서부터 찾을지(뿌리)
     java.rs          런타임이 직접 구현하는 자바 클래스 (Object, Class, Throwable과 기본 예외,
-                     Enum, System, ThreadLocal)
+                     Enum, System, ThreadLocal, java.lang.reflect.Array)
     threads.rs       스레드(차례대로 조금씩 돌리기), 잠금(synchronized)·wait·notify, 시계,
                      메인 스레드의 할 일 줄(Handler가 맡긴 것)
     reflect.rs       이름으로 메서드 찾아 부르기 (Class.getMethod, Method.invoke)
@@ -154,13 +154,15 @@ testapps/sound/    소리 테스트 앱 (신호음, 효과음, 소리 파일, �
 testapps/stack/    격자·저장 테스트 앱 (쌓아 두고 셈하는 계산기: 격자 배치, 앱이 정하는 크기,
                    가로로 밀어 보기, 큰 수 계산, 정규식, 닫을 때 상태를 통째로 저장)
 testapps/ledger/   데이터베이스 테스트 앱 (장부: 줄을 넣고 고치고 지우고, 묶어 넣었다 되돌린다)
+testapps/diary/    날짜·JSON·격자 목록 테스트 앱 (일지: JSON으로 읽은 항목을 격자에 늘어놓고, 날짜와
+                   돈을 서식에 맞춰 쓰고, 바뀐 것을 JSON 파일로 저장한다)
 testapps/pages/    화면 조각 테스트 앱 (XML에 적은 조각, 넣고 바꾸고 되돌리기, 대화 상자 조각,
                    조각의 메뉴와 결과 받기, 화면 XML의 include·merge)
 testapps/interp/   해석기 검사용 자바 프로그램(Cases.java)과 build.sh
 testapps/corelib/  자바 기본 부품 검사용 자바 프로그램(Cases.java)과 build.sh
 third_party/aosp-libcore/  AOSP 6.0.1에서 가져온 자바 소스(src/, 원본 그대로), NOTICE,
                    add.sh(파일 가져오기), build.sh(core.dex 만들기), README.md
-tests/fixtures/    빌드된 hello.apk, counter.apk, memo.apk, label.apk, menu.apk, draw.apk, motion.apk, settings.apk, widgets.apk, sound.apk, stack.apk, ledger.apk, pages.apk, web.apk, camera.apk, interp*.dex, corelib.dex, *.expected.txt (커밋됨)
+tests/fixtures/    빌드된 hello.apk, counter.apk, memo.apk, label.apk, menu.apk, draw.apk, motion.apk, settings.apk, widgets.apk, sound.apk, stack.apk, ledger.apk, diary.apk, pages.apk, web.apk, camera.apk, interp*.dex, corelib.dex, *.expected.txt (커밋됨)
 docs/THIRD-PARTY.md  외부 코드·도구 라이선스 기록
 ```
 
@@ -353,12 +355,13 @@ ARM 번역, .so 로딩, OpenGL ES, 구글 플레이 서비스, 게임 호환, �
   `Runtime::capture_console`로 모아서 본다. `String.split`은 구분자가 평범한 글자이면 AOSP의
   빠른 경로로, 아니면 정규식으로 나눈다. 서식(`String.format`, `printf`)은 언어 설정과 무관하게 영어식
   숫자 표기이고, 반올림은 요즘 자바(OpenJDK)와 같게 맞췄다.
-- 확인 방법: `testapps/corelib/Cases.java`의 검사 57개를 진짜 자바에서 돌린 결과와
+- 확인 방법: `testapps/corelib/Cases.java`의 검사 62개를 진짜 자바에서 돌린 결과와
   비교한다 (`crates/meari-runtime/tests/corelib.rs`). 구현마다 달라도 되는 동작
   (`HashMap`의 순서, `skip`이 건너뛰는 양)에는 검사가 기대지 않게 썼다.
 - 파일을 더하는 방법은 `third_party/aosp-libcore/README.md`.
 - 그 뒤 큰 수(`BigInteger`·`BigDecimal`), 정규식, 객체 저장을 더했다 (아래 "큰 수, 정규식,
   객체 저장, 격자 배치"). 가져온 파일은 137개가 됐다.
+- 그 뒤 날짜·숫자 서식과 JSON을 더했다 (아래 "날짜, JSON, 격자 목록"). 가져온 파일은 159개가 됐다.
 
 ### 다른 앱으로 넓히기 (조사함)
 - `meari check <apk>`: 앱을 실행하지 않고, 앱의 코드가 가리키는 바깥 클래스·메서드·필드와
@@ -429,6 +432,63 @@ ARM 번역, .so 로딩, OpenGL ES, 구글 플레이 서비스, 게임 호환, �
   나오지 않는다), Scribe4 6/76, Signboard 10/62, Ethic Notes 11/75, Geological Time Scale 12/63,
   Box Breathing 15/76, Minos 24/97, Cat Hunt 29/126. 이제 여럿이 함께 찾는 것은 날짜·숫자
   서식(`java.text`), `org.json`, `ViewTreeObserver`, 진동, `java.util.concurrent`·`java.nio`다.
+- 그 뒤 날짜·JSON·격자 목록을 만들고 나서: Scribe4는 없는 것이 0/75가 되어 실제로 동작한다
+  (아래 "날짜, JSON, 격자 목록"). Ethic Notes 6/75 (창 가장자리 알림, 진동, `ContentResolver`,
+  `StandardCharsets`), Signboard 9/62 (`ViewTreeObserver`, `TextPaint`·글꼴 치수), Geological
+  Time Scale 11/63 (`ContentProvider`, XML 읽기). 이제 여럿이 함께 찾는 것은 창 가장자리 알림
+  (`OnApplyWindowInsetsListener`), `ViewTreeObserver`, 진동, `java.util.concurrent`·`java.nio`다.
+
+### 날짜, JSON, 격자 목록 (완료)
+- 목표였던 Scribe4(`eu.veldsoft.scribe4`, GPL-3.0. 저장소에 넣지 않는다)가 된다: 시작 화면이
+  5초 보이고 게임 화면으로 넘어가, 상대(친구·컴퓨터)를 고르고 판에 말을 놓으면 컴퓨터가 받아
+  둔다. Wine의 창에서 눌러 확인했다. 도움말(글자 모양 목록)과 설정은 열어 보지 않았다.
+- 날짜: AOSP의 `Date`·`Calendar`·`GregorianCalendar`·`SimpleTimeZone`·`SimpleDateFormat`·
+  `DateFormat`·`DateFormatSymbols`와 그 곁의 것 16개를 그대로 가져왔다. 그 밑에서 ICU와 시간대
+  자료에 기대던 것은 직접 썼다:
+  - 시간대(`TimeZone`): 메아리에는 세계의 시간대 자료가 없다. 아는 것은 이 컴퓨터의 시간대
+    (어느 시각에 UTC와 얼마나 차이 나는지를 윈도우에 묻는다. 여름 시간도 따른다. `chrono`
+    크레이트), UTC·GMT, "GMT+09:00" 꼴, 그리고 여름 시간이 없는 26곳의 이름("Asia/Seoul" 등)
+    뿐이다. 모르는 이름("America/New_York" 등)은 자바의 규칙대로 GMT가 되고 알림을 남긴다.
+    이 컴퓨터의 시간대의 이름은 알 수 없어 "GMT+09:00" 꼴로 부른다. 시간대의 이름을 글로
+    쓰는 서식(`z`)도 그 꼴이다. 손으로 돌리는 시계에서는 언제나 UTC다.
+  - 언어별 이름과 모양(`libcore.icu.LocaleData`): 달·요일 이름, 오전·오후, 날짜·시간의 기본
+    모양은 영어(미국식)와 한국어만 있다. 다른 언어를 물으면 영어로 답한다. 한 주의 시작은
+    언제나 일요일이다.
+  - `Locale.getDefault()`는 지금까지처럼 영어(미국)다: 윈도우의 언어 설정을 따르지 않는다.
+    그래서 언어를 적지 않은 `SimpleDateFormat`은 달 이름을 영어로 쓴다.
+- 숫자 서식: `NumberFormat`·`DecimalFormatSymbols`는 AOSP 것, `DecimalFormat`은 직접 썼다
+  (AOSP 것은 ICU에 기댄다). 모양("#,##0.00", "0.###", "#,##0%", 음수 모양 따로, "0.00E0"),
+  반올림 방식, 읽기(`parse`), 큰 수(`BigDecimal`·`BigInteger`). 실수는 실제로 담긴 값 그대로를
+  반올림해 요즘 자바와 같은 결과가 나온다. 숫자는 언제나 0~9로 쓰고, 자릿수 맞춤("*")·유효
+  숫자("@")·묶음 크기 둘("#,##,##0")은 없다. `Currency`는 몇 나라의 돈만 안다.
+- JSON: AOSP의 `org.json`(`JSONObject`·`JSONArray`·`JSONTokener`·`JSONStringer`·`JSONException`)을
+  그대로 가져왔다. 폰과 같은 코드라 동작도 같다.
+- 격자 목록(`GridView`; 자바로 썼다): 목록처럼 항목을 한꺼번에 모두 만들고, 한 줄에 N개씩
+  같은 너비로 늘어놓는다. `numColumns`(너비에 맞추기 포함)·`columnWidth`·`horizontalSpacing`·
+  `verticalSpacing`. 남는 자리는 언제나 칸들이 똑같이 나눠 갖는다(`stretchMode`는 기억만 한다).
+  한 줄의 칸들은 높이가 저마다다 (폰에서는 줄마다 같다).
+- `SimpleAdapter`(와 `ViewBinder`): 이름표 붙은 값 묶음들을 화면 XML 하나에 채워 보여 준다.
+- 그 밖:
+  - `Object.clone()`: `Cloneable`인 보통 객체의 얕은 복사 (지금까지는 배열만 됐다). 런타임이
+    속을 따로 쥔 객체(뷰, 그림 등)는 아직 안 되고 이름을 담은 오류로 멈춘다.
+  - `Class.forName(이름)`·`getSimpleName`·`cast`, `Enum.valueOf(Class, 이름)`, `EnumMap`,
+    `java.lang.reflect.Array`의 `getLength`·`get`.
+  - `Html.fromHtml`(꾸밈은 버리고 글과 줄 나눔만 남긴다)·`TextUtils.htmlEncode`, `Spanned`.
+  - 매니페스트에 화면마다 적어 둔 값(`<meta-data>`): `PackageManager.getActivityInfo`·
+    `ActivityInfo.metaData`, `ComponentName`, `Activity.getComponentName`.
+  - 처음 화면의 `getIntent()`는 폰에서처럼 "앱을 켰다"(`ACTION_MAIN`)는 Intent다 (지금까지는
+    null이었다). `Activity.setIntent`.
+  - 화면 XML의 `<WebView>`(꾸러미 이름 없이 적은 것), 크기로 적은 XML 속성을 자바 뷰가 읽기.
+- 확인: 진짜 자바와 비교하는 검사 5개(`testapps/corelib`: 날짜 쓰기, 날짜 읽기, 달력 셈과
+  시간대, 숫자 서식, JSON. JSON은 진짜 자바에 없어서 기대 결과를 만들 때 같은 소스를 함께
+  컴파일한다), `testapps/diary`와 `crates/meari-runtime/tests/diary.rs`(6개: 격자의 칸과 자리,
+  칸을 눌러 달력 셈, 합계와 백분율과 날짜 읽기, JSON으로 저장하고 다시 읽기, 깨진 파일,
+  자잘한 것들과 수집 뒤).
+- 확인하지 못한 것: 진짜 윈도우에서 이 컴퓨터의 시간대가 맞게 나오는지 (이 작업 환경과 Wine의
+  시간대는 UTC라서, 시간대가 다른 컴퓨터에서의 동작은 보지 못했다).
+- 아직 없는 것: 세계의 시간대 자료, 다른 언어의 달·요일 이름, `java.time`, `MessageFormat`·
+  `ChoiceFormat`, `android.text.format.DateFormat`·`DateUtils`, `DatePicker`·`TimePicker`,
+  `SimpleCursorAdapter`, 격자의 줄 높이 맞추기.
 
 ### 웹 화면 (글 위주의 문서만; 완료)
 - `android.webkit.WebView`는 브라우저가 아니다. 메아리에는 웹 엔진이 없어서, 이것은 글 위주의
@@ -674,10 +734,10 @@ ARM 번역, .so 로딩, OpenGL ES, 구글 플레이 서비스, 게임 호환, �
   누르기, AsyncTask, 코드로 바꾼 크기, 수집 뒤에도 남는지), 입력창의 Ctrl+C·Ctrl+V
   (`tests/memo.rs`), 윈도우 클립보드를 거치는 길(`clipboard.rs`의 테스트. 윈도우 CI와 Wine),
   깨진 PNG에서 패닉하지 않는지.
-- 아직 없는 것: `GridView`, `RecyclerView` 등 AndroidX,
+- 아직 없는 것: `RecyclerView` 등 AndroidX,
   액션 바, 상태별 그림(눌린 모습), 그림에 색 입히기(`setColorFilter`), 글꼴
   바꾸기(`Typeface`는 받기만 한다), `Matrix`, 제스처(`GestureDetector`),
-  날짜(`Date`·`Calendar`·`SimpleDateFormat`), 다른 앱 열기.
+  다른 앱 열기. (`GridView`와 날짜는 그 뒤에 됐다.)
 
 ### 소리 (완료)
 - 앱이 내는 소리는 런타임 안에서 하나로 섞인다 (`audio.rs`의 `Mixer`. 44.1kHz, 스테레오,
@@ -777,7 +837,7 @@ ARM 번역, .so 로딩, OpenGL ES, 구글 플레이 서비스, 게임 호환, �
   다시 쓰지 않아, 쓰이는 객체를 잘못 지웠을 때 그 객체를 읽는 자리에서 바로 멈춘다
   ("쓸어 낸 객체를 읽으려 했습니다"). `reuse`면 평소처럼 자리를 다시 쓴다. CI가 전체
   테스트를 두 가지로 한 번씩 더 돌린다.
-- 확인 (`crates/meari-runtime/tests/gc.rs`): 자바 기본 부품 검사 57개를 런타임 하나에서
+- 확인 (`crates/meari-runtime/tests/gc.rs`): 자바 기본 부품 검사 62개를 런타임 하나에서
   사이사이 수집하며 세 바퀴 돌려도 결과가 진짜 자바와 같고 남는 객체 수가 같다. 스레드가
   객체 90만 개를 만들고 버리는 동안 수집이 스스로 돌고 스레드의 지역 변수만 쥔 객체는
   살아남는다. 스레드 3000개를 차례로 만들고 끝낸다. 움직임 앱을 10분 돌려도 객체 수가
@@ -948,9 +1008,10 @@ ARM 번역, .so 로딩, OpenGL ES, 구글 플레이 서비스, 게임 호환, �
 - 런타임에서 미뤄 둔 것: 메서드 핸들 명령어 넷(`invoke-polymorphic`, `invoke-custom`,
   `const-method-handle`, `const-method-type`; 만나면 이름을 담은 오류로 멈춘다),
   예외의 `getStackTrace`(`printStackTrace`는 설명과 아는 만큼의 자리를 표준 오류에
-  적는다), 리플렉션의 대부분(`Class.getMethod`와 `Method.invoke`만 있다), 배열이 아닌 객체의 `clone()`.
+  적는다), 리플렉션의 대부분(`Class.getMethod`·`forName`과 `Method.invoke`만 있다),
+  런타임이 속을 따로 쥔 객체(뷰, 그림 등)의 `clone()`.
 - 자바 기본 부품에서 아직 없는 것: `RandomAccessFile`, 파일 채널, `Locale`의 언어별 동작(이름만 담는다), `Charset` 객체,
-  `java.util.concurrent`, `java.text`, `java.nio`, `Character`의 유니코드
+  `java.util.concurrent`, `java.text`의 나머지(`MessageFormat` 등), `java.nio`, `Character`의 유니코드
   분류 일부, 16진 실수 읽기, 서식의 `%g`·`%a`·날짜(`%t`). 글자 인코딩은 UTF-8, US-ASCII,
   ISO-8859-1(문자열 변환은 UTF-16도)만 안다. 없는 클래스·메서드를 부르면 자바 예외가
   아니라 이름을 담은 런타임 오류로 멈추고, 앱이 catch할 수 없다.

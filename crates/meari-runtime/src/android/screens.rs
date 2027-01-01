@@ -8,6 +8,7 @@ use super::{activity, ui, ACTIVITY};
 use crate::native::{int, reference, this};
 use crate::{ErrorKind, Native, NativeClass, ObjRef, Result, Runtime, Value};
 
+const INTENT: &str = "Landroid/content/Intent;";
 const MOTION_EVENT: &str = "Landroid/view/MotionEvent;";
 const KEY_EVENT: &str = "Landroid/view/KeyEvent;";
 
@@ -890,7 +891,35 @@ pub(crate) fn activity_methods(class: NativeClass) -> NativeClass {
         .method(
             "getIntent",
             "()Landroid/content/Intent;",
-            |runtime, args| Ok(Some(Value::Ref(activity(runtime, this(args))?.intent))),
+            |runtime, args| {
+                let this = this(args);
+                if let Some(intent) = activity(runtime, this)?.intent {
+                    return Ok(Some(intent.into()));
+                }
+                // 처음 화면은 폰에서처럼 "앱을 켰다"는 Intent로 열린 것이다.
+                let class = runtime.find_class(INTENT)?;
+                let intent = runtime.new_object(class)?;
+                let action = runtime.new_string("android.intent.action.MAIN")?;
+                runtime.call(
+                    INTENT,
+                    "<init>(Ljava/lang/String;)V",
+                    &[intent.into(), action.into()],
+                )?;
+                if let Some(data) = activity_mut(runtime, this) {
+                    data.intent = Some(intent);
+                }
+                Ok(Some(intent.into()))
+            },
+        )
+        .method(
+            "setIntent",
+            "(Landroid/content/Intent;)V",
+            |runtime, args| {
+                if let Some(data) = activity_mut(runtime, this(args)) {
+                    data.intent = reference(args, 1);
+                }
+                Ok(None)
+            },
         )
         .method("setResult", "(I)V", |runtime, args| {
             if let Some(data) = activity_mut(runtime, this(args)) {

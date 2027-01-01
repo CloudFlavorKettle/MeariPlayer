@@ -19,6 +19,28 @@ type CharTest = fn(char) -> bool;
 type CharMap = fn(char) -> Option<char>;
 
 pub(crate) fn register(runtime: &mut Runtime) -> Result<()> {
+    // 이 컴퓨터의 시간대가 그 시각에 UTC와 얼마나 차이 나는지 (밀리초). 손으로 돌리는
+    // 시계에서는 실행할 때마다 같은 결과가 나오도록 언제나 UTC다.
+    runtime.register_intrinsic(
+        "Ljava/util/TimeZone;",
+        "systemOffset",
+        "(J)I",
+        |runtime, args| {
+            if runtime.clock_is_manual() {
+                return Ok(Some(Value::Int(0)));
+            }
+            let offset = chrono::DateTime::from_timestamp_millis(long(args, 0))
+                .map(|utc| {
+                    use chrono::{Offset, TimeZone};
+                    chrono::Local
+                        .offset_from_utc_datetime(&utc.naive_utc())
+                        .fix()
+                        .local_minus_utc()
+                })
+                .unwrap_or(0);
+            Ok(Some(Value::Int(offset.saturating_mul(1000))))
+        },
+    );
     // 실수와 그 비트 표현 사이의 변환.
     runtime.register_intrinsic(FLOAT, "floatToRawIntBits", "(F)I", |_, args| {
         Ok(Some(Value::Int(float(args, 0).to_bits() as i32)))

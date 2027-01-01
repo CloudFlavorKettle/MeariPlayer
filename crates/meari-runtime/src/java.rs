@@ -168,12 +168,25 @@ pub(crate) fn register(runtime: &mut Runtime) -> Result<()> {
                 let class = runtime.class_of(this(args));
                 Ok(Some(runtime.class_object(class)?.into()))
             })
-            // 배열의 복사만 된다 (`values()` 등이 쓴다).
+            // 얕은 복사: 배열은 원소들을, `Cloneable`인 객체는 필드들을 그대로 베낀다.
             .method("clone", "()Ljava/lang/Object;", |runtime, args| {
                 let object = this(args);
                 let class = runtime.class_of(object);
                 let Some(data) = runtime.array(object).cloned() else {
-                    return Err(ErrorKind::Unsupported("배열이 아닌 객체의 clone()".into()).into());
+                    let cloneable = runtime.find_class("Ljava/lang/Cloneable;")?;
+                    if !runtime.is_subclass(class, cloneable) {
+                        let name = class_name(runtime, object);
+                        return Err(runtime.throw("Ljava/lang/CloneNotSupportedException;", &name));
+                    }
+                    // 런타임이 속을 따로 들고 있는 객체(뷰, 그림 등)는 필드만 베껴서는 안 된다.
+                    if runtime.object(object).native != Native::None {
+                        let name = class_name(runtime, object);
+                        return Err(ErrorKind::Unsupported(format!("{name}의 clone()")).into());
+                    }
+                    let fields = runtime.object(object).fields.clone();
+                    let copy = runtime.new_object(class)?;
+                    runtime.object_mut(copy).fields = fields;
+                    return Ok(Some(copy.into()));
                 };
                 let copy = runtime.new_array(class, 0)?;
                 runtime.object_mut(copy).native = Native::Array(data);
@@ -185,9 +198,68 @@ pub(crate) fn register(runtime: &mut Runtime) -> Result<()> {
         NativeClass::new(CLASS, Some(OBJECT))
             .implements(SERIALIZABLE)
             .with(crate::reflect::class_methods)
+            // 이름으로 클래스 찾기 ("a.b.C", 배열은 "[I"·"[La.b.C;").
+            .static_method(
+                "forName",
+                "(Ljava/lang/String;)Ljava/lang/Class;",
+                |runtime, args| {
+                    let Some(name) = reference(args, 0).and_then(|n| runtime.string_value(n))
+                    else {
+                        return Err(runtime.throw(NULL_POINTER_EXCEPTION, "className == null"));
+                    };
+                    let descriptor = if name.starts_with('[') {
+                        name.replace('.', "/")
+                    } else {
+                        format!("L{};", name.replace('.', "/"))
+                    };
+                    // 이름이 이상하면(기본 타입 이름, 빈 글 등) 찾을 것도 없다.
+                    let odd = name.is_empty()
+                        || name.contains('/')
+                        || (!name.starts_with('[') && name.contains(';'));
+                    let class = match runtime.find_class(&descriptor) {
+                        Ok(class) if !odd => class,
+                        Ok(_) => {
+                            return Err(runtime.throw("Ljava/lang/ClassNotFoundException;", &name))
+                        }
+                        Err(error) if matches!(error.kind, ErrorKind::ClassNotFound(_)) => {
+                            return Err(runtime.throw("Ljava/lang/ClassNotFoundException;", &name))
+                        }
+                        Err(error) => return Err(error),
+                    };
+                    runtime.ensure_initialized(class)?;
+                    Ok(Some(runtime.class_object(class)?.into()))
+                },
+            )
             .method("getName", "()Ljava/lang/String;", |runtime, args| {
                 let class = class_of_mirror(runtime, this(args))?;
                 let name = binary_name(&runtime.class(class).descriptor);
+                Ok(Some(runtime.new_string(&name)?.into()))
+            })
+            // 꾸러미와 바깥 클래스의 이름을 뗀 이름. 배열은 뒤에 "[]"가 붙는다.
+            // (이름 없는 클래스는 자바에서는 빈 글이지만 여기서는 번호가 남는다.)
+            .method("getSimpleName", "()Ljava/lang/String;", |runtime, args| {
+                let class = class_of_mirror(runtime, this(args))?;
+                let descriptor = runtime.class(class).descriptor.clone();
+                let depth = descriptor.bytes().take_while(|b| *b == b'[').count();
+                let element = &descriptor[depth..];
+                let base = match element {
+                    "Z" => "boolean",
+                    "B" => "byte",
+                    "C" => "char",
+                    "S" => "short",
+                    "I" => "int",
+                    "J" => "long",
+                    "F" => "float",
+                    "D" => "double",
+                    "V" => "void",
+                    other => other
+                        .trim_start_matches('L')
+                        .trim_end_matches(';')
+                        .rsplit(['/', '$'])
+                        .next()
+                        .unwrap_or(""),
+                };
+                let name = format!("{base}{}", "[]".repeat(depth));
                 Ok(Some(runtime.new_string(&name)?.into()))
             })
             .method("toString", "()Ljava/lang/String;", |runtime, args| {
@@ -251,6 +323,25 @@ pub(crate) fn register(runtime: &mut Runtime) -> Result<()> {
                     .is_some_and(|object| runtime.is_subclass(runtime.class_of(object), class));
                 Ok(Some(Value::Int(is_instance as i32)))
             })
+            // 그 클래스의 것인지 확인하고 그대로 돌려준다 (null은 그대로 null).
+            .method(
+                "cast",
+                "(Ljava/lang/Object;)Ljava/lang/Object;",
+                |runtime, args| {
+                    let class = class_of_mirror(runtime, this(args))?;
+                    if let Some(object) = reference(args, 1) {
+                        if !runtime.is_subclass(runtime.class_of(object), class) {
+                            let message = format!(
+                                "{} cannot be cast to {}",
+                                class_name(runtime, object),
+                                binary_name(&runtime.class(class).descriptor)
+                            );
+                            return Err(runtime.throw("Ljava/lang/ClassCastException;", &message));
+                        }
+                    }
+                    Ok(Some(Value::Ref(reference(args, 1))))
+                },
+            )
             // `assert`를 쓰는 클래스가 초기화할 때 묻는다. assert는 꺼 둔다 (안드로이드와 같다).
             .method("desiredAssertionStatus", "()Z", |_, _| {
                 Ok(Some(Value::Int(0)))
@@ -397,6 +488,78 @@ pub(crate) fn register(runtime: &mut Runtime) -> Result<()> {
     // 다차원 배열(`new int[3][4]`)은 컴파일러가 이 메서드 호출로 바꿔 놓는다.
     runtime.define_class(
         NativeClass::new("Ljava/lang/reflect/Array;", Some(OBJECT))
+            // 어떤 종류인지 모르는 배열의 길이와 칸. 기본형의 칸은 상자(Integer 등)에 담아 준다.
+            .static_method(
+                "getLength",
+                "(Ljava/lang/Object;)I",
+                |runtime, args| match reference(args, 0).and_then(|array| runtime.array(array)) {
+                    Some(data) => Ok(Some(Value::Int(data.len() as i32))),
+                    None => Err(not_an_array(runtime, reference(args, 0))),
+                },
+            )
+            .static_method(
+                "get",
+                "(Ljava/lang/Object;I)Ljava/lang/Object;",
+                |runtime, args| {
+                    use crate::ArrayData;
+                    let index = int(args, 1);
+                    let Some(data) = reference(args, 0).and_then(|array| runtime.array(array))
+                    else {
+                        return Err(not_an_array(runtime, reference(args, 0)));
+                    };
+                    if index < 0 || index as usize >= data.len() {
+                        let message = format!("length={}; index={index}", data.len());
+                        return Err(
+                            runtime.throw("Ljava/lang/ArrayIndexOutOfBoundsException;", &message)
+                        );
+                    }
+                    let at = index as usize;
+                    let (class, key, value) = match data {
+                        ArrayData::Ref(items) => return Ok(Some(Value::Ref(items[at]))),
+                        ArrayData::Boolean(items) => (
+                            "Ljava/lang/Boolean;",
+                            "valueOf(Z)Ljava/lang/Boolean;",
+                            Value::Int(items[at] as i32),
+                        ),
+                        ArrayData::Byte(items) => (
+                            "Ljava/lang/Byte;",
+                            "valueOf(B)Ljava/lang/Byte;",
+                            Value::Int(items[at] as i32),
+                        ),
+                        ArrayData::Char(items) => (
+                            "Ljava/lang/Character;",
+                            "valueOf(C)Ljava/lang/Character;",
+                            Value::Int(items[at] as i32),
+                        ),
+                        ArrayData::Short(items) => (
+                            "Ljava/lang/Short;",
+                            "valueOf(S)Ljava/lang/Short;",
+                            Value::Int(items[at] as i32),
+                        ),
+                        ArrayData::Int(items) => (
+                            "Ljava/lang/Integer;",
+                            "valueOf(I)Ljava/lang/Integer;",
+                            Value::Int(items[at]),
+                        ),
+                        ArrayData::Long(items) => (
+                            "Ljava/lang/Long;",
+                            "valueOf(J)Ljava/lang/Long;",
+                            Value::Long(items[at]),
+                        ),
+                        ArrayData::Float(items) => (
+                            "Ljava/lang/Float;",
+                            "valueOf(F)Ljava/lang/Float;",
+                            Value::Float(items[at]),
+                        ),
+                        ArrayData::Double(items) => (
+                            "Ljava/lang/Double;",
+                            "valueOf(D)Ljava/lang/Double;",
+                            Value::Double(items[at]),
+                        ),
+                    };
+                    runtime.call(class, key, &[value])
+                },
+            )
             .static_method(
                 "newInstance",
                 "(Ljava/lang/Class;I)Ljava/lang/Object;",
@@ -612,6 +775,42 @@ pub(crate) fn register(runtime: &mut Runtime) -> Result<()> {
         NativeClass::new(ENUM, Some(OBJECT))
             .implements(COMPARABLE)
             .implements(SERIALIZABLE)
+            // enum 클래스의 값들 (EnumMap 등이 쓴다).
+            .static_method(
+                "getSharedConstants",
+                "(Ljava/lang/Class;)[Ljava/lang/Enum;",
+                |runtime, args| {
+                    Ok(Some(Value::Ref(enum_constants(
+                        runtime,
+                        reference(args, 0),
+                    )?)))
+                },
+            )
+            .static_method(
+                "valueOf",
+                "(Ljava/lang/Class;Ljava/lang/String;)Ljava/lang/Enum;",
+                |runtime, args| {
+                    let Some(wanted) = reference(args, 1).and_then(|n| runtime.string_value(n))
+                    else {
+                        return Err(runtime.throw(NULL_POINTER_EXCEPTION, "name == null"));
+                    };
+                    let Some(constants) = enum_constants(runtime, reference(args, 0))? else {
+                        return Err(runtime.throw(ILLEGAL_ARGUMENT_EXCEPTION, "enum이 아닙니다"));
+                    };
+                    let values = match runtime.array(constants) {
+                        Some(crate::ArrayData::Ref(values)) => values.clone(),
+                        _ => Vec::new(),
+                    };
+                    for value in values.into_iter().flatten() {
+                        let name = enum_data(runtime, value)?.0;
+                        if name.and_then(|n| runtime.string_value(n)).as_deref() == Some(&wanted) {
+                            return Ok(Some(value.into()));
+                        }
+                    }
+                    let message = format!("{wanted} is not a constant in the enum");
+                    Err(runtime.throw(ILLEGAL_ARGUMENT_EXCEPTION, &message))
+                },
+            )
             .method("compareTo", "(Ljava/lang/Enum;)I", enum_compare)
             .method("compareTo", "(Ljava/lang/Object;)I", enum_compare)
             .method("<init>", "(Ljava/lang/String;I)V", |runtime, args| {
@@ -820,5 +1019,31 @@ fn set_thread_local(
         if let Some(value) = value {
             values.push((thread, value));
         }
+    }
+}
+
+/// `java.lang.reflect.Array`에 배열이 아닌 것을 줬다.
+fn not_an_array(runtime: &mut Runtime, object: Option<ObjRef>) -> crate::Error {
+    match object {
+        None => runtime.throw(NULL_POINTER_EXCEPTION, "array == null"),
+        Some(_) => runtime.throw("Ljava/lang/IllegalArgumentException;", "Not an array"),
+    }
+}
+
+/// enum 클래스의 값들: 컴파일러가 만들어 둔 `values()`를 부른다. enum이 아니면 없다.
+fn enum_constants(runtime: &mut Runtime, class: Option<ObjRef>) -> Result<Option<ObjRef>> {
+    let Some(class) = class else {
+        return Err(runtime.throw(NULL_POINTER_EXCEPTION, "enumType == null"));
+    };
+    let class = class_of_mirror(runtime, class)?;
+    let enum_class = runtime.find_class("Ljava/lang/Enum;")?;
+    if class == enum_class || !runtime.is_subclass(class, enum_class) {
+        return Ok(None);
+    }
+    let descriptor = runtime.class(class).descriptor.clone();
+    let key = format!("values()[{descriptor}");
+    match runtime.call(&descriptor, &key, &[])? {
+        Some(Value::Ref(values)) => Ok(values),
+        _ => Ok(None),
     }
 }

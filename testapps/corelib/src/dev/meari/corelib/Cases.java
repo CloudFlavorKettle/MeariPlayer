@@ -1060,6 +1060,236 @@ public class Cases {
     }
 
     /** 정규식: 찾기, 묶음, 바꾸기, 나누기. */
+    // ---- 날짜와 숫자 서식 ----
+    // 결과가 컴퓨터의 시간대와 언어에 따라 달라지지 않게 시간대와 언어를 언제나 적어 준다.
+
+    static java.text.SimpleDateFormat dateFormat(String pattern, String zone) {
+        java.text.SimpleDateFormat format =
+                new java.text.SimpleDateFormat(pattern, java.util.Locale.US);
+        format.setTimeZone(java.util.TimeZone.getTimeZone(zone));
+        return format;
+    }
+
+    public static String dates() {
+        StringBuilder out = new StringBuilder();
+        java.util.Date zero = new java.util.Date(0);
+        java.util.Date later = new java.util.Date(1700000000123L);
+        out.append(zero.getTime()).append(' ').append(later.getTime());
+        out.append(' ').append(zero.before(later)).append(later.after(zero));
+        out.append(zero.compareTo(later)).append(zero.equals(new java.util.Date(0)));
+        out.append(' ').append(later.hashCode());
+        out.append('|').append(dateFormat("yyyy-MM-dd HH:mm:ss.SSS Z", "UTC").format(zero));
+        out.append('|').append(dateFormat("yyyy-MM-dd HH:mm:ss.SSS Z", "UTC").format(later));
+        out.append('|').append(dateFormat("yyyy-MM-dd'T'HH:mm:ssZ", "Asia/Seoul").format(later));
+        out.append('|').append(dateFormat("EEE, d MMM yyyy h:mm a", "GMT+05:30").format(later));
+        out.append('|').append(dateFormat("EEEE MMMM dd yy G D w", "UTC").format(later));
+        out.append('|').append(dateFormat("yyyy.MM.dd K:mm a, k 'o''clock'", "GMT-08:00")
+                .format(new java.util.Date(86399000L)));
+        // 1970년 앞과 먼 뒷날.
+        out.append('|').append(dateFormat("yyyy-MM-dd HH:mm:ss", "UTC")
+                .format(new java.util.Date(-1L)));
+        out.append('|').append(dateFormat("yyyy-MM-dd EEE", "UTC")
+                .format(new java.util.Date(-2208988800000L)));
+        out.append('|').append(dateFormat("yyyy-MM-dd EEE", "UTC")
+                .format(new java.util.Date(4102444800000L)));
+        return out.toString();
+    }
+
+    public static String dateParsing() throws Exception {
+        StringBuilder out = new StringBuilder();
+        out.append(dateFormat("yyyy-MM-dd HH:mm:ss", "UTC").parse("2024-02-29 13:05:09").getTime());
+        out.append(' ').append(dateFormat("yyyy-MM-dd HH:mm", "Asia/Seoul")
+                .parse("2024-02-29 13:05").getTime());
+        out.append(' ').append(dateFormat("d MMM yyyy h:mm a", "UTC")
+                .parse("3 Oct 1999 11:59 PM").getTime());
+        out.append(' ').append(dateFormat("yyyy-MM-dd'T'HH:mm:ssZ", "UTC")
+                .parse("2001-07-04T12:08:56-0700").getTime());
+        out.append(' ').append(dateFormat("EEEE, MMMM d, yyyy", "UTC")
+                .parse("Friday, March 15, 2024").getTime());
+        out.append(' ').append(dateFormat("yyyyMMdd", "UTC").parse("19700102").getTime());
+        try {
+            dateFormat("yyyy-MM-dd", "UTC").parse("어제");
+            out.append(" 읽힘");
+        } catch (java.text.ParseException e) {
+            out.append(" ParseException@").append(e.getErrorOffset());
+        }
+        java.text.ParsePosition position = new java.text.ParsePosition(3);
+        java.util.Date part = dateFormat("HH:mm", "UTC").parse("at 07:45 sharp", position);
+        out.append(' ').append(part.getTime()).append('@').append(position.getIndex());
+        // 엄격하게 읽으면 없는 날짜는 받지 않는다.
+        java.text.SimpleDateFormat strict = dateFormat("yyyy-MM-dd", "UTC");
+        out.append(' ').append(strict.parse("2023-02-31").getTime());
+        strict.setLenient(false);
+        try {
+            strict.parse("2023-02-31");
+            out.append(" 읽힘");
+        } catch (java.text.ParseException e) {
+            out.append(" 없는날짜");
+        }
+        out.append(' ').append(dateFormat("yyyy-MM-dd", "UTC").toPattern());
+        return out.toString();
+    }
+
+    public static String calendars() {
+        StringBuilder out = new StringBuilder();
+        java.util.Calendar c = new java.util.GregorianCalendar(
+                java.util.TimeZone.getTimeZone("UTC"), java.util.Locale.US);
+        c.clear();
+        c.set(2024, java.util.Calendar.JANUARY, 31, 23, 59, 58);
+        out.append(c.getTimeInMillis());
+        out.append(' ').append(c.get(java.util.Calendar.DAY_OF_WEEK));
+        out.append(' ').append(c.get(java.util.Calendar.DAY_OF_YEAR));
+        out.append(' ').append(c.get(java.util.Calendar.WEEK_OF_YEAR));
+        out.append(' ').append(c.getActualMaximum(java.util.Calendar.DAY_OF_MONTH));
+        c.add(java.util.Calendar.MONTH, 1);
+        out.append('|').append(c.get(java.util.Calendar.YEAR)).append('-')
+                .append(c.get(java.util.Calendar.MONTH) + 1).append('-')
+                .append(c.get(java.util.Calendar.DAY_OF_MONTH));
+        c.add(java.util.Calendar.SECOND, 3);
+        out.append(' ').append(c.get(java.util.Calendar.MONTH) + 1).append('/')
+                .append(c.get(java.util.Calendar.DAY_OF_MONTH)).append(' ')
+                .append(c.get(java.util.Calendar.HOUR_OF_DAY)).append(':')
+                .append(c.get(java.util.Calendar.MINUTE)).append(':')
+                .append(c.get(java.util.Calendar.SECOND));
+        c.roll(java.util.Calendar.DAY_OF_MONTH, 5);
+        out.append(' ').append(c.get(java.util.Calendar.DAY_OF_MONTH));
+        c.set(java.util.Calendar.DAY_OF_WEEK, java.util.Calendar.MONDAY);
+        out.append(' ').append(c.get(java.util.Calendar.DAY_OF_MONTH));
+        c.add(java.util.Calendar.YEAR, -124);
+        out.append('|').append(c.get(java.util.Calendar.YEAR)).append(' ')
+                .append(c.getActualMaximum(java.util.Calendar.DAY_OF_YEAR)).append(' ')
+                .append(c.get(java.util.Calendar.AM_PM)).append(c.get(java.util.Calendar.HOUR));
+        java.util.GregorianCalendar g = new java.util.GregorianCalendar(
+                java.util.TimeZone.getTimeZone("Asia/Seoul"), java.util.Locale.US);
+        g.setTimeInMillis(1700000000123L);
+        out.append('|').append(g.get(java.util.Calendar.YEAR)).append(' ')
+                .append(g.get(java.util.Calendar.HOUR_OF_DAY)).append(' ')
+                .append(g.get(java.util.Calendar.ZONE_OFFSET)).append(' ')
+                .append(g.get(java.util.Calendar.DST_OFFSET)).append(' ')
+                .append(g.get(java.util.Calendar.MILLISECOND)).append(' ')
+                .append(g.isLeapYear(1900)).append(g.isLeapYear(2000)).append(g.isLeapYear(2024));
+        java.util.Calendar other = (java.util.Calendar) g.clone();
+        other.add(java.util.Calendar.DAY_OF_MONTH, 1);
+        out.append(' ').append(g.before(other)).append(g.equals(other)).append(g.compareTo(other));
+        out.append(' ').append(other.getTime().getTime() - g.getTime().getTime());
+        // 시간대.
+        java.util.TimeZone seoul = java.util.TimeZone.getTimeZone("Asia/Seoul");
+        out.append('|').append(seoul.getID()).append(' ').append(seoul.getRawOffset())
+                .append(' ').append(seoul.getOffset(0L)).append(' ')
+                .append(seoul.inDaylightTime(new java.util.Date(0)));
+        out.append(' ').append(java.util.TimeZone.getTimeZone("GMT+9").getRawOffset());
+        out.append(' ').append(java.util.TimeZone.getTimeZone("GMT-03:30").getID());
+        out.append(' ').append(java.util.TimeZone.getTimeZone("UTC").getRawOffset());
+        return out.toString();
+    }
+
+    public static String decimalFormats() throws Exception {
+        java.text.DecimalFormatSymbols us = new java.text.DecimalFormatSymbols(java.util.Locale.US);
+        StringBuilder out = new StringBuilder();
+        String[] patterns = {"#,##0.00", "0.###", "#", "000.0", "#,##0%", "$#,##0.00;($#,##0.00)",
+                "0.00E0", "#.##", "'#'0"};
+        double[] values = {0, 1234567.891, -1234.5, 0.125, 2.675, 0.5, 1.5, 999.995, 1e-4};
+        for (String pattern : patterns) {
+            java.text.DecimalFormat format = new java.text.DecimalFormat(pattern, us);
+            out.append(pattern).append(':');
+            for (double value : values) {
+                out.append(' ').append(format.format(value));
+            }
+            out.append(' ').append(format.format(9007199254740993L));
+            out.append('|');
+        }
+        java.text.DecimalFormat plain = new java.text.DecimalFormat("#,##0.###", us);
+        out.append(plain.parse("1,234.5").getClass().getSimpleName()).append(plain.parse("1,234.5"));
+        out.append(' ').append(plain.parse("-42").getClass().getSimpleName()).append(plain.parse("-42"));
+        out.append(' ').append(plain.parse("12abc"));
+        try {
+            plain.parse("abc");
+            out.append(" 읽힘");
+        } catch (java.text.ParseException e) {
+            out.append(" ParseException");
+        }
+        plain.setMinimumFractionDigits(2);
+        plain.setMaximumFractionDigits(2);
+        plain.setRoundingMode(java.math.RoundingMode.HALF_UP);
+        out.append(' ').append(plain.format(1.005)).append(' ').append(plain.format(2.5));
+        plain.setGroupingUsed(false);
+        out.append(' ').append(plain.format(1234567)).append(' ')
+                .append(plain.format(new java.math.BigDecimal("123456789012345678901234567890.125")));
+        out.append(' ').append(new java.text.DecimalFormat("0.0", us).format(Double.NaN));
+        java.text.NumberFormat number = java.text.NumberFormat.getInstance(java.util.Locale.US);
+        out.append(' ').append(number.format(1234567.8912)).append(' ').append(number.format(-5));
+        java.text.NumberFormat whole = java.text.NumberFormat.getIntegerInstance(java.util.Locale.US);
+        out.append(' ').append(whole.format(2.5)).append(' ').append(whole.format(3.5));
+        java.text.NumberFormat percent = java.text.NumberFormat.getPercentInstance(java.util.Locale.US);
+        out.append(' ').append(percent.format(0.256));
+        return out.toString();
+    }
+
+    // ---- JSON ----
+    // org.json은 진짜 자바에 없어서, 기대 결과를 만들 때는 메아리가 가져온 것과 같은 소스를 함께
+    // 컴파일해 돌린다 (build.sh). 같은 코드가 메아리에서도 같은 답을 내는지 보는 검사다.
+
+    public static String json() throws Exception {
+        StringBuilder out = new StringBuilder();
+        org.json.JSONObject object = new org.json.JSONObject(
+                "{\"이름\": \"메아리\", \"판\": 3, \"비율\": 0.25, \"큰수\": 12345678901234,"
+                + " \"켜짐\": true, \"없음\": null, \"목록\": [1, \"둘\", [3.5, false], {\"a\": \"b\"}],"
+                + " \"글\": \"줄\\n바꿈 \\u0041 \\\"따옴표\\\" \\/\"}");
+        out.append(object.getString("이름")).append(' ').append(object.getInt("판"));
+        out.append(' ').append(object.getDouble("비율")).append(' ').append(object.getLong("큰수"));
+        out.append(' ').append(object.getBoolean("켜짐")).append(' ').append(object.isNull("없음"));
+        out.append(' ').append(object.has("없는것")).append(' ').append(object.optString("없는것", "기본"));
+        out.append(' ').append(object.optInt("이름", -1)).append(' ').append(object.length());
+        org.json.JSONArray list = object.getJSONArray("목록");
+        out.append('|').append(list.length()).append(' ').append(list.getInt(0)).append(' ')
+                .append(list.getString(1)).append(' ').append(list.getJSONArray(2).getDouble(0))
+                .append(' ').append(list.getJSONArray(2).getBoolean(1)).append(' ')
+                .append(list.getJSONObject(3).getString("a")).append(' ').append(list.opt(9));
+        out.append('|').append(object.getString("글").replace('\n', '/'));
+        out.append('|').append(object.toString());
+        out.append('|').append(list.toString(2).replace('\n', '/'));
+        // 만들기.
+        org.json.JSONObject made = new org.json.JSONObject();
+        made.put("b", 1).put("a", "x\ty").put("c", 1.5).put("d", org.json.JSONObject.NULL);
+        made.put("e", new org.json.JSONArray().put(1).put(true).put("s").put(2.0));
+        made.accumulate("f", 1);
+        made.accumulate("f", 2);
+        made.put("g", new org.json.JSONArray(Arrays.asList("가", 2, null)));
+        made.put("h", new org.json.JSONArray(new int[] {7, 8, 9}));
+        out.append('|').append(made.toString());
+        made.remove("b");
+        Iterator<String> keys = made.keys();
+        out.append('|');
+        while (keys.hasNext()) out.append(keys.next());
+        out.append(' ').append(made.names().length());
+        out.append(' ').append(org.json.JSONObject.quote("따\"옴\\표"));
+        out.append(' ').append(org.json.JSONObject.numberToString(Double.valueOf(3.0)));
+        out.append(' ').append(new org.json.JSONStringer().object().key("k").array().value(1)
+                .value("v").endArray().endObject().toString());
+        // 틀린 것들.
+        String[] bad = {"{", "[1,", "{\"a\" 1}", "tru", "{\"a\":}", ""};
+        for (String text : bad) {
+            try {
+                new org.json.JSONTokener(text).nextValue().toString();
+                new org.json.JSONObject(text);
+                out.append(" 읽힘");
+            } catch (org.json.JSONException e) {
+                out.append(" 틀림");
+            }
+        }
+        try {
+            object.getInt("이름");
+        } catch (org.json.JSONException e) {
+            out.append(' ').append(e.getMessage());
+        }
+        try {
+            made.put("nan", Double.NaN);
+        } catch (org.json.JSONException e) {
+            out.append(' ').append(e.getMessage());
+        }
+        return out.toString();
+    }
+
     public static String regex() {
         StringBuilder out = new StringBuilder();
         java.util.regex.Pattern date = java.util.regex.Pattern.compile("(\\d{4})-(\\d\\d)-(\\d\\d)");

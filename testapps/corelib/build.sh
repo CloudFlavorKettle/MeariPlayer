@@ -18,10 +18,13 @@ work="$(mktemp -d)"
 trap 'rm -rf "$work"' EXIT
 
 mkdir -p "$work/classes" "$work/dex"
-javac -encoding UTF-8 --release 8 -Xlint:-options -d "$work/classes" \
-    $(find "$here/src" -name '*.java')
+# org.json은 진짜 자바에 없다. 기대 결과를 만들 때만 메아리가 가져온 것과 같은 소스를 함께
+# 컴파일하고, 검사용 DEX에는 넣지 않는다 (메아리에서는 core.dex의 것이 쓰인다).
+json="$here/../../third_party/aosp-libcore/src/org/json"
+javac -encoding UTF-8 --release 8 -Xlint:-options -nowarn -d "$work/classes" \
+    $(find "$here/src" -name '*.java') "$json"/*.java
 java -cp "$work/classes" dev.meari.corelib.Expected > "$fixtures/corelib.expected.txt"
-classes=$(find "$work/classes" -name '*.class' ! -name 'Expected*')
+classes=$(find "$work/classes" -name '*.class' ! -name 'Expected*' ! -path '*/org/json/*')
 java -cp "$R8_JAR" com.android.tools.r8.D8 --min-api 24 --lib "$android_jar" \
     --release --output "$work/dex" $classes
 cp "$work/dex/classes.dex" "$fixtures/corelib.dex"

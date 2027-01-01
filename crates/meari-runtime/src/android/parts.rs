@@ -1309,6 +1309,21 @@ pub(crate) fn activity_methods(class: NativeClass) -> NativeClass {
     const MENU: &str = "Ldev/meari/android/MenuImpl;";
     let class = class
         .method(
+            "getComponentName",
+            "()Landroid/content/ComponentName;",
+            |runtime, args| {
+                let class = runtime.class_of(crate::native::this(args));
+                let name = crate::runtime::binary_name(&runtime.class(class).descriptor);
+                let package = runtime.package().unwrap_or_default().to_string();
+                let (package, name) = (runtime.new_string(&package)?, runtime.new_string(&name)?);
+                runtime.call(
+                    "Landroid/content/ComponentName;",
+                    "of(Ljava/lang/String;Ljava/lang/String;)Landroid/content/ComponentName;",
+                    &[package.into(), name.into()],
+                )
+            },
+        )
+        .method(
             "getFragmentManager",
             "()Landroid/app/FragmentManager;",
             |runtime, args| {
@@ -1463,6 +1478,30 @@ pub(crate) fn register_app_info(runtime: &mut Runtime) {
         let name = runtime.app_version.1.clone();
         string_or_null(runtime, name)
     });
+    // 매니페스트에 적힌 화면의 값들: 이름, 종류, 값이 차례로 든 글들. 그런 화면이 없으면 null.
+    runtime.register_intrinsic(
+        HOST,
+        "activityMetaData",
+        "(Ljava/lang/String;)[Ljava/lang/String;",
+        |runtime, args| {
+            let name = reference(args, 0)
+                .and_then(|name| runtime.string_value(name))
+                .unwrap_or_default();
+            let found = runtime
+                .activity_meta
+                .iter()
+                .find(|(class, _)| *class == name)
+                .map(|(_, values)| values.clone());
+            let Some(values) = found else {
+                return Ok(Some(Value::NULL));
+            };
+            let texts: Vec<String> = values
+                .into_iter()
+                .flat_map(|(name, kind, text)| [name, kind.to_string(), text])
+                .collect();
+            Ok(Some(super::string_array(runtime, &texts)?.into()))
+        },
+    );
     runtime.register_intrinsic(HOST, "versionCode", "()I", |runtime, _| {
         Ok(Some(Value::Int(runtime.app_version.0)))
     });

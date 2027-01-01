@@ -182,6 +182,9 @@ public final class Host {
 
     public static native int versionCode();
 
+    /** 매니페스트에 적힌 화면의 값들 (이름, 종류 "s"·"i"·"b", 값이 차례로). 그런 화면이 없으면 null. */
+    public static native String[] activityMetaData(String className);
+
     /** 색 리소스의 값. 색이 아니면 null. */
     public static native Integer resourceColor(int id);
 
