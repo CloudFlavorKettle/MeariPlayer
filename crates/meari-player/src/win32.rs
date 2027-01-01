@@ -252,6 +252,11 @@ impl Window {
         self.state.borrow_mut().app.take_notices()
     }
 
+    /// 앱의 객체들이 차지하는 메모리의 형편.
+    pub fn memory(&self) -> meari_runtime::Memory {
+        self.state.borrow().app.memory()
+    }
+
     pub fn commands(&self) -> Vec<DrawCommand> {
         self.state.borrow().commands.clone()
     }

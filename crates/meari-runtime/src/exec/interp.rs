@@ -280,6 +280,34 @@ impl Task for InterpreterTask {
         }
         drive(runtime, &mut self.frames, true, injected)
     }
+
+    fn trace(&self, visit: &mut dyn FnMut(ObjRef)) {
+        for frame in &self.frames {
+            let Frame {
+                method: _,
+                class: _,
+                ret: _,
+                dex: _,
+                code: _,
+                registers,
+                pc: _,
+                result,
+                exception,
+                call_pc: _,
+            } = frame;
+            for register in registers {
+                if let Slot::Ref(object) = register {
+                    visit(*object);
+                }
+            }
+            if let Some(Value::Ref(Some(object))) = result {
+                visit(*object);
+            }
+            if let Some(object) = exception {
+                visit(*object);
+            }
+        }
+    }
 }
 
 /// 호출 기록의 맨 위 메서드부터 실행해 나간다. `pausable`이면 런타임이 멈추라고 할 때

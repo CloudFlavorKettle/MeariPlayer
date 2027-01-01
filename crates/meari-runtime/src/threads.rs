@@ -58,6 +58,9 @@ enum Blocker {
 }
 
 struct Thread {
+    /// 스레드마다 다른 번호. 자리(`list`의 순번)는 끝난 스레드의 것을 다시 쓰지만 이
+    /// 번호는 다시 쓰지 않는다. main이 0.
+    id: usize,
     /// 자바의 `Thread` 객체. main은 누가 물어볼 때 만든다.
     object: Option<ObjRef>,
     /// 이어 갈 실행. main은 없다. 실행 중에는 잠시 꺼내 둔다.
@@ -77,8 +80,9 @@ struct Thread {
 }
 
 impl Thread {
-    fn new(object: Option<ObjRef>, task: Option<Box<dyn Task>>) -> Thread {
+    fn new(id: usize, object: Option<ObjRef>, task: Option<Box<dyn Task>>) -> Thread {
         Thread {
+            id,
             object,
             task,
             finished: false,
@@ -89,6 +93,80 @@ impl Thread {
             interrupted: false,
             woken_by_interrupt: false,
         }
+    }
+}
+
+impl Thread {
+    /// 끝났고 자바의 `Thread` 객체도 사라져서, 새 스레드가 다시 써도 되는 자리인가.
+    fn is_vacant(&self) -> bool {
+        self.finished && self.object.is_none() && self.id != 0
+    }
+}
+
+// ---- 쓰레기 수집이 쓰는 것 ----
+
+impl Threads {
+    /// 지금이 쓰레기 수집을 해도 되는 때인가: main이 아무 자바 코드도 실행하고 있지
+    /// 않고, 다른 스레드는 모두 멈춰서 자기 실행(Task)을 제자리에 두고 있을 때.
+    pub(crate) fn quiet(&self) -> bool {
+        self.current == 0 && self.list.iter().skip(1).all(|thread| !thread.active)
+    }
+
+    /// 스레드들이 쥐고 있는 객체를 모두 알려 준다. 끝난 스레드의 `Thread` 객체는 빼고
+    /// 알려 준다: 앱이 더 쥐고 있지 않으면 그 스레드의 자리를 비울 수 있다
+    /// ([`Threads::release_finished`]).
+    pub(crate) fn trace(&self, visit: &mut dyn FnMut(ObjRef)) {
+        for thread in &self.list {
+            let Thread {
+                id: _,
+                object,
+                task,
+                finished,
+                blocker,
+                frames: _,
+                active: _,
+                top_depth: _,
+                interrupted: _,
+                woken_by_interrupt: _,
+            } = thread;
+            if let (Some(object), false) = (object, finished) {
+                visit(*object);
+            }
+            if let Some(task) = task {
+                task.trace(visit);
+            }
+            match blocker {
+                Some(Blocker::Monitor(object)) | Some(Blocker::Wait { object, .. }) => {
+                    visit(*object)
+                }
+                Some(Blocker::Sleep { .. }) | Some(Blocker::Join { .. }) | None => {}
+            }
+        }
+        for object in self.monitors.keys() {
+            visit(*object);
+        }
+        for queued in &self.queue {
+            visit(queued.message);
+        }
+    }
+
+    /// 끝난 스레드 가운데 `Thread` 객체가 살아남지 못한 것의 자리를 비운다.
+    pub(crate) fn release_finished(&mut self, marks: &crate::heap::Marks) {
+        for thread in &mut self.list {
+            if thread.finished && thread.object.is_some_and(|object| !marks.is_set(object)) {
+                thread.object = None;
+                thread.task = None;
+            }
+        }
+    }
+
+    /// 아직 끝나지 않은 스레드들의 번호.
+    pub(crate) fn running_ids(&self) -> Vec<usize> {
+        self.list
+            .iter()
+            .filter(|thread| !thread.finished)
+            .map(|thread| thread.id)
+            .collect()
     }
 }
 
@@ -122,11 +200,13 @@ pub(crate) struct Threads {
     wall_start: i64,
     order: u64,
     queue: Vec<Queued>,
+    /// 다음에 만들 스레드의 번호.
+    next_id: usize,
 }
 
 impl Threads {
     pub(crate) fn new() -> Threads {
-        let mut main = Thread::new(None, None);
+        let mut main = Thread::new(0, None, None);
         main.active = true;
         Threads {
             list: vec![main],
@@ -141,6 +221,7 @@ impl Threads {
                 .map_or(0, |elapsed| elapsed.as_millis() as i64),
             order: 0,
             queue: Vec::new(),
+            next_id: 1,
         }
     }
 
@@ -182,6 +263,14 @@ impl Runtime {
             self.threads.wall_start =
                 MANUAL_WALL_START - (self.now_nanos() / NANOS_PER_MILLI) as i64;
         }
+    }
+
+    /// 손으로 돌리는 시계를 0에서 시작한다. 아직 아무 코드도 돌리지 않은 런타임에서만
+    /// 쓴다 (시계가 거꾸로 가면 안 된다). 이렇게 시작하면 앱이 보는 시각이 실행할
+    /// 때마다 똑같다.
+    pub(crate) fn start_manual_clock(&mut self) {
+        self.threads.clock = Clock::Manual(0);
+        self.threads.wall_start = MANUAL_WALL_START;
     }
 
     /// `to` 시각이 될 때까지 쉰다. 진짜 시계에서는 조금만 자고 돌아온다 (부르는 쪽이
@@ -462,6 +551,7 @@ impl Runtime {
     /// 밀린 일을 한 바퀴 한다: 때가 된 쪽지들을 main에서 처리하고, 돌 수 있는 스레드를
     /// 한 차례씩 돌린다. 한 일이 있었으면 `true`.
     pub fn run_pending(&mut self) -> Result<bool> {
+        self.collect_garbage_if_due();
         let mut worked = false;
         // 이번 바퀴를 시작할 때 때가 된 쪽지만 처리한다 (처리 중에 생긴 것은 다음 바퀴).
         let now = self.now_nanos();
@@ -609,7 +699,9 @@ impl Runtime {
     }
 
     fn start_thread(&mut self, object: ObjRef) -> Result<()> {
-        if self.threads.list.len() >= MAX_THREADS {
+        // 끝났고 아무도 찾지 않는 스레드의 자리가 있으면 다시 쓴다.
+        let vacant = self.threads.list.iter().position(Thread::is_vacant);
+        if vacant.is_none() && self.threads.list.len() >= MAX_THREADS {
             return Err(self.throw(crate::java::OUT_OF_MEMORY_ERROR, "스레드가 너무 많습니다"));
         }
         let class = self.class_of(object);
@@ -618,9 +710,13 @@ impl Runtime {
             .ok_or_else(|| ErrorKind::MethodNotFound("java.lang.Thread->run()V".into()))?;
         let executor = self.executor.clone();
         let task = executor.spawn(self, method, &[object.into()])?;
-        self.threads
-            .list
-            .push(Thread::new(Some(object), Some(task)));
+        let id = self.threads.next_id;
+        self.threads.next_id += 1;
+        let thread = Thread::new(id, Some(object), Some(task));
+        match vacant {
+            Some(index) => self.threads.list[index] = thread,
+            None => self.threads.list.push(thread),
+        }
         Ok(())
     }
 
@@ -799,8 +895,8 @@ pub(crate) fn register(runtime: &mut Runtime) {
 }
 
 impl Runtime {
-    /// 지금 도는 스레드의 번호 (main이 0).
+    /// 지금 도는 스레드의 번호 (main이 0). 스레드마다 다르고 다시 쓰이지 않는다.
     pub(crate) fn current_thread(&self) -> usize {
-        self.threads.current
+        self.threads.list[self.threads.current].id
     }
 }

@@ -28,6 +28,8 @@ const USAGE: &str = "\
                          키를 누르거나 뗌 (left, right, up, down, back, enter, space, menu, a~z, 0~9)
   meari run <apk> --headless [--click X,Y | --wait 밀리초]...
                          창 없이 실행하고 화면 내용을 글로 출력
+  meari run <apk> ... --memory
+                         끝낼 때 앱의 객체 수와 쓰레기 수집 횟수를 출력
   meari manager          메아리 관리 창을 띄움 (윈도우. meariw를 그냥 실행한 것과 같음)
   meari register         .apk 파일을 더블클릭하면 메아리로 열리게 등록 (윈도우)
   meari unregister       등록 해제 (윈도우)
@@ -279,6 +281,8 @@ struct RunOptions {
     headless: bool,
     /// 차례로 할 일들. 있으면 다 한 뒤 바로 끝낸다.
     steps: Vec<Step>,
+    /// 끝낼 때 앱의 객체 수와 쓰레기 수집 횟수를 알려 준다.
+    memory: bool,
 }
 
 /// `meari run`이 창을 띄운 뒤 차례로 하는 일.
@@ -299,11 +303,13 @@ fn parse_run_options(args: &[&str]) -> Option<RunOptions> {
     let mut options = RunOptions {
         headless: false,
         steps: Vec::new(),
+        memory: false,
     };
     let mut args = args.iter();
     while let Some(&arg) = args.next() {
         match arg {
             "--headless" => options.headless = true,
+            "--memory" => options.memory = true,
             "--click" => {
                 let (x, y) = args.next()?.split_once(',')?;
                 options
@@ -450,6 +456,21 @@ fn cmd_run(path: &str, options: RunOptions) -> Result<(), Box<dyn std::error::Er
             }
         }
         print_screen(&mut screen)?;
+    }
+    if options.memory {
+        let memory = match &screen {
+            Screen::Headless(app) => app.memory(),
+            #[cfg(windows)]
+            Screen::Window(window) => window.memory(),
+        };
+        println!();
+        println!(
+            "메모리: 객체 {}개 (약 {}KB). 쓰레기 수집 {}번, 지운 객체 {}개.",
+            memory.objects,
+            memory.bytes / 1024,
+            memory.collections,
+            memory.freed
+        );
     }
     Ok(())
 }

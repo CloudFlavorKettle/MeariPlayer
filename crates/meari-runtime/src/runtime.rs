@@ -44,7 +44,7 @@ fn core_dex() -> Result<Rc<LoadedDex>> {
 
 /// 실행 중인 앱 하나의 세계: 클래스, 객체, 메서드 호출.
 pub struct Runtime {
-    classes: Vec<Class>,
+    pub(crate) classes: Vec<Class>,
     methods: Vec<Method>,
     by_descriptor: HashMap<String, ClassId>,
     /// DEX에 있지만 아직 쓰인 적이 없어 준비하지 않은 클래스들.
@@ -52,17 +52,20 @@ pub struct Runtime {
     /// DEX 클래스의 메서드 가운데 런타임이 Rust로 대신 구현하는 것들.
     /// 키는 `Lcls;->name(sig)ret`. 클래스를 준비할 때 본문으로 끼워 넣는다.
     intrinsics: HashMap<String, NativeFn>,
-    heap: Heap,
+    pub(crate) heap: Heap,
+    /// 검사용: 기회가 있을 때마다 쓰레기 수집을 한다 (환경 변수 `MEARI_GC_STRESS`가
+    /// 있으면 켜진다).
+    pub(crate) gc_stress: bool,
     /// 문자열 상수는 내용이 같으면 같은 객체여야 한다.
-    interned: HashMap<String, ObjRef>,
+    pub(crate) interned: HashMap<String, ObjRef>,
     pub(crate) executor: Rc<dyn Executor>,
     /// 지금 실행 중인 자바 메서드의 수 (네이티브 포함).
     pub(crate) frames: usize,
     pub(crate) native_depth: usize,
-    link_depth: usize,
+    pub(crate) link_depth: usize,
     /// 마지막으로 catch 블록이 받은 예외와, 그때까지 지나온 위치들. 같은 예외를 다시
     /// 던지면(finally가 그렇게 한다) 처음 난 자리를 잃지 않도록 이어 붙인다.
-    caught: Option<(ObjRef, Vec<String>)>,
+    pub(crate) caught: Option<(ObjRef, Vec<String>)>,
     /// 화면을 다시 그려야 하는 변화가 있었는가.
     redraw_requested: bool,
     /// 앱이 `System.out`·`System.err`에 쓴 글을 모아 두는 곳. `None`이면 이 프로그램의
@@ -86,7 +89,7 @@ pub struct Runtime {
     notices: Vec<String>,
     notices_taken: usize,
     /// 키보드 입력을 먼저 받는 뷰.
-    focused_view: Option<ObjRef>,
+    pub(crate) focused_view: Option<ObjRef>,
     /// 쌓여 있는 화면(Activity)들. 마지막이 지금 보이는 것이다.
     pub(crate) activities: Vec<ObjRef>,
     /// 앱이 열어 달라고 한 화면들: (Intent, 요청 번호. 결과를 바라지 않으면 음수).
@@ -171,6 +174,7 @@ impl Runtime {
             pending: HashMap::new(),
             intrinsics: HashMap::new(),
             heap: Heap::default(),
+            gc_stress: std::env::var_os("MEARI_GC_STRESS").is_some(),
             interned: HashMap::new(),
             executor,
             frames: 0,
@@ -195,6 +199,10 @@ impl Runtime {
             key_down_time: 0,
             threads: crate::threads::Threads::new(),
         };
+        // 그냥 켜면 쓸어 낸 자리를 다시 쓰지 않아, 지워진 객체를 가리키는 잘못이 바로
+        // 드러난다. `reuse`로 켜면 자리를 다시 쓰는 평소의 길을 자주 지나가게 한다.
+        runtime.heap.quarantine =
+            runtime.gc_stress && std::env::var_os("MEARI_GC_STRESS").is_some_and(|v| v != "reuse");
         // AOSP에서 가져온 자바 기본 부품을 먼저 올리고(쓰일 때 준비된다), 그 위에
         // 런타임이 직접 구현하는 클래스들을 등록한다.
         runtime.load_shared_dex(core_dex()?)?;

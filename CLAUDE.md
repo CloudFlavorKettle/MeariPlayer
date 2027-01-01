@@ -43,7 +43,7 @@ Wine처럼 앱의 요청을 가로채 윈도우 기능으로 대답한다.
 - 구현 언어: Rust (stable). 라이선스: Apache-2.0.
 - 화면: 윈도우 기본 컨트롤을 쓰지 않는다. 뷰가 `Canvas` 인터페이스에 직접 그리고,
   Win32 구현과 테스트용 헤드리스 구현이 같은 인터페이스를 쓴다.
-- 객체 힙: 핸들(인덱스) 방식. 나중에 GC를 넣을 수 있게 한다.
+- 객체 힙: 핸들(인덱스) 방식. 쓰레기 수집은 표시하고 쓸어 내기(객체를 옮기지 않는다).
 - 손상된 입력(APK, DEX, 바이너리 XML)에서 패닉하지 않고 오류를 돌려준다.
 - 사용자에게 보이는 메시지와 코드 주석은 한국어로 쓴다.
 - 앱의 파일은 `%LOCALAPPDATA%\Meari\<패키지 이름>\`에 둔다 (윈도우 밖에서는
@@ -62,7 +62,8 @@ crates/
   meari-runtime/   메아리 런타임                                 (있음)
     runtime.rs       클래스 준비, 객체, 메서드 호출
     exec/            Executor 트레이트 + 해석기 (JIT 교체 지점). Dalvik 명령어 전부
-    heap.rs          객체 저장소 (핸들 방식)
+    heap.rs          객체 저장소 (핸들 방식): 만들기, 표시하기, 쓸어 내기
+    gc.rs            쓰레기 수집: 언제 할지, 어디서부터 찾을지(뿌리)
     java.rs          런타임이 직접 구현하는 자바 클래스 (Object, Class, Throwable과 기본 예외,
                      Enum, System, ThreadLocal)
     threads.rs       스레드(차례대로 조금씩 돌리기), 잠금(synchronized)·wait·notify, 시계,
@@ -141,6 +142,9 @@ cargo run -- run tests/fixtures/counter.apk --click 200,45 # 두 번 실행하�
 cargo run -- run tests/fixtures/motion.apk --headless --wait 5000 --keydown left --keyup left
                                                            # 시간을 흘려보내고(밀리초) 키를 누르고 뗀다.
                                                            # --wait가 있으면 진짜로 기다리지 않는다
+cargo run -- run tests/fixtures/motion.apk --headless --wait 60000 --memory
+                                                           # 끝낼 때 객체 수와 쓰레기 수집 횟수를 출력
+MEARI_GC_STRESS=1 cargo test                 # 쓰레기 수집을 기회마다 돌리며 테스트 (=reuse도 있다)
 cargo build && target\debug\meariw                        # 관리 창 (윈도우). `meari manager`도 같다
 cargo build && target\debug\meari register                 # .apk 더블클릭 등록 (윈도우)
 target\debug\meari unregister                              # 등록 해제
@@ -207,8 +211,7 @@ ARM 번역, .so 로딩, OpenGL ES, 구글 플레이 서비스, 게임 호환, �
   메아리에서 돌린 결과를 비교한다 (`crates/meari-runtime/tests/interp.rs`). 같은
   프로그램을 D8의 배포 방식과 디버그 방식으로 각각 변환해 둘 다 돌린다. 자바 컴파일러가
   내놓지 않는 명령어들은 `exec/interp.rs`의 단위 테스트가 손으로 짠 바이트코드로 확인한다.
-- 다음 후보: 리소스와 XML
-  레이아웃 읽기, 쓰레기 수집.
+- 다음 후보였던 리소스와 XML 레이아웃 읽기, 쓰레기 수집은 아래에서 했다.
 
 ### 통합: `.apk` 더블클릭 실행 (완료)
 - `meari register`가 현재 사용자의 레지스트리에 파일 연결을 쓴다 (관리자 권한 불필요).
@@ -279,7 +282,45 @@ ARM 번역, .so 로딩, OpenGL ES, 구글 플레이 서비스, 게임 호환, �
   비교한다 (`crates/meari-runtime/tests/corelib.rs`). 구현마다 달라도 되는 동작
   (`HashMap`의 순서, `skip`이 건너뛰는 양)에는 검사가 기대지 않게 썼다.
 - 파일을 더하는 방법은 `third_party/aosp-libcore/README.md`.
-- 다음 후보: 정규식, 쓰레기 수집.
+- 다음 후보: 정규식.
+
+### 쓰레기 수집 (완료)
+- 쓰이지 않는 객체를 지운다. 방식은 "표시하고 쓸어 내기"(`heap.rs`, `gc.rs`): 뿌리에서
+  닿는 객체에 표시하고 나머지를 지운다. 객체는 자리를 옮기지 않아 번호(핸들)가 그대로이고,
+  지운 자리는 새 객체가 다시 쓴다.
+- 뿌리: 클래스의 static 필드와 `Class` 객체, 문자열 상수, 쌓인 화면(Activity)과 열어
+  달라고 한 화면, 키보드 초점, 누르고 있는 터치, 스레드(멈춰 있는 실행의 지역 변수,
+  `Thread` 객체, 쥐고 있거나 기다리는 `synchronized`), main의 할 일 줄, 마지막으로 잡힌 예외.
+- "조용한 때"에만 한다: main이 아무 자바 코드도 실행하고 있지 않고 다른 스레드는 모두
+  멈춰 있을 때 (`App::tick`의 첫머리, 터치·키를 전한 뒤). 런타임의 Rust 코드가 지역
+  변수로 잠깐 쥔 객체는 찾을 수 없어서, 그런 코드가 도는 동안에는 하지 않는다. 그래서:
+  - 런타임의 Rust 코드는 객체를 오래 쥘 때 반드시 뿌리에서 닿는 곳에 둔다. 객체를 쥐는
+    필드를 새로 만들면 `Native::trace`(heap.rs)나 `Runtime::roots`(gc.rs),
+    `Threads::trace`에 적는다. 이 함수들은 필드를 빠짐없이 적게 되어 있어(`..` 없음)
+    `Native`·`ViewData`·`ActivityData`·`Frame`·`Thread`에 필드를 더하면 컴파일이 멈춘다.
+  - main 스레드가 한 번에 오래 도는 동안(긴 onCreate, main이 join으로 기다리는 동안)에는
+    수집하지 않는다. 그 일이 끝난 뒤에 한다.
+  - 실행기(`exec::Task`)는 멈춰 있는 실행이 쥔 객체를 알려 주는 `trace`를 구현해야 한다.
+- 때: 마지막 수집 뒤에 새로 만든 것이 그때 살아남은 것만큼(적어도 객체 5만 개 또는 8MB)
+  쌓이면 한다. 살아 있는 것이 많을수록 드물게 한다.
+- 끝난 스레드: 앱이 그 `Thread` 객체를 더 쥐고 있지 않으면 수집 때 자리를 비워 새
+  스레드가 다시 쓴다 (한꺼번에 둘 수 있는 스레드는 1024개). 끝난 스레드의 `ThreadLocal`
+  값도 그때 치운다.
+- `MEARI_GC_STRESS`: 환경 변수를 주면 기회가 있을 때마다 수집한다. `1`이면 지운 자리를
+  다시 쓰지 않아, 쓰이는 객체를 잘못 지웠을 때 그 객체를 읽는 자리에서 바로 멈춘다
+  ("쓸어 낸 객체를 읽으려 했습니다"). `reuse`면 평소처럼 자리를 다시 쓴다. CI가 전체
+  테스트를 두 가지로 한 번씩 더 돌린다.
+- 확인 (`crates/meari-runtime/tests/gc.rs`): 자바 기본 부품 검사 49개를 런타임 하나에서
+  사이사이 수집하며 세 바퀴 돌려도 결과가 진짜 자바와 같고 남는 객체 수가 같다. 스레드가
+  객체 90만 개를 만들고 버리는 동안 수집이 스스로 돌고 스레드의 지역 변수만 쥔 객체는
+  살아남는다. 스레드 3000개를 차례로 만들고 끝낸다. 움직임 앱을 10분 돌려도 객체 수가
+  같고, 닫은 화면의 뷰들은 지워진다.
+- Dodge: 30초쯤 하는 동안 객체 8천여 개가 쌓이던 것이 수집 뒤 천 개쯤으로 줄어든다.
+  손으로 돌리는 시계에서 수집을 매번 돌린 실행과 한 번도 안 돌린 실행의 화면이 같다.
+- 아직 없는 것: `finalize()`(부르지 않는다), 약한 참조(`WeakReference` 등 `java.lang.ref`),
+  닫지 않고 버린 파일 스트림 닫아 주기(열린 채 남는다), `java.lang.Runtime`(`freeMemory` 등. `System.gc`는 있고, 다음 조용한 때에 수집한다),
+  메모리 한도(`OutOfMemoryError`는 스레드 수에만 난다), 그림(Bitmap)의 점들을 크기에
+  넣어 세기, 세대별·점진적 수집(수집 한 번이 살아 있는 객체 전부를 훑는다).
 
 ### 파일 읽고 쓰기 (완료)
 - 앱은 안드로이드식 경로를 그대로 본다. 런타임이 `/data/data/<패키지>`(와
@@ -346,6 +387,8 @@ ARM 번역, .so 로딩, OpenGL ES, 구글 플레이 서비스, 게임 호환, �
     `notify`·`notifyAll`, `Thread`의 `start`·`join`·`sleep`·`yield`·`interrupt`·`isAlive`,
     스레드마다 따로인 `ThreadLocal`.
   - 스레드에서 아무도 받지 않은 예외가 나면 앱 전체가 그 오류로 멈춘다 (폰과 같다).
+  - 손으로 돌리는 시계로 연 앱은 시각이 0(달력으로는 2020년 1월 1일)에서 시작해,
+    실행할 때마다 앱이 보는 시각이 똑같다.
   - 시계는 런타임의 것 하나다 (`System.nanoTime`·`currentTimeMillis`, `SystemClock`,
     `Thread.sleep`, Handler의 예약이 모두 이것을 본다). 보통은 진짜 시계이고, 테스트와
     `--wait`는 손으로 돌리는 시계(`App::open_with_manual_clock`, `App::advance`)를 쓴다:
@@ -432,7 +475,7 @@ ARM 번역, .so 로딩, OpenGL ES, 구글 플레이 서비스, 게임 호환, �
   표에서 패닉하지 않는지 포함). F-Droid의 진짜 앱 8개의 리소스 표도 모두 읽힌다.
 
 - 미뤄 둔 것: 짝 없는 서러게이트가 든 문자열의 정확한 표현.
-- 런타임에서 미뤄 둔 것: 쓰레기 수집(지금은 객체가 계속 남음), 메서드 핸들 명령어 넷(`invoke-polymorphic`, `invoke-custom`,
+- 런타임에서 미뤄 둔 것: 메서드 핸들 명령어 넷(`invoke-polymorphic`, `invoke-custom`,
   `const-method-handle`, `const-method-type`; 만나면 이름을 담은 오류로 멈춘다),
   예외의 `getStackTrace`(`printStackTrace`는 설명과 아는 만큼의 자리를 표준 오류에
   적는다), 리플렉션의 대부분(`Class.getMethod`와 `Method.invoke`만 있다), 배열이 아닌 객체의 `clone()`.

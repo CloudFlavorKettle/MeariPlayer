@@ -91,7 +91,7 @@ impl App {
 
         let mut runtime = Runtime::new()?;
         if manual_clock {
-            runtime.use_manual_clock();
+            runtime.start_manual_clock();
         }
         android::register(&mut runtime)?;
         // 앱이 보는 `/data/data/<패키지>`를 이 컴퓨터의 폴더에 잇는다. 폴더는 앱이
@@ -185,13 +185,27 @@ impl App {
     /// 마우스(터치)를 누르고, 움직이고, 뗀 것을 앱에 전한다. 앱이 처리했으면 `true`.
     /// 터치를 직접 다루는 뷰가 없는 자리에서는 뗄 때 클릭이 된다.
     pub fn touch(&mut self, action: Touch, x: i32, y: i32) -> Result<bool> {
-        screens::touch(&mut self.runtime, action, x, y)
+        let handled = screens::touch(&mut self.runtime, action, x, y);
+        self.runtime.collect_garbage_if_due();
+        handled
     }
 
     /// 키를 누르거나(`down`) 뗀 것을 앱에 전한다. `code`는 안드로이드의 키 번호
     /// ([`keys`] 참고), `repeat`는 누르고 있어서 되풀이된 횟수. 앱이 처리했으면 `true`.
     pub fn key(&mut self, down: bool, code: i32, repeat: i32) -> Result<bool> {
-        screens::key(&mut self.runtime, down, code, repeat)
+        let handled = screens::key(&mut self.runtime, down, code, repeat);
+        self.runtime.collect_garbage_if_due();
+        handled
+    }
+
+    /// 쓰레기 수집을 지금 한다 (보통은 런타임이 알아서 한다). 쓸어 낸 객체 수.
+    pub fn collect_garbage(&mut self) -> Option<usize> {
+        self.runtime.collect_garbage()
+    }
+
+    /// 앱의 객체들이 차지하는 메모리의 형편 (객체 수, 쓰레기 수집 횟수 등).
+    pub fn memory(&self) -> crate::Memory {
+        self.runtime.memory()
     }
 
     /// 밀린 일을 한 바퀴 한다: 앱이 main 스레드에 맡긴 일 가운데 때가 된 것을 처리하고,

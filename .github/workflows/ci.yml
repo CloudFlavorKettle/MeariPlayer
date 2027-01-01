@@ -20,6 +20,14 @@ jobs:
       - run: cargo fmt --all --check
       - run: cargo clippy --all-targets --locked -- -D warnings
       - run: cargo test --locked
+      # 쓰레기 수집 검사: 수집을 기회가 있을 때마다 돌리며 전체 테스트를 한 번 더 한다.
+      # 쓰이는 객체를 잘못 지우면 여기서 드러난다. 한 번은 지운 자리를 다시 쓰지 않고
+      # (지워진 객체를 읽는 즉시 멈춤), 한 번은 평소처럼 다시 쓰면서.
+      - name: Test with garbage collection at every opportunity
+        shell: bash
+        run: |
+          MEARI_GC_STRESS=1 cargo test --locked
+          MEARI_GC_STRESS=reuse cargo test --locked
 
       # 실제 윈도우에서: 파일 연결을 등록하고, 탐색기의 더블클릭과 같은 방법으로
       # hello.apk를 열어, 앱 이름이 제목인 창이 뜨는지 확인한다.

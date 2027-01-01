@@ -21,9 +21,13 @@ pub trait Task {
     /// 끝나거나, 런타임이 멈추라고 할 때까지([`Runtime`]의 스레드 관리가 정한다:
     /// 잠들기, 기다리기, 차례 넘기기) 실행한다.
     fn resume(&mut self, runtime: &mut Runtime) -> Result<Progress>;
+
+    /// 멈춰 있는 이 실행이 쥐고 있는 객체를 모두 알려 준다 (지역 변수, 받아 둔 반환값
+    /// 등). 쓰레기 수집이 부른다. 빠뜨린 객체는 지워질 수 있다.
+    fn trace(&self, visit: &mut dyn FnMut(ObjRef));
 }
 
-use crate::{MethodId, Result, Runtime, Value};
+use crate::{MethodId, ObjRef, Result, Runtime, Value};
 
 pub trait Executor {
     /// 바이트코드 메서드 하나를 끝까지 실행하고 반환값을 돌려준다 (void면 `None`).

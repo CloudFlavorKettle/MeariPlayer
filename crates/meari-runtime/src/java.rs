@@ -579,6 +579,12 @@ pub(crate) fn register(runtime: &mut Runtime) -> Result<()> {
                     }
                 },
             )
+            // 지금은 수집할 수 없다 (이 부품을 부른 자바 코드가 돌고 있다). 다음 조용한
+            // 때에 하도록 적어 둔다.
+            .static_method("gc", "()V", |runtime, _| {
+                runtime.heap.request_collection();
+                Ok(None)
+            })
             .static_method("identityHashCode", "(Ljava/lang/Object;)I", |_, args| {
                 Ok(Some(Value::Int(
                     reference(args, 0).map_or(0, identity_hash),

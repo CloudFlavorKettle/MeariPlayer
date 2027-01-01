@@ -966,6 +966,87 @@ public class Cases {
         }
     }
 
+    // ---- 쓰레기 수집 ----
+    // 아래는 Rust 쪽 테스트가 부르고, 사이사이에 쓰레기 수집을 시킨다.
+
+    static class Node {
+        final int value;
+        final Node next;
+
+        Node(int value, Node next) {
+            this.value = value;
+            this.next = next;
+        }
+    }
+
+    static volatile String churnResult;
+    static Node kept;
+
+    /**
+     * 스레드 하나가 객체를 아주 많이 만들고 대부분 버린다. 버리지 않은 것(100개마다 하나)은
+     * 스레드의 지역 변수만 쥐고 있다가, 끝날 때 합을 내고 static 필드에 넘긴다.
+     */
+    public static void churnStart(final int count) {
+        churnResult = null;
+        kept = null;
+        new Thread("churn") {
+            @Override
+            public void run() {
+                Node survivors = null;
+                long thrown = 0;
+                for (int n = 0; n < count; n++) {
+                    Node node = new Node(n, null);
+                    String text = "n" + n;
+                    thrown += text.length() + node.value % 3;
+                    if (n % 100 == 0) {
+                        survivors = new Node(n, survivors);
+                    }
+                }
+                long sum = 0;
+                int length = 0;
+                for (Node node = survivors; node != null; node = node.next) {
+                    sum += node.value;
+                    length++;
+                }
+                kept = survivors;
+                churnResult = length + " " + sum + " " + thrown;
+            }
+        }.start();
+    }
+
+    static String churnResult() {
+        return churnResult;
+    }
+
+    /** churnStart가 남긴 것이 그대로인지 다시 센다. 그리고 놓아준다. */
+    static String churnRelease() {
+        long sum = 0;
+        for (Node node = kept; node != null; node = node.next) {
+            sum += node.value;
+        }
+        kept = null;
+        return String.valueOf(sum);
+    }
+
+    /** 스레드 `count`개를 차례로 만들어 끝까지 돌린다. 합을 돌려준다. */
+    public static String spawnBatch(int count) throws InterruptedException {
+        final int[] sum = new int[1];
+        final ThreadLocal<int[]> local = new ThreadLocal<int[]>();
+        for (int i = 0; i < count; i++) {
+            final int index = i;
+            Thread thread = new Thread() {
+                @Override
+                public void run() {
+                    local.set(new int[] {index});
+                    sum[0] += local.get()[0];
+                }
+            };
+            thread.start();
+            thread.join();
+        }
+        return String.valueOf(sum[0]);
+    }
+
     /** System.out과 System.err에 쓴다. 결과는 Rust 쪽 테스트가 확인한다. */
     public static void sayHello() {
         System.out.println("안녕, 메아리");

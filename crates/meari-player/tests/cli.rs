@@ -171,6 +171,21 @@ fn time_keys_and_screens_reach_the_app() {
     );
 }
 
+/// `--memory`는 끝낼 때 앱의 객체 수와 쓰레기 수집 횟수를 알려 준다.
+#[test]
+fn memory_report_is_printed_on_request() {
+    let apk = concat!(
+        env!("CARGO_MANIFEST_DIR"),
+        "/../../tests/fixtures/motion.apk"
+    );
+    let output = stdout(&["run", apk, "--headless", "--wait", "3000", "--memory"]);
+    let line = output.lines().last().unwrap_or_default();
+    assert!(line.starts_with("메모리: 객체 "), "{output}");
+    assert!(line.contains("쓰레기 수집"), "{output}");
+    // 달라고 하지 않으면 나오지 않는다.
+    assert!(!stdout(&["run", apk, "--headless"]).contains("메모리:"));
+}
+
 #[test]
 fn dex_lists_classes_and_code() {
     let output = stdout(&["dex", HELLO_APK, "--code"]);
