@@ -1,15 +1,17 @@
 #!/usr/bin/env bash
-# src/의 자바 부품을 DEX로 변환해 crates/meari-runtime/core/core.dex를 만든다.
-# 결과물은 커밋되어 있으므로 src/를 고치거나 파일을 더했을 때만 실행하면 된다.
+# src/의 자바 부품(AOSP 원본)과 crates/meari-runtime/core/java/의 자바 부품(메아리가
+# 직접 쓴 것)을 DEX로 변환해 crates/meari-runtime/core/core.dex를 만든다.
+# 결과물은 커밋되어 있으므로 자바 파일을 고치거나 더했을 때만 실행하면 된다.
 #
-# src/의 파일들은 가져오지 않은 다른 libcore 클래스들도 참조한다. 컴파일할 때만 그
-# 소스가 필요하고(LIBCORE_SRC), core.dex에는 src/에 있는 클래스만 들어간다.
+# 이 파일들은 가져오지 않은 다른 libcore 클래스들도 참조한다. 컴파일할 때만 그
+# 소스가 필요하고(LIBCORE_SRC), core.dex에는 위 두 폴더에 있는 클래스만 들어간다.
 #
 # 필요한 것: JDK, R8/D8 jar, libcore 소스 (README.md 참고)
 # 사용법: R8_JAR=/path/r8lib.jar LIBCORE_SRC=/path/libcore ./build.sh
 set -euo pipefail
 
 here="$(cd "$(dirname "$0")" && pwd)"
+own="$here/../../crates/meari-runtime/core/java"
 out="$here/../../crates/meari-runtime/core/core.dex"
 : "${R8_JAR:?R8_JAR에 r8lib.jar 경로를 지정하세요}"
 : "${LIBCORE_SRC:?LIBCORE_SRC에 libcore 소스 경로를 지정하세요}"
@@ -19,16 +21,27 @@ trap 'rm -rf "$work"' EXIT
 mkdir -p "$work/classes" "$work/empty" "$work/dex"
 
 # src/가 앞에 있으므로 우리가 고친 파일이 원본보다 먼저 쓰인다.
-sourcepath="$here/src"
+sourcepath="$own:$here/src"
 for module in luni libart dalvik xml json dex; do
     sourcepath="$sourcepath:$LIBCORE_SRC/$module/src/main/java"
 done
-(cd "$here/src" && find . -name '*.java' | sed 's#^\./##' | sort) > "$work/files.txt"
-(cd "$here/src" && javac -nowarn -Xlint:none -encoding UTF-8 -source 8 -target 8 \
+(cd "$here/src" && find . -name '*.java' | sed 's#^\./##' | sort) > "$work/aosp.txt"
+(cd "$own" && find . -name '*.java' | sed 's#^\./##' | sort) > "$work/own.txt"
+# 같은 클래스가 양쪽에 있으면 안 된다.
+dup="$(sort "$work/aosp.txt" "$work/own.txt" | uniq -d)"
+[ -z "$dup" ] || { echo "AOSP 것과 직접 쓴 것이 겹칩니다: $dup" >&2; exit 1; }
+sort "$work/aosp.txt" "$work/own.txt" > "$work/files.txt"
+sed "s#^#$here/src/#" "$work/aosp.txt" > "$work/paths.txt"
+sed "s#^#$own/#" "$work/own.txt" >> "$work/paths.txt"
+# 경고는 많으므로 숨기고, 컴파일이 실패했을 때만 내용을 보여 준다.
+if ! javac -nowarn -Xlint:none -encoding UTF-8 -source 8 -target 8 \
     -bootclasspath "$work/empty" -sourcepath "$sourcepath" -d "$work/classes" \
-    @"$work/files.txt") 2>&1 | grep -v -e '^warning:' -e '^Note:' -e '^[0-9]* warning' || true
+    @"$work/paths.txt" > "$work/javac.log" 2>&1; then
+    grep -v -e '^warning:' -e '^Note:' "$work/javac.log" >&2
+    exit 1
+fi
 
-# src/에 있는 파일에서 나온 클래스만 고른다 (안쪽 클래스 Foo$Bar 포함).
+# 위 두 폴더에 있는 파일에서 나온 클래스만 고른다 (안쪽 클래스 Foo$Bar 포함).
 : > "$work/classes.txt"
 while read -r file; do
     base="$work/classes/${file%.java}"

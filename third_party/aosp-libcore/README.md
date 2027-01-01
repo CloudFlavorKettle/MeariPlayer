@@ -8,11 +8,15 @@
 - 버전: 태그 `android-6.0.1_r81` (커밋 `5bfcb2534dcdb777849221e4ff3e7f73484bd508`)
 - 라이선스: Apache-2.0, 일부 퍼블릭 도메인. 파일별 분류는 `docs/THIRD-PARTY.md`.
   이 폴더의 `NOTICE`는 libcore의 것 그대로이고, `LICENSE`는 Apache-2.0 전문이다.
-- `src/`의 파일 63개는 모두 **고치지 않은 원본**이다. 고치게 되면 그 파일 머리말과
+- `src/`의 파일 106개는 모두 **고치지 않은 원본**이다. 고치게 되면 그 파일 머리말과
   `docs/THIRD-PARTY.md`에 표시한다.
 
 이 버전을 쓰는 이유: 안드로이드 7.0부터는 이 부품들이 OpenJDK(GPL v2 + Classpath 예외)
 코드로 바뀌었다. 6.0까지는 Apache-2.0 계열이라 메아리 전체가 한 라이선스로 유지된다.
+
+AOSP의 코드를 그대로 쓸 수 없는 클래스(기계어 라이브러리에 기대는 것)는 메아리가
+직접 쓴다. 자바로 쓴 것은 `crates/meari-runtime/core/java/`에 있고, `build.sh`가 이
+폴더의 것과 함께 `core.dex`에 넣는다. 같은 클래스가 양쪽에 있으면 `build.sh`가 멈춘다.
 
 ## 파일을 더할 때
 

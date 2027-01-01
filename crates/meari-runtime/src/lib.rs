@@ -14,6 +14,7 @@ pub mod canvas;
 mod class;
 mod error;
 pub mod exec;
+mod format;
 mod heap;
 mod intrinsics;
 pub mod java;

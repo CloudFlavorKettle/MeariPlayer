@@ -65,6 +65,9 @@ pub struct Runtime {
     caught: Option<(ObjRef, Vec<String>)>,
     /// 화면을 다시 그려야 하는 변화가 있었는가.
     redraw_requested: bool,
+    /// 앱이 `System.out`·`System.err`에 쓴 글을 모아 두는 곳. `None`이면 이 프로그램의
+    /// 표준 출력·표준 오류로 바로 내보낸다.
+    console: Option<Vec<u8>>,
 }
 
 fn invalid(why: impl Into<String>) -> Error {
@@ -119,6 +122,7 @@ impl Runtime {
             link_depth: 0,
             caught: None,
             redraw_requested: false,
+            console: None,
         };
         // AOSP에서 가져온 자바 기본 부품을 먼저 올리고(쓰일 때 준비된다), 그 위에
         // 런타임이 직접 구현하는 클래스들을 등록한다.
@@ -175,9 +179,14 @@ impl Runtime {
 
         let id = ClassId(self.classes.len() as u32);
         let mut methods = HashMap::new();
+        // Rust로 쓴 정적 초기화. 클래스가 처음 쓰일 때 한 번 불린다.
+        let mut clinit = None;
         for method in definition.methods {
             let (params, ret) = parse_method_descriptor(&method.descriptor)?;
             let key = format!("{}{}", method.name, method.descriptor);
+            if key == "<clinit>()V" {
+                clinit = Some(MethodId(self.methods.len() as u32));
+            }
             methods.insert(key, MethodId(self.methods.len() as u32));
             self.methods.push(Method {
                 class: id,
@@ -203,8 +212,12 @@ impl Runtime {
             field_defaults,
             static_fields: HashMap::new(),
             statics: Vec::new(),
-            clinit: None,
-            init: InitState::Done,
+            clinit,
+            init: if clinit.is_some() {
+                InitState::NotStarted
+            } else {
+                InitState::Done
+            },
             element: None,
             mirror: None,
         });
@@ -595,6 +608,39 @@ impl Runtime {
     ) {
         self.intrinsics
             .insert(format!("{class}->{name}{descriptor}"), Rc::new(body));
+    }
+
+    /// 런타임이 직접 구현하는 클래스에 static 필드를 더한다. `key`는 `name:type`.
+    pub(crate) fn add_static_field(&mut self, class: ClassId, key: &str, value: Value) {
+        let class = &mut self.classes[class.0 as usize];
+        class
+            .static_fields
+            .insert(key.to_string(), class.statics.len());
+        class.statics.push(value);
+    }
+
+    /// 앱이 `System.out`·`System.err`에 쓰는 글을 화면에 내보내지 않고 모아 둔다 (테스트용).
+    pub fn capture_console(&mut self) {
+        self.console.get_or_insert_with(Vec::new);
+    }
+
+    /// 모아 둔 글을 꺼낸다. `capture_console`을 부르지 않았으면 비어 있다.
+    pub fn take_console_output(&mut self) -> Vec<u8> {
+        self.console
+            .as_mut()
+            .map(std::mem::take)
+            .unwrap_or_default()
+    }
+
+    /// `System.out`(error가 false) 또는 `System.err`에 쓴다. 내보낼 곳이 없어도(콘솔
+    /// 없는 창 프로그램 등) 앱은 계속 돌아야 하므로 쓰기 오류는 무시한다.
+    pub(crate) fn write_console(&mut self, error: bool, bytes: &[u8]) {
+        use std::io::Write;
+        match &mut self.console {
+            Some(captured) => captured.extend_from_slice(bytes),
+            None if error => drop(std::io::stderr().write_all(bytes)),
+            None => drop(std::io::stdout().write_all(bytes)),
+        }
     }
 
     pub fn static_field(&self, class: ClassId, slot: usize) -> Value {

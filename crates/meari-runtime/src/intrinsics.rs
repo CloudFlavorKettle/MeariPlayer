@@ -4,7 +4,7 @@
 //! 자바 코드가 있지만 그 코드가 우리에게 없는 부품에 기대는 것(실수를 글자로 바꾸기 등).
 
 use crate::java::names;
-use crate::native::{double, float, int, long, reference};
+use crate::native::{double, float, int, long, reference, this};
 use crate::strings::{double_text, float_text};
 use crate::{NativeClass, Result, Runtime, Value};
 
@@ -78,6 +78,28 @@ pub(crate) fn register(runtime: &mut Runtime) -> Result<()> {
             }
         },
     );
+
+    runtime.register_intrinsic("Ljava/nio/ByteOrder;", "isLittleEndian", "()Z", |_, _| {
+        Ok(Some(Value::Int(cfg!(target_endian = "little") as i32)))
+    });
+
+    // printf와 format. AOSP의 자바 코드는 java.util.Formatter에 맡기는데, 그것 대신
+    // 런타임의 서식 해석기를 쓰고 결과를 print(String)으로 넘긴다.
+    for class in ["Ljava/io/PrintStream;", "Ljava/io/PrintWriter;"] {
+        for name in ["printf", "format"] {
+            let descriptor = format!("(Ljava/lang/String;[Ljava/lang/Object;){class}");
+            runtime.register_intrinsic(class, name, &descriptor, |runtime, args| {
+                let Some(pattern) = reference(args, 1) else {
+                    return Err(runtime.throw(names::NULL_POINTER_EXCEPTION, "format == null"));
+                };
+                let pattern = crate::java::string_units(runtime, pattern)?.to_vec();
+                let text = crate::format::format(runtime, &pattern, reference(args, 2))?;
+                let text = runtime.new_string_utf16(text)?;
+                runtime.call_virtual(this(args), "print(Ljava/lang/String;)V", &[text.into()])?;
+                Ok(Some(args[0]))
+            });
+        }
+    }
 
     // Math의 native 메서드들.
     let unary: [(&str, Unary); 19] = [

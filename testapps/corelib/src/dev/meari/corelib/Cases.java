@@ -1,5 +1,26 @@
 package dev.meari.corelib;
 
+import java.io.BufferedInputStream;
+import java.io.BufferedOutputStream;
+import java.io.BufferedReader;
+import java.io.BufferedWriter;
+import java.io.ByteArrayInputStream;
+import java.io.ByteArrayOutputStream;
+import java.io.CharArrayWriter;
+import java.io.DataInputStream;
+import java.io.DataOutputStream;
+import java.io.EOFException;
+import java.io.IOException;
+import java.io.InputStream;
+import java.io.InputStreamReader;
+import java.io.OutputStreamWriter;
+import java.io.PrintStream;
+import java.io.PrintWriter;
+import java.io.Reader;
+import java.io.StringReader;
+import java.io.StringWriter;
+import java.io.UnsupportedEncodingException;
+import java.io.Writer;
 import java.util.ArrayDeque;
 import java.util.ArrayList;
 import java.util.Arrays;
@@ -381,5 +402,199 @@ public class Cases {
         String built = new StringBuilder().append('a').append('b').toString();
         return map.get("ab") + " " + map.get(built) + " " + "ab".hashCode() + " " + (built.intern() == "ab")
                 + " " + "메아리".hashCode();
+    }
+
+    public static String split() {
+        String csv = hide("a,b,,c,,");
+        return Arrays.toString(csv.split(",")) + " " + Arrays.toString(csv.split(",", -1)) + " "
+                + Arrays.toString(csv.split(",", 2)) + " " + Arrays.toString(hide("one two  three").split(" "))
+                + " " + Arrays.toString(hide("1.2.3").split("\\.")) + " " + Arrays.toString(hide("a|b").split("\\|"))
+                + " " + Arrays.toString(hide("없음").split(",")) + " " + hide("").split(",").length + " "
+                + Arrays.toString(hide("k=v=w").split("=", 2));
+    }
+
+    public static String format() {
+        int n = hide(42);
+        return String.format("%d|%5d|%-5d|%05d|%,d|%+d|% d|%(d", n, n, n, n, 1234567, n, n, -n) + " "
+                + String.format("%x %X %o %#x %08x %x", 255, 255, 8, 255, 255, -1) + " "
+                + String.format("%s|%10s|%-10s|%.2s|%S", "abc", "abc", "abc", "abc", "abc") + " "
+                + String.format("%c%c %b %b %b", 'x', 65, true, null, "s") + " "
+                + String.format("%d %d %d %x", 5L, (short) 6, (byte) 7, (byte) -1) + " "
+                + String.format("%2$s-%1$s-%<s %s %%%n", "a", "b").trim() + " "
+                + String.format("%s %s %s", null, 1.5, new int[0].length);
+    }
+
+    public static String formatReals() {
+        double x = hide(1) * 1234.5678;
+        return String.format("%f|%.2f|%10.3f|%-10.1f|%010.2f|%,.2f|%+.1f", x, x, x, x, x, x * 1000, x) + " "
+                + String.format("%.0f %.0f %.0f %.1f %.2f %.3f", 0.5, 1.5, 2.5, 0.15, 0.125, 1e-7) + " "
+                + String.format("%e %.2e %E %.0e", x, 0.000123456, x, 5.0) + " "
+                + String.format("%f %.1f %f %f", 1.0f / 3, -0.0, Double.NaN, Double.NEGATIVE_INFINITY) + " "
+                + String.format("%.2f%%", 99.5) + " " + String.format("%6.2f|%(.1f", -1.005, -2.5);
+    }
+
+    public static String formatErrors() {
+        StringBuilder out = new StringBuilder();
+        String[] patterns = {"%d %d", "%q", "%d", "%c", "%.2f"};
+        Object[][] args = {{1}, {1}, {"text"}, {"text"}, {3}};
+        for (int i = 0; i < patterns.length; i++) {
+            try {
+                out.append(String.format(patterns[i], args[i]));
+            } catch (RuntimeException e) {
+                out.append(e.getClass().getName().substring(10));
+            }
+            out.append(' ');
+        }
+        return out.toString().trim();
+    }
+
+    public static String stringBytes() throws UnsupportedEncodingException {
+        String text = hide("메아리 abc é");
+        byte[] utf8 = text.getBytes("UTF-8");
+        byte[] latin = text.getBytes("ISO-8859-1");
+        String unsupported;
+        try {
+            text.getBytes("x-no-such-charset");
+            unsupported = "ok";
+        } catch (UnsupportedEncodingException e) {
+            unsupported = "UEE";
+        }
+        return utf8.length + " " + Arrays.toString(Arrays.copyOf(utf8, 4)) + " " + new String(utf8, "UTF-8")
+                + " " + new String(latin, "ISO-8859-1") + " " + new String(utf8, 10, 3, "UTF-8") + " "
+                + text.getBytes("US-ASCII").length + " " + new String(new byte[] {72, 105}) + " "
+                + unsupported + " " + (int) new String(new byte[] {(byte) 0xff}, "UTF-8").charAt(0);
+    }
+
+    public static String moreStringMethods() {
+        String s = hide("Hello, World");
+        StringBuffer buffer = new StringBuffer("ab");
+        buffer.append(1).append('c').append("d").insert(0, "<").reverse();
+        return s.lastIndexOf('o', 5) + " " + s.lastIndexOf("o", 7) + " " + s.regionMatches(7, "World!", 0, 5)
+                + " " + s.regionMatches(true, 0, "HELLO", 0, 5) + " " + s.codePointAt(1) + " "
+                + s.contentEquals(new StringBuilder("Hello, World")) + " " + String.valueOf(s.toCharArray(), 7, 5)
+                + " " + buffer + " " + buffer.length() + " " + "b".compareToIgnoreCase("A");
+    }
+
+    public static String byteStreams() throws IOException {
+        ByteArrayOutputStream bytes = new ByteArrayOutputStream();
+        BufferedOutputStream out = new BufferedOutputStream(bytes, 4);
+        for (int i = 0; i < 10; i++) out.write(i * 30);
+        out.write(new byte[] {1, 2, 3, 4, 5, 6}, 1, 4);
+        int before = bytes.size();
+        out.flush();
+        byte[] data = bytes.toByteArray();
+        InputStream in = new BufferedInputStream(new ByteArrayInputStream(data), 3);
+        int first = in.read();
+        in.mark(10);
+        byte[] chunk = new byte[5];
+        int got = in.read(chunk);
+        in.reset();
+        // skip은 요청보다 적게 건너뛸 수 있고 그 양은 구현마다 다르므로 작은 값만 쓴다.
+        long skipped = in.skip(2);
+        return before + " " + data.length + " " + Arrays.toString(data) + " " + first + " " + got + " "
+                + Arrays.toString(chunk) + " " + skipped + " " + in.read() + " " + in.available();
+    }
+
+    public static String dataStreams() throws IOException {
+        ByteArrayOutputStream bytes = new ByteArrayOutputStream();
+        DataOutputStream out = new DataOutputStream(bytes);
+        out.writeInt(hide(0x12345678));
+        out.writeLong(-2L);
+        out.writeDouble(3.25);
+        out.writeFloat(-1.5f);
+        out.writeShort(-300);
+        out.writeBoolean(true);
+        out.writeByte(200);
+        out.writeChar('한');
+        out.writeUTF("메아리 UTF");
+        DataInputStream in = new DataInputStream(new ByteArrayInputStream(bytes.toByteArray()));
+        String text = out.size() + " " + Integer.toHexString(in.readInt()) + " " + in.readLong() + " "
+                + in.readDouble() + " " + in.readFloat() + " " + in.readShort() + " " + in.readBoolean()
+                + " " + in.readUnsignedByte() + " " + in.readChar() + " " + in.readUTF();
+        try {
+            in.readInt();
+        } catch (EOFException e) {
+            text += " EOF";
+        }
+        return text;
+    }
+
+    public static String readersAndWriters() throws IOException {
+        StringWriter text = new StringWriter();
+        PrintWriter printer = new PrintWriter(text);
+        printer.println("첫 줄");
+        printer.print(42);
+        printer.print(' ');
+        printer.println(1.5);
+        printer.printf("%d+%d=%d%n", 1, 2, 3);
+        printer.flush();
+        BufferedWriter writer = new BufferedWriter(text, 8);
+        writer.write("끝에서 둘째");
+        writer.newLine();
+        writer.write("마지막 (줄바꿈 없음)");
+        writer.close();
+        BufferedReader reader = new BufferedReader(new StringReader(text.toString()), 4);
+        StringBuilder out = new StringBuilder();
+        String line;
+        int lines = 0;
+        while ((line = reader.readLine()) != null) {
+            out.append('[').append(line).append(']');
+            lines++;
+        }
+        CharArrayWriter chars = new CharArrayWriter();
+        chars.write("abc");
+        chars.append('d').append("ef", 0, 1);
+        return lines + " " + out + " " + chars + " " + chars.size() + " " + reader.read();
+    }
+
+    public static String textEncoding() throws IOException {
+        ByteArrayOutputStream bytes = new ByteArrayOutputStream();
+        Writer writer = new OutputStreamWriter(bytes, "UTF-8");
+        writer.write("메아리 😀 é\n둘째 줄");
+        writer.close();
+        byte[] data = bytes.toByteArray();
+        BufferedReader reader = new BufferedReader(new InputStreamReader(new ByteArrayInputStream(data), "UTF-8"));
+        String first = reader.readLine();
+        String second = reader.readLine();
+        ByteArrayOutputStream latin = new ByteArrayOutputStream();
+        Writer latinWriter = new OutputStreamWriter(latin, "ISO-8859-1");
+        latinWriter.write("é한");
+        latinWriter.flush();
+        Reader broken = new InputStreamReader(new ByteArrayInputStream(new byte[] {'a', (byte) 0xff, 'b', (byte) 0xe3, (byte) 0x81}));
+        StringBuilder codes = new StringBuilder();
+        for (int c; (c = broken.read()) != -1; ) codes.append(Integer.toHexString(c)).append(',');
+        String unsupported;
+        try {
+            new InputStreamReader(new ByteArrayInputStream(data), "x-no-such-charset");
+            unsupported = "ok";
+        } catch (UnsupportedEncodingException e) {
+            unsupported = "UEE";
+        }
+        return data.length + " " + first + "|" + second + "|" + first.length() + " "
+                + Arrays.toString(latin.toByteArray()) + " " + codes + " " + unsupported + " " + reader.readLine();
+    }
+
+    public static String printStream() throws IOException {
+        ByteArrayOutputStream bytes = new ByteArrayOutputStream();
+        PrintStream out = new PrintStream(bytes);
+        out.println("안녕");
+        out.print(7);
+        out.print('x');
+        out.print(true);
+        out.println(2.5);
+        out.printf("%s=%05.1f%n", "pi", 3.14159);
+        out.println(new int[] {1}.length);
+        out.println((Object) null);
+        out.write(65);
+        out.flush();
+        return new String(bytes.toByteArray(), "UTF-8").replace("\n", "/") + " " + out.checkError();
+    }
+
+    /** System.out과 System.err에 쓴다. 결과는 Rust 쪽 테스트가 확인한다. */
+    public static void sayHello() {
+        System.out.println("안녕, 메아리");
+        System.out.printf("%d번째%n", 2);
+        System.err.println("오류 쪽");
+        System.out.print("줄바꿈 없음");
     }
 }

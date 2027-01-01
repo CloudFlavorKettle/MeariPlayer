@@ -234,12 +234,10 @@ fn unimplemented_method_is_reported_by_name() {
     let mut runtime = runtime();
     let string = runtime.new_string("abc").unwrap();
     let error = runtime
-        .call_virtual(string, "split(Ljava/lang/String;)[Ljava/lang/String;", &[])
+        .call_virtual(string, "matches(Ljava/lang/String;)Z", &[])
         .unwrap_err();
     assert_eq!(
         error.kind,
-        ErrorKind::MethodNotFound(
-            "Ljava/lang/String;->split(Ljava/lang/String;)[Ljava/lang/String;".into()
-        )
+        ErrorKind::MethodNotFound("Ljava/lang/String;->matches(Ljava/lang/String;)Z".into())
     );
 }

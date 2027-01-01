@@ -3,9 +3,9 @@
 //! 테스트 앱에 필요한 것부터 최소한으로 채운다. 여기에 없는 메서드를 앱이 부르면
 //! `MethodNotFound` 오류에 클래스와 메서드 이름이 담겨 나오므로, 그때 더한다.
 
-use crate::native::{double, float, int, long, reference, this};
+use crate::native::{int, reference, this};
 use crate::runtime::binary_name;
-use crate::{ErrorKind, Native, NativeClass, ObjRef, Result, Runtime, Value};
+use crate::{ArrayData, ErrorKind, Native, NativeClass, ObjRef, Result, Runtime, Value};
 
 pub use names::*;
 
@@ -283,75 +283,9 @@ pub(crate) fn register(runtime: &mut Runtime) -> Result<()> {
             }),
     )?;
 
-    runtime.define_class(
-        NativeClass::new(STRING_BUILDER, Some(OBJECT))
-            .implements(CHAR_SEQUENCE)
-            .implements(SERIALIZABLE)
-            .with(crate::strings::builder_methods)
-            .method("<init>", "()V", |runtime, args| {
-                runtime.object_mut(this(args)).native = Native::StringBuilder(Vec::new());
-                Ok(None)
-            })
-            .method("<init>", "(Ljava/lang/String;)V", |runtime, args| {
-                let text = match reference(args, 1) {
-                    Some(string) => string_units(runtime, string)?.to_vec(),
-                    None => {
-                        return Err(runtime.throw(NULL_POINTER_EXCEPTION, "new StringBuilder(null)"))
-                    }
-                };
-                runtime.object_mut(this(args)).native = Native::StringBuilder(text);
-                Ok(None)
-            })
-            .method(
-                "append",
-                "(Ljava/lang/String;)Ljava/lang/StringBuilder;",
-                |runtime, args| {
-                    let text = match reference(args, 1) {
-                        Some(string) => string_units(runtime, string)?.to_vec(),
-                        None => utf16("null"),
-                    };
-                    append(runtime, args, &text)
-                },
-            )
-            .method(
-                "append",
-                "(Ljava/lang/Object;)Ljava/lang/StringBuilder;",
-                |runtime, args| {
-                    let text = object_text(runtime, reference(args, 1))?;
-                    append(runtime, args, &text)
-                },
-            )
-            .method("append", "(I)Ljava/lang/StringBuilder;", |runtime, args| {
-                append(runtime, args, &utf16(&int(args, 1).to_string()))
-            })
-            .method("append", "(J)Ljava/lang/StringBuilder;", |runtime, args| {
-                append(runtime, args, &utf16(&long(args, 1).to_string()))
-            })
-            .method("append", "(F)Ljava/lang/StringBuilder;", |runtime, args| {
-                let value = float(args, 1);
-                let text = real_text(format!("{:e}", value.abs()), value as f64);
-                append(runtime, args, &utf16(&text))
-            })
-            .method("append", "(D)Ljava/lang/StringBuilder;", |runtime, args| {
-                let value = double(args, 1);
-                let text = real_text(format!("{:e}", value.abs()), value);
-                append(runtime, args, &utf16(&text))
-            })
-            .method("append", "(C)Ljava/lang/StringBuilder;", |runtime, args| {
-                append(runtime, args, &[int(args, 1) as u16])
-            })
-            .method("append", "(Z)Ljava/lang/StringBuilder;", |runtime, args| {
-                let text = if int(args, 1) != 0 { "true" } else { "false" };
-                append(runtime, args, &utf16(text))
-            })
-            .method("length", "()I", |runtime, args| {
-                Ok(Some(Value::Int(builder(runtime, this(args))?.len() as i32)))
-            })
-            .method("toString", "()Ljava/lang/String;", |runtime, args| {
-                let units = builder(runtime, this(args))?.clone();
-                Ok(Some(runtime.new_string_utf16(units)?.into()))
-            }),
-    )?;
+    // StringBuffer는 스레드가 하나뿐인 지금 StringBuilder와 똑같이 동작한다.
+    runtime.define_class(crate::strings::builder_class(STRING_BUILDER))?;
+    runtime.define_class(crate::strings::builder_class("Ljava/lang/StringBuffer;"))?;
 
     // 예외. 메시지와 원인은 객체의 네이티브 데이터에 둔다.
     let init = |message: Option<usize>, cause: Option<usize>| {
@@ -467,7 +401,37 @@ pub(crate) fn register(runtime: &mut Runtime) -> Result<()> {
         ),
     )?;
 
-    runtime.define_class(
+    // System.out·System.err이 글을 내보내는 곳. 런타임의 콘솔로 이어진다.
+    for (class, error) in [(CONSOLE_OUT, false), (CONSOLE_ERR, true)] {
+        runtime.define_class(
+            NativeClass::new(class, Some("Ljava/io/OutputStream;"))
+                .method("write", "(I)V", move |runtime, args| {
+                    runtime.write_console(error, &[int(args, 1) as u8]);
+                    Ok(None)
+                })
+                .method("write", "([BII)V", move |runtime, args| {
+                    let bytes = match reference(args, 1).map(|array| runtime.array(array)) {
+                        Some(Some(ArrayData::Byte(bytes))) => bytes.clone(),
+                        _ => return Err(runtime.throw(NULL_POINTER_EXCEPTION, "write(null)")),
+                    };
+                    let (offset, count) = (int(args, 2), int(args, 3));
+                    let end = offset.saturating_add(count);
+                    if offset < 0 || count < 0 || end as usize > bytes.len() {
+                        let message =
+                            format!("length={}; offset={offset}; count={count}", bytes.len());
+                        return Err(runtime.throw(ARRAY_INDEX_OUT_OF_BOUNDS_EXCEPTION, &message));
+                    }
+                    let bytes: Vec<u8> = bytes[offset as usize..end as usize]
+                        .iter()
+                        .map(|&b| b as u8)
+                        .collect();
+                    runtime.write_console(error, &bytes);
+                    Ok(None)
+                }),
+        )?;
+    }
+
+    let system = runtime.define_class(
         NativeClass::new("Ljava/lang/System;", Some(OBJECT))
             .static_method(
                 "arraycopy",
@@ -507,6 +471,47 @@ pub(crate) fn register(runtime: &mut Runtime) -> Result<()> {
                 }
                 class
             })
+            // 표준 출력·표준 오류. System이 처음 쓰일 때 만든다.
+            .static_method("<clinit>", "()V", |runtime, _| {
+                let system = runtime.find_class("Ljava/lang/System;")?;
+                for (name, class) in [("out", CONSOLE_OUT), ("err", CONSOLE_ERR)] {
+                    let stream = runtime.find_class(class)?;
+                    let stream = runtime.new_object(stream)?;
+                    let print_stream = runtime.find_class("Ljava/io/PrintStream;")?;
+                    let printer = runtime.new_object(print_stream)?;
+                    let key = "<init>(Ljava/io/OutputStream;Z)V";
+                    let Some(init) = runtime.find_method(print_stream, key) else {
+                        return Err(ErrorKind::MethodNotFound(format!("PrintStream.{key}")).into());
+                    };
+                    runtime.invoke(init, &[printer.into(), stream.into(), Value::Int(1)])?;
+                    let field = format!("{name}:Ljava/io/PrintStream;");
+                    if let Some((owner, slot)) = runtime.find_static_field(system, &field) {
+                        runtime.set_static_field(owner, slot, printer.into());
+                    }
+                }
+                Ok(None)
+            })
+            .static_method("lineSeparator", "()Ljava/lang/String;", |runtime, _| {
+                Ok(Some(runtime.intern_string("\n")?.into()))
+            })
+            // 시스템 속성. 아는 것만 답하고 나머지는 자바처럼 null이다.
+            .static_method(
+                "getProperty",
+                "(Ljava/lang/String;)Ljava/lang/String;",
+                |runtime, args| {
+                    let key = reference(args, 0).and_then(|key| runtime.string_value(key));
+                    let value = match key.as_deref() {
+                        Some("line.separator") => "\n",
+                        Some("file.separator") => "/",
+                        Some("path.separator") => ":",
+                        Some("java.vendor") => "Meari",
+                        Some("os.name") => "Linux",
+                        Some("file.encoding") => "UTF-8",
+                        _ => return Ok(Some(Value::NULL)),
+                    };
+                    Ok(Some(runtime.intern_string(value)?.into()))
+                },
+            )
             .static_method("identityHashCode", "(Ljava/lang/Object;)I", |_, args| {
                 Ok(Some(Value::Int(
                     reference(args, 0).map_or(0, identity_hash),
@@ -526,6 +531,13 @@ pub(crate) fn register(runtime: &mut Runtime) -> Result<()> {
                 Ok(Some(Value::Long(nanos)))
             }),
     )?;
+    for name in ["out", "err"] {
+        runtime.add_static_field(
+            system,
+            &format!("{name}:Ljava/io/PrintStream;"),
+            Value::NULL,
+        );
+    }
 
     runtime.define_class(
         NativeClass::new(ENUM, Some(OBJECT))
@@ -597,6 +609,10 @@ fn fill_dimensions(runtime: &mut Runtime, descriptor: &str, lengths: &[i32]) -> 
     }
     Ok(array)
 }
+
+/// System.out과 System.err의 바탕이 되는 출력 스트림 클래스 (메아리 것).
+const CONSOLE_OUT: &str = "Ldev/meari/runtime/ConsoleOut;";
+const CONSOLE_ERR: &str = "Ldev/meari/runtime/ConsoleErr;";
 
 /// `java.lang.Class` 객체가 나타내는 클래스.
 fn class_of_mirror(runtime: &Runtime, mirror: ObjRef) -> Result<crate::ClassId> {

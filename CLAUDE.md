@@ -53,9 +53,11 @@ crates/
     heap.rs          객체 저장소 (핸들 방식)
     java.rs          런타임이 직접 구현하는 자바 클래스 (Object, Class, Throwable과 기본 예외,
                      Enum, System, ThreadLocal)
-    strings.rs       String·StringBuilder의 메서드, System.arraycopy
+    strings.rs       String·StringBuilder·StringBuffer의 메서드, 글자 인코딩, System.arraycopy
+    format.rs        서식 문자열 해석 (String.format, printf)
     intrinsics.rs    가져온 클래스의 메서드 중 Rust로 대신 구현하는 것 (Math, Character 등의 네이티브)
     core/core.dex    AOSP에서 가져온 자바 기본 부품을 변환한 것. 실행 파일에 담긴다 (커밋됨)
+    core/java/       AOSP 것을 쓸 수 없어 메아리가 자바로 직접 쓴 부품. core.dex에 함께 들어간다
     android/         Activity, View, LinearLayout, TextView, Button
       ui.rs            뷰 트리의 배치, 그리기, 클릭 전달
     canvas.rs        Canvas 트레이트(그리기 인터페이스) + 기록용 HeadlessCanvas
@@ -170,26 +172,37 @@ ARM 번역, .so 로딩, OpenGL ES, 구글 플레이 서비스, 게임 호환, �
 - 통합에서 남은 것: 앱 아이콘(APK의 리소스와 PNG를 읽어야 함), 시작 메뉴 등록,
   복사·붙여넣기, 알림, 설치 프로그램.
 
-### 호환성: 자바 기본 부품 가져오기 (숫자·컬렉션 완료)
-- AOSP 6.0.1(libcore, 태그 `android-6.0.1_r81`)의 자바 소스 63개를 고치지 않고 가져와
+### 호환성: 자바 기본 부품 가져오기 (숫자·컬렉션·문자열·스트림 완료)
+- AOSP 6.0.1(libcore, 태그 `android-6.0.1_r81`)의 자바 소스 106개를 고치지 않고 가져와
   `core.dex`로 변환했다. 런타임이 시작할 때 올리고, 클래스는 처음 쓰일 때 준비된다.
   - 숫자: `Integer`, `Long`, `Short`, `Byte`, `Character`, `Boolean`, `Float`, `Double`,
     `Number`, `Math`
   - 컬렉션: `ArrayList`, `LinkedList`, `ArrayDeque`, `HashMap`, `LinkedHashMap`, `TreeMap`,
     `HashSet`, `LinkedHashSet`, `TreeSet`, `Arrays`, `Collections`, `Objects`, `Random`과
     그 부모·인터페이스(`List`, `Map`, `Iterator`, `Comparable` 등), 정렬(`TimSort` 등)
+  - 입출력(메모리 안에서): `InputStream`·`OutputStream`과 `ByteArray*`, `Buffered*`,
+    `Filter*`, `Data*`, `PushbackInputStream`, `Reader`·`Writer`와 `String*`, `Buffered*`,
+    `CharArray*`, `PrintStream`, `PrintWriter`, 관련 예외
 - 가져온 부품과 직접 만든 부품의 경계: 문자열·예외의 뿌리·`System`처럼 런타임 안쪽과
-  맞닿은 것은 Rust로 직접 구현하고(`java.rs`, `strings.rs`), 그 위의 것은 AOSP 코드를
-  그대로 쓴다. 가져온 클래스의 네이티브 메서드와, 우리에게 없는 부품에 기대는 메서드는
-  `Runtime::register_intrinsic`으로 Rust 구현을 끼운다(`intrinsics.rs`). 끼우지 않은
-  네이티브 메서드는 이름을 담은 오류로 멈춘다.
+  맞닿은 것은 Rust로 직접 구현하고(`java.rs`, `strings.rs`, `format.rs`), 그 위의 것은
+  AOSP 코드를 그대로 쓴다. 가져온 클래스의 네이티브 메서드와, 우리에게 없는 부품에
+  기대는 메서드는 `Runtime::register_intrinsic`으로 Rust 구현을 끼운다(`intrinsics.rs`).
+  끼우지 않은 네이티브 메서드는 이름을 담은 오류로 멈춘다.
+- AOSP 코드가 기계어 라이브러리(ICU, Unsafe)에 기대어 쓸 수 없는 클래스는 공개된 API
+  설명에 맞춰 직접 쓴다: Rust로(서식 문자열, 실수 표기) 또는 자바로(`core/java/`의
+  `InputStreamReader`, `OutputStreamWriter`, `AtomicReference`). 안드로이드 6.0 뒤에 생긴
+  기능(`Optional`, 스트림, `java.time` 등)도 원본이 GPL 계열이라 필요할 때 직접 쓴다.
 - 같은 이름의 클래스가 `core.dex`와 Rust 양쪽에 있으면 런타임을 만들 때 오류가 난다.
-- 확인 방법: `testapps/corelib/Cases.java`의 검사 27개를 진짜 자바에서 돌린 결과와
-  비교한다 (`crates/meari-runtime/tests/corelib.rs`). `HashMap`은 꺼내는 순서가 자바
-  구현마다 달라서 검사가 순서에 기대지 않게 썼다.
+- `System.out`·`System.err`은 이 프로그램의 표준 출력·표준 오류로 나간다. 테스트는
+  `Runtime::capture_console`로 모아서 본다. `String.split`은 구분자가 평범한 글자일 때만
+  된다(AOSP의 빠른 경로). 서식(`String.format`, `printf`)은 언어 설정과 무관하게 영어식
+  숫자 표기이고, 반올림은 요즘 자바(OpenJDK)와 같게 맞췄다.
+- 확인 방법: `testapps/corelib/Cases.java`의 검사 38개를 진짜 자바에서 돌린 결과와
+  비교한다 (`crates/meari-runtime/tests/corelib.rs`). 구현마다 달라도 되는 동작
+  (`HashMap`의 순서, `skip`이 건너뛰는 양)에는 검사가 기대지 않게 썼다.
 - 파일을 더하는 방법은 `third_party/aosp-libcore/README.md`.
-- 다음 후보: 문자열의 나머지(`split`, `format`, 정규식), 입출력(`java.io`), 스레드,
-  쓰레기 수집. 그 뒤 작은 오픈소스 앱 하나를 목표로 잡는다.
+- 다음 후보: 실제 파일 읽고 쓰기(`File` 등. 앱의 파일을 윈도우의 어느 폴더에 둘지 정해야
+  한다), 정규식, 스레드, 쓰레기 수집. 그 뒤 작은 오픈소스 앱 하나를 목표로 잡는다.
 
 - 미뤄 둔 것: 매니페스트의 리소스 참조(`@string/...`) 해석,
   짝 없는 서러게이트가 든 문자열의 정확한 표현.
@@ -197,10 +210,12 @@ ARM 번역, .so 로딩, OpenGL ES, 구글 플레이 서비스, 게임 호환, �
   null 검사만 한다), 메서드 핸들 명령어 넷(`invoke-polymorphic`, `invoke-custom`,
   `const-method-handle`, `const-method-type`; 만나면 이름을 담은 오류로 멈춘다),
   예외의 `getStackTrace`·`printStackTrace`, 배열이 아닌 객체의 `clone()`.
-- 자바 기본 부품에서 아직 없는 것: 가져온 것 밖의 클래스 전부(`java.util.concurrent`,
-  `java.io`, `java.text`, `Random` 밖의 유틸리티, `Thread` 등), 문자열의 `split`·`format`·
-  정규식, `Character`의 유니코드 분류 일부, 16진 실수 읽기, 직렬화. 없는 클래스·메서드를
-  부르면 자바 예외가 아니라 이름을 담은 런타임 오류로 멈추고, 앱이 catch할 수 없다.
+- 자바 기본 부품에서 아직 없는 것: 정규식(`Pattern`, `String.matches`·`replaceAll`,
+  정규식이 필요한 `split`), 파일(`File`, `FileInputStream` 등), `Locale`, `Charset` 객체,
+  `java.util.concurrent`, `java.text`, `java.nio`, `Thread`, 직렬화, `Character`의 유니코드
+  분류 일부, 16진 실수 읽기, 서식의 `%g`·`%a`·날짜(`%t`). 글자 인코딩은 UTF-8, US-ASCII,
+  ISO-8859-1(문자열 변환은 UTF-16도)만 안다. 없는 클래스·메서드를 부르면 자바 예외가
+  아니라 이름을 담은 런타임 오류로 멈추고, 앱이 catch할 수 없다.
 - 안드로이드 쪽에서 미뤄 둔 것: Activity 생명주기는 onCreate만 부른다(onStart,
   onResume 없음). 배치는 안드로이드의 측정 규칙을 크게 줄인 것이다(LayoutParams,
   여백, 정렬, 글자 크기 지정 없음). 뷰의 그리기는 Rust 쪽에 고정되어 있어 앱이

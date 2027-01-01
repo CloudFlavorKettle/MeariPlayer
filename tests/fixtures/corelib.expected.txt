@@ -4,10 +4,15 @@ arrayListIteration	[8, 2] CME 3 8 true 37641
 arraysHelpers	[7, 7, 7, 7, 7, 0, 0] [b, c] true 35309286 true [m, e, a, r, i] [[1, 2], [3]] ear
 booleans	true true false false 1231 1237 true false
 boxing	Integer=1 Long=2 Float=3.0 Double=4.0 Character=c Boolean=true Short=5 Byte=6 30 true 9.0
+byteStreams	14 14 [0, 30, 60, 90, 120, -106, -76, -46, -16, 14, 2, 3, 4, 5] 0 5 [30, 60, 90, 120, -106] 2 90 10
 characters	true true false false A q true 15 b a 8 65535 true 2
 collectionsHelpers	[2, 3, 1, 4] [4, 3, 1, 2] 4 1 0 [x] [ab, ab, ab] 1 UOE
+dataStreams	45 12345678 -2 3.25 -1.5 -300 true 200 한 메아리 UTF EOF
 doubles	0.75 0 2500.0 -0.125 true true 1 true 1072168960 4604930618986332160 100.0 1.7976931348623157E308 1.0E-5 100.0 4.9E-324
 floats	0.33333334 1.5 1051372203 3.1415927 1051372203 -1 true 3.4028235E38 0.3333333432674408 NFE
+format	42|   42|42   |00042|1,234,567|+42| 42|(42) ff FF 10 0xff 000000ff ffffffff abc|       abc|abc       |ab|ABC xA true false true 5 6 7 ff b-a-a a % null 1.5 0
+formatErrors	MissingFormatArgumentException UnknownFormatConversionException IllegalFormatConversionException IllegalFormatConversionException IllegalFormatConversionException
+formatReals	1234.567800|1234.57|  1234.568|1234.6    |0001234.57|1,234,567.80|+1234.6 1 2 3 0.2 0.13 0.000 1.234568e+03 1.23e-04 1.234568E+03 5e+00 0.333333 -0.0 NaN -Infinity 99.50%  -1.01|(2.5)
 hashMap	100 500 null -1 true true 5438 1486 100 true
 hashMapWithObjects	[a, d] [bb, cc, ff] [eee] null x null true
 integerBasics	true true 1000 -1 -5 1000 1000.0 2147483647 -2147483648
@@ -18,10 +23,16 @@ linkedHashMap	{하나=10, 셋=3, 넷=4} [하나, 셋, 넷] [10, 3, 4]
 linkedListAndDeque	[-1, 0, 99, 1, 2, 3] -1 3 b a c 1 NSEE
 longBasics	12000000000 -884901886 -9223372036854775808 2cb417800 5ighn9c 12 11 true 9223372036854775807 -1
 math	7 3 -7 1.4142135623730951 1024.0 -1.0 1.0 3 -2 1 2.0 -1.0 0.0 5.0 3.0 180.0 909297.0 693147.0 7389056.0 463647.0
+moreStringMethods	4 4 true true 101 true World dc1ba< 6 1
+printStream	안녕/7xtrue2.5/pi=003.1/1/null/A false
+readersAndWriters	5 [첫 줄][42 1.5][1+2=3][끝에서 둘째][마지막 (줄바꿈 없음)] abcde 5 -1
 sets	10 false true [-4, 0, 1, 2, 3, 4, 6, 7, 8, 9] -4 9 [-4, 0, 1, 2] 6 [c, a, b]
 smallNumbers	-300 -56 32767 -128 -300 -56 32767 -128
 sorting	true 1 998 0 [Alpha, bravo, charlie, delta, echo] [echo, Alpha, bravo, delta, charlie] [-1.0, 0.0, 2.5, 9.75] [-3, 0, 5, 1099511627776]
+split	[a, b, , c] [a, b, , c, , ] [a, b,,c,,] [one, two, , three] [1, 2, 3] [a, b] [없음] 1 [k, v=w]
 stringBuilderMethods	>fedcba< e142.52.03null 14 e 10 42.
+stringBytes	16 [-21, -87, -108, -20] 메아리 abc é ??? abc é abc 9 Hi UEE 65533
 stringKeys	joined joined 3105 true 47452732
 stringMethods	Meari World|Hello|7|4|14|-1|true|true|true|HELLO, MEARI WORLD|hello, meari world|HeLLo, Meari WorLd|Hello, 메아리 World|13|-1|true|Hello, Meari World!|Hell|22|true|1.5ctrue99
+textEncoding	28 메아리 😀 é|둘째 줄|8 [-23, 63] 61,fffd,62,fffd, UEE null
 treeMap	{apple=5, banana=6, kiwi=4, pear=4} apple 4 {apple=5, banana=6} banana [4, 3, 2, 1, 0] {pear=4, kiwi=4, banana=6, apple=5}

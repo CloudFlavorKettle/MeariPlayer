@@ -65,3 +65,32 @@ fn missing_core_class_is_named() {
         "{error}"
     );
 }
+
+/// `System.out`·`System.err`에 쓴 글이 런타임의 콘솔로 나온다.
+#[test]
+fn system_out_reaches_the_console() {
+    let mut runtime = Runtime::new().unwrap();
+    runtime
+        .load_dex(Dex::parse(&fixture("corelib.dex")).unwrap())
+        .unwrap();
+    runtime.capture_console();
+    runtime.call(CASES, "sayHello()V", &[]).unwrap();
+    let output = String::from_utf8(runtime.take_console_output()).unwrap();
+    assert_eq!(output, "안녕, 메아리\n2번째\n오류 쪽\n줄바꿈 없음");
+}
+
+/// 정규식이 필요한 구분자는 아직 안 되고, 무엇이 없는지 알려 준다.
+#[test]
+fn regex_split_is_reported() {
+    let mut runtime = Runtime::new().unwrap();
+    let text = runtime.new_string("a1b22c").unwrap();
+    let pattern = runtime.new_string("[0-9]+").unwrap();
+    let error = runtime
+        .call_virtual(
+            text,
+            "split(Ljava/lang/String;)[Ljava/lang/String;",
+            &[pattern.into()],
+        )
+        .unwrap_err();
+    assert!(error.to_string().contains("정규식"), "{error}");
+}
