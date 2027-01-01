@@ -22,6 +22,7 @@ const USAGE: &str = "\
                          그 자리들을 차례로 클릭하고, 화면 내용을 글로 출력한 뒤 끝냄
   meari run <apk> --headless [--click X,Y]...
                          창 없이 실행하고 화면 내용을 글로 출력
+  meari manager          메아리 관리 창을 띄움 (윈도우. meariw를 그냥 실행한 것과 같음)
   meari register         .apk 파일을 더블클릭하면 메아리로 열리게 등록 (윈도우)
   meari unregister       등록 해제 (윈도우)
 ";
@@ -40,6 +41,7 @@ fn main() -> ExitCode {
                 return ExitCode::from(2);
             }
         },
+        ["manager"] => cmd_manager(),
         ["register"] => cmd_register(true),
         ["unregister"] => cmd_register(false),
         [] | ["help" | "--help" | "-h"] => {
@@ -302,6 +304,17 @@ fn print_screen(screen: &mut Screen) -> Result<(), Box<dyn std::error::Error>> {
         }
     }
     Ok(())
+}
+
+/// 관리 창을 띄운다.
+#[cfg(windows)]
+fn cmd_manager() -> Result<(), Box<dyn std::error::Error>> {
+    Ok(meari_player::manager::window::open_manager()?)
+}
+
+#[cfg(not(windows))]
+fn cmd_manager() -> Result<(), Box<dyn std::error::Error>> {
+    Err("관리 창은 윈도우에서만 뜹니다".into())
 }
 
 /// `.apk` 파일 연결을 등록하거나 해제한다.

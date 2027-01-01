@@ -58,5 +58,6 @@ jobs:
             target/release/meariw.exe
             tests/fixtures/hello.apk
             tests/fixtures/counter.apk
+            tests/fixtures/memo.apk
             LICENSE
             third_party/aosp-libcore/NOTICE

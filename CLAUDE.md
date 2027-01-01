@@ -68,17 +68,26 @@ crates/
     app.rs           App: APK를 열어 실행. 플레이어는 render와 click만 부른다
   meari-player/    실행 파일 둘                                  (있음)
     main.rs          `meari`: 명령줄 (manifest, dex, run, register, unregister)
-    bin/meariw.rs    `meariw`: .apk 더블클릭이 부르는 프로그램. 콘솔 없이 창만 띄움
+    bin/meariw.rs    `meariw`: .apk 더블클릭이 부르는 프로그램. 콘솔 없이 창만 띄움.
+                     파일 없이 실행하면 관리 창
     win32.rs         윈도우 창: GDI로 그리는 Canvas, 클릭 전달, 오류 알림 상자
     assoc.rs         .apk 파일 연결 등록·해제 (현재 사용자의 레지스트리)
+    journal.rs       앱 실행 기록 (앱 창이 적고 관리 창이 읽는다)
+    manager/         관리 창
+      mod.rs           Manager: 앱 목록, 시작·끄기, 누른 것 처리
+      library.rs       기억해 둔 앱 목록과 설정
+      view.rs          화면: 상태(Model) → 도형과 누를 자리(Scene). 윈도우 코드 없음
+      raster.rs        도형을 점들에 직접 그리기 (가장자리를 매끄럽게)
+      window.rs        윈도우 창: 도형·글자 그리기, 클릭·끌어다 놓기·파일 고르기
   meari-link/      메아리 링크                                   (나중에)
 testapps/hello/    테스트 앱 자바 소스와 build.sh
 testapps/counter/  파일 저장 테스트 앱 (누른 횟수를 저장해 두고 다시 켜면 이어서 센다)
+testapps/memo/     글자 입력 테스트 앱. 입력창(EditText)이 없는 동안은 "켜지지 않는 앱"의 본보기
 testapps/interp/   해석기 검사용 자바 프로그램(Cases.java)과 build.sh
 testapps/corelib/  자바 기본 부품 검사용 자바 프로그램(Cases.java)과 build.sh
 third_party/aosp-libcore/  AOSP 6.0.1에서 가져온 자바 소스(src/, 원본 그대로), NOTICE,
                    add.sh(파일 가져오기), build.sh(core.dex 만들기), README.md
-tests/fixtures/    빌드된 hello.apk, counter.apk, interp*.dex, corelib.dex, *.expected.txt (커밋됨)
+tests/fixtures/    빌드된 hello.apk, counter.apk, memo.apk, interp*.dex, corelib.dex, *.expected.txt (커밋됨)
 docs/THIRD-PARTY.md  외부 코드·도구 라이선스 기록
 ```
 
@@ -93,10 +102,11 @@ cargo run -- run tests/fixtures/hello.apk                  # 창을 띄운다 (�
 cargo run -- run tests/fixtures/hello.apk --click 200,45   # 클릭하고 화면 내용을 글로 출력한 뒤 끝냄
 cargo run -- run tests/fixtures/hello.apk --headless       # 창 없이 화면 내용만 출력
 cargo run -- run tests/fixtures/counter.apk --click 200,45 # 두 번 실행하면 숫자가 이어진다 (파일 저장)
+cargo build && target\debug\meariw                        # 관리 창 (윈도우). `meari manager`도 같다
 cargo build && target\debug\meari register                 # .apk 더블클릭 등록 (윈도우)
 target\debug\meari unregister                              # 등록 해제
 ```
-테스트 앱을 고쳤을 때만 `testapps/hello/build.sh`로 hello.apk를 다시 만든다 (`testapps/counter`도 같다)
+테스트 앱을 고쳤을 때만 `testapps/hello/build.sh`로 hello.apk를 다시 만든다 (`testapps/counter`, `testapps/memo`도 같다)
 (필요한 도구는 스크립트 머리말 참고). `testapps/interp/build.sh`도 같다: Cases.java를
 고쳤을 때만 돌리며, DEX 둘과 함께 진짜 자바에서 돌린 기대 결과도 다시 만든다.
 
@@ -177,6 +187,29 @@ ARM 번역, .so 로딩, OpenGL ES, 구글 플레이 서비스, 게임 호환, �
 - 윈도우 CI가 릴리스 실행 파일을 `meari-windows-x64` 아티팩트로 올린다.
 - 통합에서 남은 것: 앱 아이콘(APK의 리소스와 PNG를 읽어야 함), 시작 메뉴 등록,
   복사·붙여넣기, 알림, 설치 프로그램.
+
+### 통합: 관리 창 (완료)
+- `meariw`를 파일 없이 실행하면(또는 `meari manager`) 뜬다. 모양은 사용자가 만든 디자인
+  ("밤 산": 큰 창 1120×700과 작은 창 420×700)을 따른다. 고른 앱이 실행 중이면 달이
+  켜지고 고리가 퍼진다. 캡처는 `docs/screenshots/manager*.png`.
+- 앱은 관리 창 안에서 돌지 않는다. "시작"은 `meariw --managed --size WxH 파일.apk`를
+  따로 띄우고(앱마다 자기 창), "끄기"는 그 프로그램을 끝낸다. 관리 창을 닫아도 앱은 남는다.
+- 앱 목록과 설정은 `<저장 폴더>/.meari/library.txt`에 적는다. "앱 넣기"(파일 고르기),
+  창에 끌어다 놓기, 그리고 더블클릭으로 앱을 열 때 목록에 들어간다.
+- 앱 창은 한 일을 `<저장 폴더>/.meari/logs/<패키지>.log`에 적는다 (`journal.rs`). 관리
+  창의 "기록"이 이것을 보여 주고, 메아리에 없는 기능 때문에 멈춘 앱은 "켜지지 않음"과
+  함께 그 기능의 이름을 "빠진 기능"에 보여 준다. 지금은 없는 기능을 처음 만나면 앱이
+  멈추므로 목록은 한 개씩만 나온다.
+- 설정: 앱 창 크기(네 가지), `.apk` 더블클릭 연결 켜고 끄기, 앱의 저장 폴더 열기,
+  목록에서 빼기. 디자인에 있던 "실행기 고르기"와 "명령어까지 기록"은 그런 기능이 아직
+  없어서 넣지 않았다.
+- 그리기: 도형은 `raster.rs`가 직접 그린다 (GDI+는 Wine에서 가장자리가 거칠다). 글자는
+  GDI(맑은 고딕, 기능 이름은 Consolas). 디자인의 글꼴(Black Han Sans 등)은 쓰지 않는다.
+- 확인: 화면 배치·누를 자리·도형 그리기는 어디서나 도는 단위 테스트, 진짜 창으로 앱을
+  넣고 시작하고 끄는 흐름은 `crates/meari-player/tests/manager.rs` (윈도우 CI와 Wine).
+- 아직 없는 것: 앱 아이콘(타일에는 이름 첫 글자), 키보드로 다루기, 목록 스크롤(창에
+  들어가는 만큼만 보임), 고해상도 대응, 더블클릭으로 연 앱의 "실행 중" 표시(관리 창이
+  직접 시작한 앱만 안다), 시작 메뉴 등록, 관리 창 하나만 뜨게 하기.
 
 ### 호환성: 자바 기본 부품 가져오기 (숫자·컬렉션·문자열·스트림 완료)
 - AOSP 6.0.1(libcore, 태그 `android-6.0.1_r81`)의 자바 소스 106개를 고치지 않고 가져와

@@ -203,6 +203,11 @@ pub fn register(classes: &str, opener: &Path) -> Result<bool, String> {
     Ok(true)
 }
 
+/// 메아리가 `.apk`를 열도록 등록되어 있는가 ([`register`]를 한 적이 있는가).
+pub fn is_registered(classes: &str) -> bool {
+    matches!(Key::open(&format!("{classes}\\{PROG_ID}")), Ok(Some(_)))
+}
+
 /// [`register`]가 만든 것을 지운다. 다른 프로그램의 설정은 건드리지 않는다.
 pub fn unregister(classes: &str) -> Result<(), String> {
     delete_tree(&format!("{classes}\\{PROG_ID}"))?;

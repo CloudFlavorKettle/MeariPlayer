@@ -3,9 +3,12 @@
 //! 실행 파일은 둘이다.
 //! - `meari`: 명령줄 도구.
 //! - `meariw`: `.apk`를 더블클릭했을 때 열리는 프로그램. 콘솔 창 없이 앱 창만 띄운다.
+//!   파일 없이 실행하면 관리 창([`manager`])이 뜬다.
 
 #[cfg(windows)]
 pub mod assoc;
+pub mod journal;
+pub mod manager;
 #[cfg(windows)]
 pub mod win32;
 

@@ -11,6 +11,9 @@ use std::ptr::{null, null_mut};
 
 use meari_runtime::canvas::{Canvas, Color, DrawCommand, Rect, Size};
 use meari_runtime::App;
+
+use crate::journal::Journal;
+use crate::manager::library::Library;
 use windows_sys::Win32::Foundation::{GetLastError, HWND, LPARAM, LRESULT, RECT, SIZE, WPARAM};
 use windows_sys::Win32::Graphics::Gdi::{
     BeginPaint, BitBlt, CreateCompatibleBitmap, CreateCompatibleDC, CreateFontW, CreateSolidBrush,
@@ -40,9 +43,34 @@ pub(crate) fn wide(text: &str) -> Vec<u16> {
     text.encode_utf16().chain(std::iter::once(0)).collect()
 }
 
-/// APK를 열어 창에 띄우고, 사용자가 창을 닫을 때까지 돈다.
-pub fn open_app_window(path: &Path) -> Result<(), String> {
-    let app = App::open(path).map_err(|e| e.to_string())?;
+/// APK를 열어 창에 띄우고, 사용자가 창을 닫을 때까지 돈다. `size`는 창 안쪽 크기.
+///
+/// 한 일을 이 앱의 실행 기록에 적고(관리 창이 읽는다), 앱을 관리 창의 목록에 넣는다.
+pub fn open_app_window(path: &Path, size: (i32, i32)) -> Result<(), String> {
+    let root = meari_runtime::default_data_root();
+    let file_name = path
+        .file_name()
+        .map(|name| name.to_string_lossy().into_owned())
+        .unwrap_or_default();
+    // 앱을 실행하기 전에 패키지 이름부터 알아내 기록을 시작한다. 실행하다 멈춰도
+    // 그 까닭이 기록에 남는다.
+    let package = meari_apk::Apk::open(path)
+        .and_then(|mut apk| apk.manifest())
+        .map(|manifest| manifest.package);
+    let mut journal = match &package {
+        Ok(package) => Journal::start(root.as_deref(), package),
+        Err(_) => Journal::none(),
+    };
+    journal.info(&format!("{file_name} 열기"));
+    // 관리 창의 목록에 넣는다. 켜지지 않는 앱도 목록에 있어야 그 까닭을 볼 수 있다.
+    // 넣지 못해도 앱 실행은 계속한다.
+    let _ = Library::load(root.as_deref()).add(path);
+    let app = App::open(path).map_err(|error| {
+        journal.failure(&error);
+        error.to_string()
+    })?;
+    journal.info(&format!("앱 시작: {} ({})", app.title(), app.package()));
+
     // 작업 표시줄에서 안드로이드 앱마다 따로 묶이도록, 앱별로 다른 ID를 붙인다.
     let id: String = format!("MeariPlayer.App.{}", app.package())
         .chars()
@@ -52,7 +80,7 @@ pub fn open_app_window(path: &Path) -> Result<(), String> {
     let id = wide(&id);
     // SAFETY: id는 이 호출 동안 살아 있는 널 종료 문자열이다.
     unsafe { SetCurrentProcessExplicitAppUserModelID(id.as_ptr()) };
-    Window::open(app, crate::WINDOW_SIZE)?.run()
+    Window::open_with(app, size, journal)?.run()
 }
 
 /// 오류를 알림 상자로 보여 준다 (콘솔이 없는 프로그램용).
@@ -78,6 +106,8 @@ struct State {
     last_click: Option<bool>,
     /// 앱 실행 중에 난 오류. 나면 창을 닫는다.
     error: Option<String>,
+    /// 실행 기록.
+    journal: Journal,
 }
 
 /// 앱 하나를 보여 주는 창.
@@ -90,12 +120,18 @@ pub struct Window {
 impl Window {
     /// 창을 만들어 보여 주고 첫 화면을 그린다. `size`는 창 안쪽(그리는 영역) 크기.
     pub fn open(app: App, size: (i32, i32)) -> Result<Window, String> {
+        Window::open_with(app, size, Journal::none())
+    }
+
+    /// [`Window::open`]과 같지만, 창에서 일어난 일을 `journal`에 적는다.
+    pub fn open_with(app: App, size: (i32, i32), journal: Journal) -> Result<Window, String> {
         let title = wide(app.title());
         let state = Box::new(RefCell::new(State {
             app,
             commands: Vec::new(),
             last_click: None,
             error: None,
+            journal,
         }));
         let class_name = wide("MeariPlayerWindow");
 
@@ -144,8 +180,14 @@ impl Window {
         if hwnd.is_null() {
             // SAFETY: 인자 없는 단순 조회다.
             let code = unsafe { GetLastError() };
-            return Err(format!("창을 만들지 못했습니다 (윈도우 오류 코드 {code})"));
+            let message = format!("창을 만들지 못했습니다 (윈도우 오류 코드 {code})");
+            state.borrow_mut().journal.stopped(&message);
+            return Err(message);
         }
+        state
+            .borrow_mut()
+            .journal
+            .info(&format!("창 띄움 {} × {}", size.0, size.1));
         let mut window = Window { hwnd, state };
         // SAFETY: 방금 만든 유효한 창 핸들이다.
         unsafe { ShowWindow(hwnd, SW_SHOW) };
@@ -265,12 +307,19 @@ unsafe extern "system" fn window_proc(
             if let Ok(mut state) = state.try_borrow_mut() {
                 match state.app.click(x, y) {
                     Ok(handled) => {
+                        let result = if handled {
+                            "앱이 처리함"
+                        } else {
+                            "누를 것이 없음"
+                        };
+                        state.journal.info(&format!("({x}, {y}) 누름 → {result}"));
                         state.last_click = Some(handled);
                         if state.app.needs_redraw() {
                             InvalidateRect(hwnd, null(), 0);
                         }
                     }
                     Err(error) => {
+                        state.journal.failure(&error);
                         state.error = Some(error.to_string());
                         failed = true;
                     }
@@ -283,6 +332,11 @@ unsafe extern "system" fn window_proc(
             0
         }
         WM_DESTROY => {
+            if let Ok(mut state) = state.try_borrow_mut() {
+                if state.error.is_none() {
+                    state.journal.info("창 닫음");
+                }
+            }
             PostQuitMessage(0);
             0
         }
@@ -316,6 +370,7 @@ unsafe fn paint(hwnd: HWND, state: &RefCell<State>) -> bool {
                     state.commands = commands;
                 }
                 Err(error) => {
+                    state.journal.failure(&error);
                     state.error = Some(error.to_string());
                     ok = false;
                 }

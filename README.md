@@ -14,6 +14,14 @@ cargo run -- manifest tests/fixtures/hello.apk             # 패키지 이름과
 cargo run -- dex tests/fixtures/hello.apk --code           # 클래스·메서드·명령어 목록
 ```
 
+### 관리 창 (윈도우)
+
+`meariw.exe`를 그냥 실행하면 관리 창이 뜹니다. 앱을 넣고(파일을 끌어다 놓아도 됩니다),
+시작하고 끄고, 앱이 남긴 기록과 메아리에 아직 없어서 앱이 멈춘 기능을 볼 수 있습니다.
+`.apk` 더블클릭 연결도 여기 설정에서 켜고 끕니다.
+
+![관리 창: 앱을 실행 중인 모습](docs/screenshots/manager.png)
+
 ### .apk를 더블클릭으로 열기 (윈도우)
 
 ```
