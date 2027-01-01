@@ -1,0 +1,40 @@
+<?xml version="1.0" encoding="utf-8"?>
+<LinearLayout xmlns:android="http://schemas.android.com/apk/res/android"
+    android:layout_width="match_parent"
+    android:layout_height="match_parent"
+    android:orientation="vertical">
+
+    <!-- 다른 화면 파일을 이 자리에 넣는다 (그 파일의 뿌리는 merge). -->
+    <include layout="@layout/header" />
+
+    <!-- 화면 XML에 적은 조각. -->
+    <fragment
+        android:id="@+id/status"
+        android:name="dev.meari.pages.StatusFragment"
+        android:layout_width="match_parent"
+        android:layout_height="wrap_content" />
+
+    <LinearLayout
+        android:layout_width="match_parent"
+        android:layout_height="wrap_content">
+        <Button android:id="@+id/next" android:layout_width="wrap_content"
+            android:layout_height="wrap_content" android:text="다음 쪽" />
+        <Button android:id="@+id/hide" android:layout_width="wrap_content"
+            android:layout_height="wrap_content" android:text="숨기기" />
+        <Button android:id="@+id/ask" android:layout_width="wrap_content"
+            android:layout_height="wrap_content" android:text="묻기" />
+    </LinearLayout>
+
+    <!-- 코드로 조각을 넣고 바꾸는 자리. -->
+    <FrameLayout
+        android:id="@+id/slot"
+        android:layout_width="match_parent"
+        android:layout_height="0dp"
+        android:layout_weight="1" />
+
+    <include
+        android:id="@+id/footer"
+        layout="@layout/footer"
+        android:layout_width="match_parent"
+        android:layout_height="wrap_content" />
+</LinearLayout>

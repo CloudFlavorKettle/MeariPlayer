@@ -584,6 +584,30 @@ fn register_host(runtime: &mut Runtime) {
         runtime.call(VIEW, init, &[view.into(), top.into()])?;
         Ok(Some(view.into()))
     });
+    runtime.register_intrinsic(
+        HOST,
+        "newInstance",
+        "(Ljava/lang/String;)Ljava/lang/Object;",
+        |runtime, args| {
+            let name = reference(args, 0)
+                .and_then(|name| runtime.string_value(name))
+                .unwrap_or_default();
+            let descriptor = format!("L{};", name.replace('.', "/"));
+            let class = match runtime.find_class(&descriptor) {
+                Ok(class) => class,
+                Err(error) if matches!(error.kind, ErrorKind::ClassNotFound(_)) => {
+                    let message = format!("Unable to instantiate {name}: class not found");
+                    return Err(
+                        runtime.throw("Landroid/app/Fragment$InstantiationException;", &message)
+                    );
+                }
+                Err(error) => return Err(error),
+            };
+            let object = runtime.new_object(class)?;
+            runtime.call(&descriptor, "<init>()V", &[object.into()])?;
+            Ok(Some(object.into()))
+        },
+    );
     runtime.register_intrinsic(HOST, "windowWidth", "()I", |runtime, _| {
         Ok(Some(Value::Int(runtime.window_size().0)))
     });

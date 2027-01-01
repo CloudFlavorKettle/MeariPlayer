@@ -170,9 +170,9 @@ fn open(
         data.request = request;
     }
     runtime.activities.push(object);
-    runtime.call_virtual(object, "onCreate(Landroid/os/Bundle;)V", &[Value::NULL])?;
-    runtime.call_virtual(object, "onStart()V", &[])?;
-    runtime.call_virtual(object, "onResume()V", &[])?;
+    lifecycle(runtime, object, "onCreate(Landroid/os/Bundle;)V")?;
+    lifecycle(runtime, object, "onStart()V")?;
+    lifecycle(runtime, object, "onResume()V")?;
     runtime.request_redraw();
     Ok(object)
 }
@@ -228,7 +228,7 @@ pub(crate) fn settle(runtime: &mut Runtime) -> Result<()> {
 
 /// 맨 위 화면을 닫고 아래 화면을 다시 보인다.
 fn close_top(runtime: &mut Runtime, closing: ObjRef) -> Result<()> {
-    runtime.call_virtual(closing, "onPause()V", &[])?;
+    lifecycle(runtime, closing, "onPause()V")?;
     runtime.activities.pop();
     // 닫히는 화면이 띄워 둔 대화 상자도 함께 사라진다.
     let (gone, kept): (Vec<_>, Vec<_>) = std::mem::take(&mut runtime.dialogs)
@@ -245,20 +245,34 @@ fn close_top(runtime: &mut Runtime, closing: ObjRef) -> Result<()> {
     };
     if let Some(below) = top(runtime) {
         if request >= 0 {
-            runtime.call_virtual(
-                below,
-                "onActivityResult(IILandroid/content/Intent;)V",
-                &[Value::Int(request), Value::Int(code), Value::Ref(data)],
+            // 조각이 연 화면의 결과는 그 조각에게 간다.
+            let result = [
+                below.into(),
+                Value::Int(request),
+                Value::Int(code),
+                Value::Ref(data),
+            ];
+            let taken = runtime.call(
+                FRAGMENTS,
+                "result(Landroid/app/Activity;IILandroid/content/Intent;)Z",
+                &result,
             )?;
+            if taken != Some(Value::Int(1)) {
+                runtime.call_virtual(
+                    below,
+                    "onActivityResult(IILandroid/content/Intent;)V",
+                    &result[1..],
+                )?;
+            }
         }
         runtime.call_virtual(below, "onRestart()V", &[])?;
-        runtime.call_virtual(below, "onStart()V", &[])?;
-        runtime.call_virtual(below, "onResume()V", &[])?;
+        lifecycle(runtime, below, "onStart()V")?;
+        lifecycle(runtime, below, "onResume()V")?;
         let focus = activity(runtime, below)?.saved_focus;
         runtime.set_focused_view(focus);
     }
-    runtime.call_virtual(closing, "onStop()V", &[])?;
-    runtime.call_virtual(closing, "onDestroy()V", &[])?;
+    lifecycle(runtime, closing, "onStop()V")?;
+    lifecycle(runtime, closing, "onDestroy()V")?;
     runtime.request_redraw();
     Ok(())
 }
@@ -298,9 +312,9 @@ fn start(runtime: &mut Runtime, current: ObjRef, intent: ObjRef, request: i32) -
         data.saved_focus = focus;
     }
     runtime.set_focused_view(None);
-    runtime.call_virtual(current, "onPause()V", &[])?;
+    lifecycle(runtime, current, "onPause()V")?;
     open(runtime, &descriptor, Some(intent), request)?;
-    runtime.call_virtual(current, "onStop()V", &[])?;
+    lifecycle(runtime, current, "onStop()V")?;
     Ok(())
 }
 
@@ -310,10 +324,10 @@ pub(crate) fn shut_down(runtime: &mut Runtime) -> Result<()> {
     while let Some(object) = runtime.activities.pop() {
         // 아래에 깔려 있던 화면은 이미 멈춘 상태다.
         if std::mem::take(&mut first) {
-            runtime.call_virtual(object, "onPause()V", &[])?;
-            runtime.call_virtual(object, "onStop()V", &[])?;
+            lifecycle(runtime, object, "onPause()V")?;
+            lifecycle(runtime, object, "onStop()V")?;
         }
-        runtime.call_virtual(object, "onDestroy()V", &[])?;
+        lifecycle(runtime, object, "onDestroy()V")?;
     }
     Ok(())
 }
@@ -927,6 +941,15 @@ pub(crate) fn activity_methods(class: NativeClass) -> NativeClass {
             Ok(Some(Value::Int(0)))
         })
         .method("onBackPressed", "()V", |runtime, args| {
+            // 조각들이 쌓아 둔 것이 있으면 그것부터 되돌린다.
+            let popped = runtime.call(
+                FRAGMENTS,
+                "back(Landroid/app/Activity;)Z",
+                &[this(args).into()],
+            )?;
+            if popped == Some(Value::Int(1)) {
+                return Ok(None);
+            }
             runtime.call_virtual(this(args), "finish()V", &[])
         })
         // 번호로 부르는 대화 상자: 처음에 onCreateDialog로 만들어 두고 다시 쓴다.
@@ -983,4 +1006,33 @@ pub(crate) fn activity_methods(class: NativeClass) -> NativeClass {
                 None => Ok(None),
             }
         })
+}
+
+const FRAGMENTS: &str = "Landroid/app/FragmentManagerImpl;";
+
+/// 화면의 생명주기 메서드를 부르고, 그 화면에 붙은 조각(Fragment)들도 따라 움직이게 한다.
+/// 올라가는 쪽(만들기·시작·다시 보임)은 화면이 먼저이고, 내려가는 쪽은 조각들이 먼저다.
+fn lifecycle(runtime: &mut Runtime, object: ObjRef, key: &str) -> Result<()> {
+    // 조각의 상태 번호 (자바 쪽 Fragment의 것과 같다).
+    let (state, down) = match key {
+        "onCreate(Landroid/os/Bundle;)V" => (2, false),
+        "onStart()V" => (3, false),
+        "onResume()V" => (4, false),
+        "onPause()V" => (3, true),
+        "onStop()V" => (2, true),
+        _ => (0, true),
+    };
+    let dispatch = "dispatch(Landroid/app/Activity;I)V";
+    if down {
+        runtime.call(FRAGMENTS, dispatch, &[object.into(), Value::Int(state)])?;
+    }
+    let args: &[Value] = match key.starts_with("onCreate") {
+        true => &[Value::NULL],
+        false => &[],
+    };
+    runtime.call_virtual(object, key, args)?;
+    if !down {
+        runtime.call(FRAGMENTS, dispatch, &[object.into(), Value::Int(state)])?;
+    }
+    Ok(())
 }

@@ -42,12 +42,16 @@ public class MenuImpl implements SubMenu, ContextMenu {
         MenuImpl menu = (MenuImpl) Host.activityMenu(activity);
         if (menu == null) {
             menu = new MenuImpl(activity);
-            if (!activity.onCreateOptionsMenu(menu)) {
+            // 화면이 먼저 채우고, 그 화면에 붙은 조각들이 더한다.
+            boolean any = activity.onCreateOptionsMenu(menu);
+            any |= android.app.FragmentManagerImpl.createMenu(activity, menu);
+            if (!any) {
                 return;
             }
             Host.setActivityMenu(activity, menu);
         }
         if (activity.onPrepareOptionsMenu(menu)) {
+            android.app.FragmentManagerImpl.prepareMenu(activity, menu);
             menu.show(activity);
         }
     }
@@ -301,6 +305,9 @@ public class MenuImpl implements SubMenu, ContextMenu {
                 return;
             }
             if (activity.onOptionsItemSelected(this)) {
+                return;
+            }
+            if (android.app.FragmentManagerImpl.menuItem(activity, this)) {
                 return;
             }
             if (intent != null) {

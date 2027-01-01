@@ -1309,6 +1309,17 @@ pub(crate) fn activity_methods(class: NativeClass) -> NativeClass {
     const MENU: &str = "Ldev/meari/android/MenuImpl;";
     let class = class
         .method(
+            "getFragmentManager",
+            "()Landroid/app/FragmentManager;",
+            |runtime, args| {
+                runtime.call(
+                    "Landroid/app/FragmentManagerImpl;",
+                    "of(Landroid/app/Activity;)Landroid/app/FragmentManagerImpl;",
+                    &[args[0]],
+                )
+            },
+        )
+        .method(
             "getLayoutInflater",
             "()Landroid/view/LayoutInflater;",
             |runtime, args| {

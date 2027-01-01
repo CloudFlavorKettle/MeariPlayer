@@ -28,6 +28,9 @@ public final class Host {
     /** 찾는다. 첫 칸은 칸 이름들(String[]), 그 뒤는 줄마다 Object[]. */
     public static native Object[] dbQuery(int handle, String sql, Object[] args);
 
+    /** 이름(점으로 나눈 것)으로 클래스를 찾아 인자 없는 생성자로 만든다. */
+    public static native Object newInstance(String className);
+
     public static native int windowWidth();
 
     public static native int windowHeight();

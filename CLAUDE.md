@@ -151,11 +151,13 @@ testapps/sound/    소리 테스트 앱 (신호음, 효과음, 소리 파일, �
 testapps/stack/    격자·저장 테스트 앱 (쌓아 두고 셈하는 계산기: 격자 배치, 앱이 정하는 크기,
                    가로로 밀어 보기, 큰 수 계산, 정규식, 닫을 때 상태를 통째로 저장)
 testapps/ledger/   데이터베이스 테스트 앱 (장부: 줄을 넣고 고치고 지우고, 묶어 넣었다 되돌린다)
+testapps/pages/    화면 조각 테스트 앱 (XML에 적은 조각, 넣고 바꾸고 되돌리기, 대화 상자 조각,
+                   조각의 메뉴와 결과 받기, 화면 XML의 include·merge)
 testapps/interp/   해석기 검사용 자바 프로그램(Cases.java)과 build.sh
 testapps/corelib/  자바 기본 부품 검사용 자바 프로그램(Cases.java)과 build.sh
 third_party/aosp-libcore/  AOSP 6.0.1에서 가져온 자바 소스(src/, 원본 그대로), NOTICE,
                    add.sh(파일 가져오기), build.sh(core.dex 만들기), README.md
-tests/fixtures/    빌드된 hello.apk, counter.apk, memo.apk, label.apk, menu.apk, draw.apk, motion.apk, settings.apk, widgets.apk, sound.apk, stack.apk, ledger.apk, web.apk, interp*.dex, corelib.dex, *.expected.txt (커밋됨)
+tests/fixtures/    빌드된 hello.apk, counter.apk, memo.apk, label.apk, menu.apk, draw.apk, motion.apk, settings.apk, widgets.apk, sound.apk, stack.apk, ledger.apk, pages.apk, web.apk, interp*.dex, corelib.dex, *.expected.txt (커밋됨)
 docs/THIRD-PARTY.md  외부 코드·도구 라이선스 기록
 ```
 
@@ -420,6 +422,32 @@ ARM 번역, .so 로딩, OpenGL ES, 구글 플레이 서비스, 게임 호환, �
   다음에 넓힌다면 `org.json`·날짜·`ViewTreeObserver`·`GridView`가 값이 싸고, WebView·
   데이터베이스·`Fragment`는 큰 일이다.
 
+### 화면 조각 (완료)
+- `android.app`의 `Fragment`·`FragmentManager`·`FragmentTransaction`·`DialogFragment`·
+  `ListFragment`를 자바로 직접 썼다 (`core/java/android/app`. 실제 일은 `FragmentManagerImpl`과
+  `BackStackRecord`가 한다).
+- 화면(Activity)의 생명주기를 따라 움직인다: 런타임(`screens.rs`의 `lifecycle`)이 화면의
+  메서드를 부를 때마다 그 화면의 조각들을 같은 상태로 옮긴다 (올라갈 때는 화면이 먼저,
+  내려갈 때는 조각이 먼저). 조각의 차례: onAttach → onCreate → onCreateView → onViewCreated →
+  onActivityCreated → onStart → onResume, 그리고 거꾸로.
+- 넣기·바꿔 넣기·빼기·숨기기·보이기·떼기·붙이기. `commit()`은 폰에서처럼 메인 스레드의 다음
+  차례에 일어나고 `commitNow()`·`executePendingTransactions()`는 바로 일어난다.
+  `addToBackStack`으로 쌓아 둔 바꾸기는 뒤로 가기(또는 `popBackStack`)가 하나씩 되돌리고,
+  다 되돌린 뒤에야 화면이 닫힌다. 밀려난 조각은 뷰만 없앤 채 남았다가 돌아온다.
+- 화면 XML의 `<fragment android:name=…>`, 조각 안의 조각(`getChildFragmentManager`), 조각이
+  옵션 메뉴에 더하는 항목, 조각이 연 화면의 결과(`startActivityForResult` → 그 조각의
+  `onActivityResult`), 인자(`setArguments`), 이름으로 만들기(`Fragment.instantiate`).
+- `DialogFragment`: `onCreateDialog`가 만든 대화 상자(또는 `onCreateView`의 뷰를 담은 대화
+  상자)를 띄운다. 사용자가 닫으면 조각도 빠진다.
+- 폰과 다른 점, 없는 것: 넘어가는 움직임(애니메이션)은 받기만 한다. 상태 저장·되살리기
+  (`onSaveInstanceState`, 화면이 다시 만들어질 때 조각 되살리기)는 화면과 마찬가지로 없다.
+  `setRetainInstance`는 받기만 한다. AndroidX의 조각(`androidx.fragment.app`)은 앱이 자기
+  안에 담아 오는 것이라 따로 만들지 않았다. `PreferenceFragment`, `FragmentPagerAdapter`·
+  `ViewPager`는 없다. 조각 안의 조각이 쌓아 둔 것은 뒤로 가기가 되돌리지 않는다.
+- 확인: `testapps/pages`와 `crates/meari-runtime/tests/pages.rs`(6개: include·merge의 자리와
+  번호, 조각의 생명주기 순서와 뒤로 가기, 숨기고 보이기, 대화 상자 조각, 메뉴와 결과 받기,
+  수집과 닫기).
+
 ### 데이터베이스 (완료)
 - 밑에서 일하는 것은 폰에서처럼 진짜 SQLite다 (`rusqlite` 크레이트에 담긴 SQLite 소스를 함께
   빌드한다. SQLite는 저작권이 없는 공개 코드다). 그래서 SQL 문법과 파일 형식이 폰과 같고,
@@ -601,7 +629,7 @@ ARM 번역, .so 로딩, OpenGL ES, 구글 플레이 서비스, 게임 호환, �
   (`tests/memo.rs`), 윈도우 클립보드를 거치는 길(`clipboard.rs`의 테스트. 윈도우 CI와 Wine),
   깨진 PNG에서 패닉하지 않는지.
 - 아직 없는 것: `GridView`, `RecyclerView` 등 AndroidX,
-  `Fragment`, 액션 바, 상태별 그림(눌린 모습), 그림에 색 입히기(`setColorFilter`), 글꼴
+  액션 바, 상태별 그림(눌린 모습), 그림에 색 입히기(`setColorFilter`), 글꼴
   바꾸기(`Typeface`는 받기만 한다), `Matrix`, 제스처(`GestureDetector`),
   날짜(`Date`·`Calendar`·`SimpleDateFormat`), 다른 앱 열기.
 
@@ -855,7 +883,8 @@ ARM 번역, .so 로딩, OpenGL ES, 구글 플레이 서비스, 게임 호환, �
   - 받아 주기만 하고 하는 일이 없는 것은 `Runtime::notice`로 이름을 적어 둔다 (모르는 XML
     속성, 키보드 초점, 없는 시스템 서비스). `meari run`은 표준 오류에 알리고, 앱 창은
     기록에 적는다.
-  - 아직 없는 것: `<include>`·`<merge>`.
+  - `<include>`(다른 화면 파일을 그 자리에 넣기. 거기 적은 번호와 자리 속성이 넣은 뷰의 것을
+    덮는다), `<merge>`(담는 뷰 없이 자식들만 내놓기), `<fragment>`(아래 "화면 조각").
 - 자바로 쓴 안드로이드 부품 (`core/java/android`): `Bundle`, `Message`, `Handler`, `Looper`,
   `SystemClock`, `Intent`, `Uri`, `MotionEvent`, `KeyEvent`, `Window`, `SensorManager`, `SurfaceView`·`SurfaceHolder`, `android.graphics`의
   클래스들, `Display`·`WindowManager`·`DisplayMetrics`(화면 = 앱 창), `SharedPreferences`와

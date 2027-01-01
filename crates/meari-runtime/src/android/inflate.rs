@@ -214,7 +214,144 @@ pub(crate) fn read_xml(runtime: &mut Runtime, id: u32, what: &str) -> Result<axm
 /// 화면 리소스(`R.layout.*`)를 읽어 뷰들을 만들고 뿌리 뷰를 돌려준다.
 pub fn inflate(runtime: &mut Runtime, context: ObjRef, layout: u32) -> Result<ObjRef> {
     let document = read_xml(runtime, layout, "화면 파일")?;
-    inflate_element(runtime, context, &document.root, 0)
+    let mut views = inflate_any(runtime, context, &document.root, 0)?;
+    if views.len() == 1 {
+        return Ok(views.remove(0));
+    }
+    // 뿌리가 <merge>인 화면: 자식들을 담을 뷰가 따로 없으니 겹쳐 놓는 틀에 담는다.
+    let class = runtime.find_class("Landroid/widget/FrameLayout;")?;
+    let frame = runtime.new_object(class)?;
+    runtime.call(
+        "Landroid/widget/FrameLayout;",
+        "<init>(Landroid/content/Context;)V",
+        &[frame.into(), context.into()],
+    )?;
+    for view in views {
+        add_child(runtime, frame, view)?;
+    }
+    Ok(frame)
+}
+
+/// `android:name` (조각의 클래스 이름).
+const ATTR_NAME: u32 = 0x0101_0003;
+const FRAGMENTS: &str = "Landroid/app/FragmentManagerImpl;";
+
+/// 요소 하나를 뷰들로 만든다. 보통은 하나이고, `<merge>`와 그것을 가리키는 `<include>`는
+/// 여럿일 수 있다.
+fn inflate_any(
+    runtime: &mut Runtime,
+    context: ObjRef,
+    element: &Element,
+    depth: usize,
+) -> Result<Vec<ObjRef>> {
+    if depth > MAX_DEPTH {
+        return Err(unsupported(
+            "XML 화면의 요소가 너무 깊게 중첩되어 있습니다".into(),
+        ));
+    }
+    match element.name.as_str() {
+        // 담는 뷰 없이 자식들만 내놓는다.
+        "merge" => {
+            let mut views = Vec::new();
+            for child in &element.children {
+                views.extend(inflate_any(runtime, context, child, depth + 1)?);
+            }
+            Ok(views)
+        }
+        // 다른 화면 파일을 이 자리에 넣는다.
+        "include" => {
+            let layout = element
+                .attributes
+                .iter()
+                .find(|attribute| attribute.name == "layout" && attribute.resource_id.is_none());
+            let Some(XmlValue::Reference(layout)) = layout.map(|attribute| &attribute.value) else {
+                return Err(ErrorKind::InvalidCode(
+                    "XML 화면의 <include>에 layout 속성이 없습니다".into(),
+                )
+                .into());
+            };
+            let document = read_xml(runtime, *layout, "화면 파일")?;
+            let views = inflate_any(runtime, context, &document.root, depth + 1)?;
+            // <include>에 적힌 번호와 자리 속성은 넣은 뷰(하나일 때)의 것을 덮는다.
+            if let [view] = views[..] {
+                apply_outer(runtime, view, element)?;
+            }
+            Ok(views)
+        }
+        // 화면 조각: 조각을 만들고, 조각이 만든 뷰를 이 자리에 넣는다.
+        "fragment" => {
+            let text = |wanted: &dyn Fn(&Attribute) -> bool| {
+                element
+                    .attributes
+                    .iter()
+                    .find(|attribute| wanted(attribute))
+                    .and_then(|attribute| match &attribute.value {
+                        XmlValue::String(text) => Some(text.clone()),
+                        _ => None,
+                    })
+            };
+            let name = text(&|a| a.name == "class" && a.resource_id.is_none())
+                .or_else(|| text(&|a| a.resource_id == Some(ATTR_NAME) || a.name == "name"));
+            let Some(name) = name else {
+                return Err(ErrorKind::InvalidCode(
+                    "XML 화면의 <fragment>에 클래스 이름이 없습니다".into(),
+                )
+                .into());
+            };
+            let tag = text(&|a| a.resource_id == Some(ATTR_TAG) || a.name == "tag");
+            let id = element
+                .attributes
+                .iter()
+                .find(|a| a.resource_id == Some(ATTR_ID) || a.name == "id")
+                .and_then(|attribute| match attribute.value {
+                    XmlValue::Reference(id) => Some(id as i32),
+                    _ => None,
+                })
+                .unwrap_or(0);
+            let name = runtime.new_string(&name)?;
+            let tag = match tag {
+                Some(tag) => Some(runtime.new_string(&tag)?),
+                None => None,
+            };
+            let made = runtime.call(
+                FRAGMENTS,
+                concat!(
+                    "inflate(Landroid/content/Context;Ljava/lang/String;ILjava/lang/String;)",
+                    "Landroid/view/View;"
+                ),
+                &[context.into(), name.into(), Value::Int(id), Value::Ref(tag)],
+            )?;
+            let Some(Value::Ref(Some(view))) = made else {
+                return Err(runtime.throw(
+                    "Ljava/lang/IllegalStateException;",
+                    "XML 화면의 <fragment>가 뷰를 만들지 않았습니다",
+                ));
+            };
+            apply_outer(runtime, view, element)?;
+            Ok(vec![view])
+        }
+        _ => Ok(vec![inflate_element(runtime, context, element, depth)?]),
+    }
+}
+
+/// `<include>`·`<fragment>` 요소에 적힌 속성(번호, 자리 등)을 그 자리에 들어온 뷰에 적용한다.
+fn apply_outer(runtime: &mut Runtime, view: ObjRef, element: &Element) -> Result<()> {
+    let kept: Vec<Attribute> = element
+        .attributes
+        .iter()
+        .filter(|attribute| {
+            !matches!(attribute.name.as_str(), "layout" | "class")
+                && !matches!(attribute.resource_id, Some(ATTR_NAME | ATTR_TAG))
+        })
+        .cloned()
+        .collect();
+    if kept.is_empty() {
+        return Ok(());
+    }
+    let attributes_class = runtime.find_class(ATTRIBUTES_IMPL)?;
+    let attributes = runtime.new_object(attributes_class)?;
+    runtime.object_mut(attributes).native = Native::Attributes(Rc::new(kept));
+    apply_attributes(runtime, view, attributes)
 }
 
 const PREFERENCE: &str = "Landroid/preference/Preference;";
@@ -342,7 +479,7 @@ fn inflate_element(
         ));
     }
     let tag = element.name.as_str();
-    if matches!(tag, "merge" | "include" | "fragment" | "view") {
+    if tag == "view" {
         return Err(unsupported(format!("XML 화면의 <{tag}>")));
     }
     let class = find_view_class(runtime, tag)?;
@@ -372,8 +509,9 @@ fn inflate_element(
             }
             continue;
         }
-        let child = inflate_element(runtime, context, child, depth + 1)?;
-        add_child(runtime, object, child)?;
+        for child in inflate_any(runtime, context, child, depth + 1)? {
+            add_child(runtime, object, child)?;
+        }
     }
     runtime.call_virtual(object, "onFinishInflate()V", &[])?;
     Ok(object)
