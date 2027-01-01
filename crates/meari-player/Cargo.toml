@@ -6,9 +6,15 @@ edition.workspace = true
 license.workspace = true
 repository.workspace = true
 
+# meari: 명령줄 도구 (콘솔 프로그램).
 [[bin]]
 name = "meari"
 path = "src/main.rs"
+
+# meariw: .apk를 더블클릭했을 때 열리는 프로그램 (콘솔 창 없음).
+[[bin]]
+name = "meariw"
+path = "src/bin/meariw.rs"
 
 [dependencies]
 meari-apk.workspace = true
@@ -19,6 +25,9 @@ meari-runtime.workspace = true
 windows-sys = { version = "0.101", features = [
     "Win32_Foundation",
     "Win32_Graphics_Gdi",
+    "Win32_Security",
     "Win32_System_LibraryLoader",
+    "Win32_System_Registry",
+    "Win32_UI_Shell",
     "Win32_UI_WindowsAndMessaging",
 ] }

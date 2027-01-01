@@ -52,9 +52,11 @@ crates/
       ui.rs            뷰 트리의 배치, 그리기, 클릭 전달
     canvas.rs        Canvas 트레이트(그리기 인터페이스) + 기록용 HeadlessCanvas
     app.rs           App: APK를 열어 실행. 플레이어는 render와 click만 부른다
-  meari-player/    `meari` 실행 파일                             (있음)
-    main.rs          명령줄 (manifest, dex, run)
-    win32.rs         윈도우 창: GDI로 그리는 Canvas, 클릭 전달
+  meari-player/    실행 파일 둘                                  (있음)
+    main.rs          `meari`: 명령줄 (manifest, dex, run, register, unregister)
+    bin/meariw.rs    `meariw`: .apk 더블클릭이 부르는 프로그램. 콘솔 없이 창만 띄움
+    win32.rs         윈도우 창: GDI로 그리는 Canvas, 클릭 전달, 오류 알림 상자
+    assoc.rs         .apk 파일 연결 등록·해제 (현재 사용자의 레지스트리)
   meari-link/      메아리 링크                                   (나중에)
 testapps/hello/    테스트 앱 자바 소스와 build.sh
 tests/fixtures/    빌드된 hello.apk (커밋됨)
@@ -71,6 +73,8 @@ cargo run -- dex tests/fixtures/hello.apk --code   # 명령어까지
 cargo run -- run tests/fixtures/hello.apk                  # 창을 띄운다 (윈도우)
 cargo run -- run tests/fixtures/hello.apk --click 200,45   # 클릭하고 화면 내용을 글로 출력한 뒤 끝냄
 cargo run -- run tests/fixtures/hello.apk --headless       # 창 없이 화면 내용만 출력
+cargo build && target\debug\meari register                 # .apk 더블클릭 등록 (윈도우)
+target\debug\meari unregister                              # 등록 해제
 ```
 테스트 앱을 고쳤을 때만 `testapps/hello/build.sh`로 hello.apk를 다시 만든다
 (필요한 도구는 스크립트 머리말 참고).
@@ -103,6 +107,9 @@ cargo run -- run tests/fixtures/hello.apk --headless       # 창 없이 화면 �
 apt-get install -y wine64 gcc-mingw-w64-x86-64 xvfb xdotool fonts-nanum imagemagick
 rustup target add x86_64-pc-windows-gnu
 cargo build --target x86_64-pc-windows-gnu -p meari-player
+# 윈도우용 테스트(창, 레지스트리)도 Wine으로 돌릴 수 있다: 아래 env -i … wine 줄을
+# 스크립트로 만들어 CARGO_TARGET_X86_64_PC_WINDOWS_GNU_RUNNER에 지정하고
+# cargo test --target x86_64-pc-windows-gnu -p meari-player
 Xvfb :99 -screen 0 1024x768x24 &
 env -i HOME=/root PATH=/usr/bin:/bin WINEPREFIX=/tmp/wine DISPLAY=:99 WINEDEBUG=-all \
     wine target/x86_64-pc-windows-gnu/debug/meari.exe run tests/fixtures/hello.apk
@@ -118,7 +125,24 @@ env -i HOME=/root PATH=/usr/bin:/bin WINEPREFIX=/tmp/wine DISPLAY=:99 WINEDEBUG=
 ARM 번역, .so 로딩, OpenGL ES, 구글 플레이 서비스, 게임 호환, 최적화
 
 ## 1단계 이후
-- 첫 통합 작업: `.apk` 더블클릭 실행 (파일 연결).
+
+### 통합: `.apk` 더블클릭 실행 (완료)
+- `meari register`가 현재 사용자의 레지스트리에 파일 연결을 쓴다 (관리자 권한 불필요).
+  다른 프로그램이 이미 `.apk`의 기본 프로그램이면 덮어쓰지 않고 후보로만 추가한다.
+  `meari unregister`는 자기가 만든 것만 지운다.
+- 더블클릭은 `meariw.exe "파일.apk"`를 부른다. 콘솔 창이 없고, 오류는 알림 상자로
+  보여 준다. 앱마다 프로세스와 창이 따로이고, 작업 표시줄에서도 앱별로 묶인다
+  (AppUserModelID).
+- 레지스트리 코드의 테스트는 실제 파일 연결을 건드리지 않게 따로 만든 키에서 돈다.
+  실제 더블클릭 흐름은 윈도우 CI의 단계가 확인한다 (등록 → `Start-Process hello.apk`
+  → 제목이 앱 이름인 창 확인 → 해제).
+- Wine에서는 더블클릭 흐름을 확인할 수 없다. Wine이 사용자별 파일 연결
+  (`HKCU\Software\Classes`)을 `HKEY_CLASSES_ROOT`에 합쳐 보여 주지 않기 때문이다.
+  `meariw.exe 파일.apk`를 직접 실행하는 것은 Wine에서도 된다.
+- 윈도우 CI가 릴리스 실행 파일을 `meari-windows-x64` 아티팩트로 올린다.
+- 통합에서 남은 것: 앱 아이콘(APK의 리소스와 PNG를 읽어야 함), 시작 메뉴 등록,
+  복사·붙여넣기, 알림, 설치 프로그램.
+
 - 미뤄 둔 것: 매니페스트의 리소스 참조(`@string/...`) 해석, DEX의 예외 처리표,
   짝 없는 서러게이트가 든 문자열의 정확한 표현.
 - 런타임에서 미뤄 둔 것 (만나면 이름을 담은 오류로 멈춘다): 자바 예외(throw,
@@ -129,8 +153,7 @@ ARM 번역, .so 로딩, OpenGL ES, 구글 플레이 서비스, 게임 호환, �
   여백, 정렬, 글자 크기 지정 없음). 뷰의 그리기는 Rust 쪽에 고정되어 있어 앱이
   onDraw를 재정의하는 커스텀 뷰는 아직 안 된다.
 - 창에서 미뤄 둔 것: 고해상도(DPI) 대응이 없어 배율이 높은 화면에서는 윈도우가
-  확대해 보여 주므로 약간 흐리다. 키보드 입력, 창 아이콘 없음. 콘솔 프로그램이라
-  더블클릭으로 열면 콘솔 창이 같이 뜬다 (`.apk` 더블클릭 통합 때 해결).
+  확대해 보여 주므로 약간 흐리다. 키보드 입력, 창 아이콘 없음.
 - 해석기는 자바 호출마다 Rust 스택을 쓴다. 호출 깊이를 256으로 제한해 두었으니,
   실제 앱을 돌릴 때는 큰 스택을 가진 전용 스레드에서 실행하고 한도를 올린다.
 - 검토 후보로만 기록: 윈도우 커널 드라이버로 안드로이드(리눅스)의 요청을 직접

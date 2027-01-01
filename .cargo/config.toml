@@ -1,0 +1,4 @@
+# 윈도우용 실행 파일이 C 런타임 DLL 없이도 돌도록 런타임을 실행 파일 안에 넣는다.
+# (Visual C++ 재배포 패키지가 없는 PC에서도 바로 실행된다.)
+[target.x86_64-pc-windows-msvc]
+rustflags = ["-C", "target-feature=+crt-static"]

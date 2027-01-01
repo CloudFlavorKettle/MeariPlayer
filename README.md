@@ -14,6 +14,17 @@ cargo run -- manifest tests/fixtures/hello.apk             # 패키지 이름과
 cargo run -- dex tests/fixtures/hello.apk --code           # 클래스·메서드·명령어 목록
 ```
 
+### .apk를 더블클릭으로 열기 (윈도우)
+
+```
+cargo build --release
+target\release\meari register
+```
+
+이제 탐색기에서 `.apk` 파일을 더블클릭하면 콘솔 창 없이 앱 창이 뜹니다. 관리자 권한은
+필요 없고, `meari unregister`로 되돌립니다. Rust 없이 써 보려면 GitHub Actions의 CI
+실행에서 `meari-windows-x64` 아티팩트를 내려받아 압축을 풀고 `meari register`를 실행하세요.
+
 테스트 앱이 쓰는 기능만 구현되어 있어서 다른 앱은 아직 실행되지 않습니다. 없는 기능을
 만나면 그 이름을 알려 주며 멈춥니다. 목표와 진행 상황은 [CLAUDE.md](CLAUDE.md)에 있습니다.
 

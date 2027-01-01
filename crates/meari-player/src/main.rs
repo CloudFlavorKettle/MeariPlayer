@@ -1,14 +1,12 @@
 //! `meari` 명령줄 진입점.
 
-#[cfg(windows)]
-mod win32;
-
 use std::process::ExitCode;
 
 use meari_apk::axml::Value as XmlValue;
 use meari_apk::Apk;
 use meari_dex::access::{self, Kind};
 use meari_dex::{insn, Dex, EncodedMethod};
+use meari_player::WINDOW_SIZE;
 use meari_runtime::canvas::{DrawCommand, HeadlessCanvas};
 use meari_runtime::App;
 
@@ -24,6 +22,8 @@ const USAGE: &str = "\
                          그 자리들을 차례로 클릭하고, 화면 내용을 글로 출력한 뒤 끝냄
   meari run <apk> --headless [--click X,Y]...
                          창 없이 실행하고 화면 내용을 글로 출력
+  meari register         .apk 파일을 더블클릭하면 메아리로 열리게 등록 (윈도우)
+  meari unregister       등록 해제 (윈도우)
 ";
 
 fn main() -> ExitCode {
@@ -40,6 +40,8 @@ fn main() -> ExitCode {
                 return ExitCode::from(2);
             }
         },
+        ["register"] => cmd_register(true),
+        ["unregister"] => cmd_register(false),
         [] | ["help" | "--help" | "-h"] => {
             print!("{USAGE}");
             return ExitCode::SUCCESS;
@@ -183,9 +185,6 @@ fn print_class(dex: &Dex, class: &meari_dex::ClassDef, show_code: bool) {
     class.virtual_methods.iter().for_each(print_method);
 }
 
-/// 창 안쪽(그리는 영역)의 처음 크기. 창 없이 실행할 때의 화면 크기이기도 하다.
-const WINDOW_SIZE: (i32, i32) = (480, 360);
-
 /// `meari run`의 선택 사항.
 struct RunOptions {
     /// 창을 띄우지 않고 화면 내용을 글로만 출력한다.
@@ -220,7 +219,7 @@ fn parse_run_options(args: &[&str]) -> Option<RunOptions> {
 enum Screen {
     Headless(Box<App>),
     #[cfg(windows)]
-    Window(win32::Window),
+    Window(meari_player::win32::Window),
 }
 
 impl Screen {
@@ -259,7 +258,7 @@ fn cmd_run(path: &str, options: RunOptions) -> Result<(), Box<dyn std::error::Er
     let mut screen = if options.headless {
         Screen::Headless(Box::new(app))
     } else {
-        Screen::Window(win32::Window::open(app, WINDOW_SIZE)?)
+        Screen::Window(meari_player::win32::Window::open(app, WINDOW_SIZE)?)
     };
     #[cfg(not(windows))]
     let mut screen = {
@@ -303,4 +302,44 @@ fn print_screen(screen: &mut Screen) -> Result<(), Box<dyn std::error::Error>> {
         }
     }
     Ok(())
+}
+
+/// `.apk` 파일 연결을 등록하거나 해제한다.
+#[cfg(windows)]
+fn cmd_register(register: bool) -> Result<(), Box<dyn std::error::Error>> {
+    use meari_player::assoc;
+
+    if !register {
+        assoc::unregister(assoc::USER_CLASSES)?;
+        assoc::notify_shell();
+        println!("등록을 해제했습니다. 이제 .apk 파일이 메아리로 열리지 않습니다.");
+        return Ok(());
+    }
+
+    // 더블클릭으로 열 때는 콘솔 창이 없는 meariw.exe를 쓴다. meari.exe와 같은 폴더에 있다.
+    let opener = std::env::current_exe()?.with_file_name("meariw.exe");
+    if !opener.is_file() {
+        return Err(format!(
+            "{}가 없습니다. meari.exe와 같은 폴더에 meariw.exe가 있어야 합니다",
+            opener.display()
+        )
+        .into());
+    }
+    let is_default = assoc::register(assoc::USER_CLASSES, &opener)?;
+    assoc::notify_shell();
+    println!("등록했습니다: .apk → {}", opener.display());
+    if is_default {
+        println!("이제 .apk 파일을 더블클릭하면 메아리로 열립니다.");
+        println!("윈도우가 어떤 프로그램으로 열지 물으면 \"메아리 플레이어\"를 고르세요.");
+    } else {
+        println!("다른 프로그램이 이미 .apk의 기본 프로그램으로 정해져 있어 그대로 두었습니다.");
+        println!("파일을 오른쪽 클릭 → 연결 프로그램 → \"메아리 플레이어\"로 열 수 있습니다.");
+    }
+    println!("meariw.exe를 다른 폴더로 옮기면 `meari register`를 다시 실행하세요.");
+    Ok(())
+}
+
+#[cfg(not(windows))]
+fn cmd_register(_register: bool) -> Result<(), Box<dyn std::error::Error>> {
+    Err("파일 연결 등록은 윈도우에서만 됩니다".into())
 }

@@ -6,6 +6,7 @@
 use std::cell::RefCell;
 use std::collections::HashMap;
 use std::ffi::c_void;
+use std::path::Path;
 use std::ptr::{null, null_mut};
 
 use meari_runtime::canvas::{Canvas, Color, DrawCommand, Rect, Size};
@@ -19,19 +20,54 @@ use windows_sys::Win32::Graphics::Gdi::{
     OUT_DEFAULT_PRECIS, PAINTSTRUCT, RDW_INVALIDATE, RDW_UPDATENOW, SRCCOPY, TRANSPARENT,
 };
 use windows_sys::Win32::System::LibraryLoader::GetModuleHandleW;
+use windows_sys::Win32::UI::Shell::SetCurrentProcessExplicitAppUserModelID;
 use windows_sys::Win32::UI::WindowsAndMessaging::{
     AdjustWindowRectEx, CreateWindowExW, DefWindowProcW, DestroyWindow, DispatchMessageW,
-    GetClientRect, GetMessageW, GetWindowLongPtrW, IsWindow, LoadCursorW, PostQuitMessage,
-    RegisterClassW, SendMessageW, SetWindowLongPtrW, ShowWindow, TranslateMessage, CREATESTRUCTW,
-    CS_HREDRAW, CS_VREDRAW, CW_USEDEFAULT, GWLP_USERDATA, IDC_ARROW, MSG, SW_SHOW, WM_DESTROY,
-    WM_ERASEBKGND, WM_LBUTTONDOWN, WM_LBUTTONUP, WM_NCCREATE, WM_PAINT, WNDCLASSW,
-    WS_OVERLAPPEDWINDOW,
+    GetClientRect, GetMessageW, GetWindowLongPtrW, IsWindow, LoadCursorW, MessageBoxW,
+    PostQuitMessage, RegisterClassW, SendMessageW, SetWindowLongPtrW, ShowWindow, TranslateMessage,
+    CREATESTRUCTW, CS_HREDRAW, CS_VREDRAW, CW_USEDEFAULT, GWLP_USERDATA, IDC_ARROW, MB_ICONERROR,
+    MB_OK, MSG, SW_SHOW, WM_DESTROY, WM_ERASEBKGND, WM_LBUTTONDOWN, WM_LBUTTONUP, WM_NCCREATE,
+    WM_PAINT, WNDCLASSW, WS_OVERLAPPEDWINDOW,
 };
 
 /// 한글이 들어 있는 윈도우 기본 글꼴. 없으면 윈도우가 다른 글꼴로 대신한다.
 const FONT_FACE: &str = "Malgun Gothic";
 /// `WM_LBUTTONDOWN`의 wParam: 왼쪽 버튼이 눌려 있음.
 const MK_LBUTTON: WPARAM = 0x0001;
+
+/// 널로 끝나는 UTF-16 문자열.
+pub(crate) fn wide(text: &str) -> Vec<u16> {
+    text.encode_utf16().chain(std::iter::once(0)).collect()
+}
+
+/// APK를 열어 창에 띄우고, 사용자가 창을 닫을 때까지 돈다.
+pub fn open_app_window(path: &Path) -> Result<(), String> {
+    let app = App::open(path).map_err(|e| e.to_string())?;
+    // 작업 표시줄에서 안드로이드 앱마다 따로 묶이도록, 앱별로 다른 ID를 붙인다.
+    let id: String = format!("MeariPlayer.App.{}", app.package())
+        .chars()
+        .filter(|c| c.is_ascii_alphanumeric() || *c == '.')
+        .take(120)
+        .collect();
+    let id = wide(&id);
+    // SAFETY: id는 이 호출 동안 살아 있는 널 종료 문자열이다.
+    unsafe { SetCurrentProcessExplicitAppUserModelID(id.as_ptr()) };
+    Window::open(app, crate::WINDOW_SIZE)?.run()
+}
+
+/// 오류를 알림 상자로 보여 준다 (콘솔이 없는 프로그램용).
+pub fn show_error(message: &str) {
+    let (text, title) = (wide(message), wide("메아리 플레이어"));
+    // SAFETY: 두 문자열은 이 호출 동안 살아 있는 널 종료 문자열이다.
+    unsafe {
+        MessageBoxW(
+            null_mut(),
+            text.as_ptr(),
+            title.as_ptr(),
+            MB_OK | MB_ICONERROR,
+        )
+    };
+}
 
 /// 창 프로시저와 나누어 쓰는 상태.
 struct State {
@@ -49,11 +85,6 @@ pub struct Window {
     hwnd: HWND,
     // 창 프로시저가 이 주소를 들고 있으므로 Box로 자리를 고정한다.
     state: Box<RefCell<State>>,
-}
-
-/// 널로 끝나는 UTF-16 문자열.
-fn wide(text: &str) -> Vec<u16> {
-    text.encode_utf16().chain(std::iter::once(0)).collect()
 }
 
 impl Window {
