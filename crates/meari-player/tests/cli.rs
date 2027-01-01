@@ -186,6 +186,30 @@ fn memory_report_is_printed_on_request() {
     assert!(!stdout(&["run", apk, "--headless"]).contains("메모리:"));
 }
 
+/// `check`는 앱을 실행하지 않고, 앱이 쓰는 기능 가운데 메아리에 없는 것을 알려 준다.
+#[test]
+fn check_lists_what_is_missing() {
+    // 돌아가는 앱에는 빠진 것이 없다.
+    let output = stdout(&["check", HELLO_APK]);
+    assert!(
+        output.contains("앱: Hello Meari (dev.meari.hello)"),
+        "{output}"
+    );
+    assert!(output.contains("가운데 0개가 메아리에 없음"), "{output}");
+    assert!(output.contains("빠진 것이 없습니다."), "{output}");
+
+    // 메모 앱은 입력창(EditText)이 없어서 켜지지 않는다.
+    let memo = concat!(env!("CARGO_MANIFEST_DIR"), "/../../tests/fixtures/memo.apk");
+    let output = stdout(&["check", memo]);
+    assert!(
+        output.contains("android.widget.EditText  (쓰는 메서드·필드 2개)"),
+        "{output}"
+    );
+    assert!(!output.contains("빠진 것이 없습니다."), "{output}");
+    let output = stdout(&["check", memo, "--all"]);
+    assert!(output.contains("    <init>(Context)"), "{output}");
+}
+
 #[test]
 fn dex_lists_classes_and_code() {
     let output = stdout(&["dex", HELLO_APK, "--code"]);

@@ -19,6 +19,8 @@ const USAGE: &str = "\
   meari xml <apk> <파일> APK 안의 바이너리 XML(화면 등)을 글로 출력
   meari dex <apk>        클래스·메서드 목록 출력
   meari dex <apk> --code 명령어까지 출력
+  meari check <apk>      앱을 실행하지 않고, 앱이 쓰는 기능 가운데 메아리에 없는 것을 알려 줌
+  meari check <apk> --all  없는 클래스에서 쓰는 메서드까지 모두 출력
   meari run <apk>        앱을 창에 띄워 실행 (윈도우)
   meari run <apk> --click X,Y [--click X,Y]...
                          그 자리들을 차례로 클릭하고, 화면 내용을 글로 출력한 뒤 끝냄
@@ -42,6 +44,8 @@ fn main() -> ExitCode {
         ["manifest", apk] => cmd_manifest(apk),
         ["resources", apk] => cmd_resources(apk),
         ["xml", apk, file] => cmd_xml(apk, file),
+        ["check", apk] => cmd_check(apk, false),
+        ["check", apk, "--all"] | ["check", "--all", apk] => cmd_check(apk, true),
         ["dex", apk] => cmd_dex(apk, false),
         ["dex", apk, "--code"] | ["dex", "--code", apk] => cmd_dex(apk, true),
         ["run", apk, rest @ ..] => match parse_run_options(rest) {
@@ -145,6 +149,90 @@ fn cmd_xml(path: &str, file: &str) -> Result<(), Box<dyn std::error::Error>> {
     let resources = apk.resources()?;
     let document = meari_apk::axml::parse(&apk.read_file(file)?)?;
     show(&document.root, &resources, 0);
+    Ok(())
+}
+
+/// 앱이 쓰는 기능 가운데 메아리에 없는 것을 출력한다. `all`이면 없는 클래스마다 앱이
+/// 거기서 쓰는 메서드·필드도 모두 적는다.
+fn cmd_check(path: &str, all: bool) -> Result<(), Box<dyn std::error::Error>> {
+    let mut apk = Apk::open(path)?;
+    let manifest = apk.manifest()?;
+    let label = manifest.label(&apk.resources()?);
+    drop(apk);
+    let survey = App::survey(path)?;
+
+    println!(
+        "앱: {} ({})",
+        label.unwrap_or_else(|| manifest.package.clone()),
+        manifest.package
+    );
+    println!("앱의 클래스: {}개", survey.app_classes);
+    println!(
+        "앱이 쓰는 바깥 클래스: {}개 가운데 {}개가 메아리에 없음",
+        survey.outside_classes,
+        survey.missing_classes.len()
+    );
+    println!(
+        "앱이 쓰는 바깥 메서드·필드: {}개 가운데 {}개가 메아리에 없음 (없는 클래스의 것 {}개 포함)",
+        survey.outside_members,
+        survey.missing_member_count()
+            + survey
+                .missing_classes
+                .values()
+                .map(|uses| uses.iter().filter(|name| !name.starts_with('(')).count())
+                .sum::<usize>(),
+        survey
+            .missing_classes
+            .values()
+            .map(|uses| uses.iter().filter(|name| !name.starts_with('(')).count())
+            .sum::<usize>(),
+    );
+    if !survey.native_libraries.is_empty() {
+        println!();
+        println!(
+            "기계어 부품 {}개 (메아리는 아직 실행하지 못함):",
+            survey.native_libraries.len()
+        );
+        for name in &survey.native_libraries {
+            println!("  {name}");
+        }
+    }
+    if !survey.missing_classes.is_empty() {
+        println!();
+        println!("없는 클래스:");
+        for (class, uses) in &survey.missing_classes {
+            if all {
+                println!("  {class}");
+                for name in uses {
+                    println!("    {name}");
+                }
+            } else {
+                println!("  {class}  (쓰는 메서드·필드 {}개)", uses.len());
+            }
+        }
+    }
+    if !survey.missing_views.is_empty() {
+        println!();
+        println!("화면 XML에 있지만 만들 수 없는 요소:");
+        for (tag, files) in &survey.missing_views {
+            let files: Vec<&str> = files.iter().map(String::as_str).collect();
+            println!("  <{tag}>  ({})", files.join(", "));
+        }
+    }
+    if !survey.missing_members.is_empty() {
+        println!();
+        println!("클래스는 있지만 없는 메서드·필드:");
+        for (class, names) in &survey.missing_members {
+            println!("  {class}");
+            for name in names {
+                println!("    {name}");
+            }
+        }
+    }
+    if survey.is_complete() {
+        println!();
+        println!("빠진 것이 없습니다. (있는 기능이 모두 제대로 동작한다는 뜻은 아닙니다.)");
+    }
     Ok(())
 }
 

@@ -221,7 +221,7 @@ impl Runtime {
         self.load_shared_dex(Rc::new(LoadedDex::new(dex)?))
     }
 
-    fn load_shared_dex(&mut self, loaded: Rc<LoadedDex>) -> Result<()> {
+    pub(crate) fn load_shared_dex(&mut self, loaded: Rc<LoadedDex>) -> Result<()> {
         for (index, class) in loaded.dex.classes().iter().enumerate() {
             let descriptor = loaded.dex.type_descriptor(class.class).unwrap_or_default();
             if self.by_descriptor.contains_key(descriptor) || self.pending.contains_key(descriptor)

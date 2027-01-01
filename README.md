@@ -13,6 +13,7 @@ cargo run -- run tests/fixtures/hello.apk                  # 창을 띄워 실�
 cargo run -- run tests/fixtures/hello.apk --click 200,45   # 클릭하고 화면 내용을 글로 출력
 cargo run -- manifest tests/fixtures/hello.apk             # 패키지 이름과 시작 Activity
 cargo run -- dex tests/fixtures/hello.apk --code           # 클래스·메서드·명령어 목록
+cargo run -- check 내앱.apk                                # 앱이 쓰는 기능 가운데 메아리에 없는 것
 ```
 
 ### 관리 창 (윈도우)

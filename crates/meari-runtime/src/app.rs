@@ -63,6 +63,42 @@ impl App {
         Self::start(Apk::open(path)?, data_root, true)
     }
 
+    /// 앱을 실행하지 않고, 앱이 쓰는 기능 가운데 메아리에 없는 것을 찾는다.
+    pub fn survey(path: impl AsRef<Path>) -> Result<crate::Survey> {
+        let mut apk = Apk::open(path)?;
+        let mut runtime = Runtime::new()?;
+        android::register(&mut runtime)?;
+        let mut dexes = Vec::new();
+        for name in apk.dex_file_names() {
+            dexes.push(crate::class::LoadedDex::new(Dex::parse(
+                &apk.read_file(&name)?,
+            )?)?);
+        }
+        let mut survey = crate::survey::survey(&mut runtime, dexes)?;
+        // 화면 XML에 적힌 뷰들. 읽을 수 없는 파일은 건너뛴다 (실행할 때 오류가 된다).
+        let layouts: Vec<String> = apk
+            .file_names()
+            .filter(|name| name.starts_with("res/layout") && name.ends_with(".xml"))
+            .map(str::to_string)
+            .collect();
+        for name in layouts {
+            let Ok(document) = apk
+                .read_file(&name)
+                .and_then(|data| meari_apk::axml::parse(&data))
+            else {
+                continue;
+            };
+            crate::survey::survey_layout(&mut runtime, &mut survey, &name, &document.root);
+        }
+        survey.native_libraries = apk
+            .file_names()
+            .filter(|name| name.starts_with("lib/") && name.ends_with(".so"))
+            .map(str::to_string)
+            .collect();
+        survey.native_libraries.sort();
+        Ok(survey)
+    }
+
     pub fn from_apk<R: Read + Seek + 'static>(apk: Apk<R>) -> Result<App> {
         Self::from_apk_in(apk, default_data_root().as_deref())
     }

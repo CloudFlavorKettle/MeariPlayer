@@ -26,6 +26,7 @@ pub mod pixmap;
 mod reflect;
 mod runtime;
 mod strings;
+mod survey;
 mod threads;
 mod value;
 
@@ -35,4 +36,5 @@ pub use class::{Body, Class, ClassId, Element, Kind, Method, MethodId, NativeCla
 pub use error::{Error, ErrorKind, Result};
 pub use heap::{ArrayData, Memory, Native, Object};
 pub use runtime::{AppFiles, Runtime};
+pub use survey::Survey;
 pub use value::{ObjRef, Value};

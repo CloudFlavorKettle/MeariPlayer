@@ -141,7 +141,7 @@ fn inflate_element(
 }
 
 /// 요소 이름으로 뷰 클래스를 찾는다. 점이 없으면 안드로이드의 뷰다.
-fn find_view_class(runtime: &mut Runtime, tag: &str) -> Result<crate::ClassId> {
+pub(crate) fn find_view_class(runtime: &mut Runtime, tag: &str) -> Result<crate::ClassId> {
     if tag.contains('.') {
         return runtime.find_class(&format!("L{};", tag.replace('.', "/")));
     }

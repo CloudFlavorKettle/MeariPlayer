@@ -92,10 +92,11 @@ crates/
     canvas.rs        Canvas 트레이트(그리기 인터페이스) + 기록용 HeadlessCanvas
     pixmap.rs        점으로 된 그림(Pixmap)과 그 위에 도형 그리기. 앱이 직접 그리는 것은
                      모두 여기서 점 단위로 그려진다
+    survey.rs        앱을 실행하지 않고, 앱이 쓰는 기능 가운데 메아리에 없는 것 찾기
     app.rs           App: APK를 열어 실행. 플레이어는 render, touch·key(입력), tick(앱의
                      스레드와 예약된 일 돌리기)을 부른다
   meari-player/    실행 파일 둘                                  (있음)
-    main.rs          `meari`: 명령줄 (manifest, resources, dex, run, register, unregister)
+    main.rs          `meari`: 명령줄 (manifest, resources, dex, check, run, register, unregister)
     bin/meariw.rs    `meariw`: .apk 더블클릭이 부르는 프로그램. 콘솔 없이 창만 띄움.
                      파일 없이 실행하면 관리 창
     win32.rs         윈도우 창: GDI로 그리는 Canvas, 마우스·키보드 전달, 앱에 차례 주기,
@@ -135,6 +136,7 @@ cargo run -- manifest tests/fixtures/hello.apk
 cargo run -- resources tests/fixtures/label.apk    # 리소스(글자·색·파일) 목록
 cargo run -- xml tests/fixtures/menu.apk res/layout/main.xml   # 화면 XML을 글로
 cargo run -- dex tests/fixtures/hello.apk --code   # 명령어까지
+cargo run -- check tests/fixtures/memo.apk         # 앱이 쓰는 기능 가운데 메아리에 없는 것 (--all: 자세히)
 cargo run -- run tests/fixtures/hello.apk                  # 창을 띄운다 (윈도우)
 cargo run -- run tests/fixtures/hello.apk --click 200,45   # 클릭하고 화면 내용을 글로 출력한 뒤 끝냄
 cargo run -- run tests/fixtures/hello.apk --headless       # 창 없이 화면 내용만 출력
@@ -283,6 +285,29 @@ ARM 번역, .so 로딩, OpenGL ES, 구글 플레이 서비스, 게임 호환, �
   (`HashMap`의 순서, `skip`이 건너뛰는 양)에는 검사가 기대지 않게 썼다.
 - 파일을 더하는 방법은 `third_party/aosp-libcore/README.md`.
 - 다음 후보: 정규식.
+
+### 다른 앱으로 넓히기 (조사함)
+- `meari check <apk>`: 앱을 실행하지 않고, 앱의 코드가 가리키는 바깥 클래스·메서드·필드와
+  화면 XML의 뷰를 하나씩 런타임에서 찾아봐서 없는 것을 모두 알려 준다 (`survey.rs`).
+  실행하면 처음 막힌 곳 하나만 알 수 있는 것과 달리 한꺼번에 나온다. 한계: 앱에 들어만
+  있고 실행되지 않는 코드가 쓰는 것도 세고, "있다"가 "제대로 동작한다"는 뜻은 아니다
+  (받기만 하고 하는 일이 없는 것 포함). XML의 속성과 `res/xml`(설정 화면)은 보지 않는다.
+- 2027-01-01에 F-Droid의 작은 앱 7개(AndroidX·기계어 부품 없는 것)를 조사한 결과.
+  숫자는 앱이 쓰는 바깥 클래스 가운데 없는 수 / 쓰는 수.
+
+| 앱 | 없는 클래스 | 막는 것 |
+|---|---|---|
+| Expression Evaluator (`dudeofx.eval`) | 5/16 | 입력창(EditText), ListView·ArrayAdapter, Hashtable |
+| Simple Chess Clock (`com.chessclock.android`) | 11/32 | 대화 상자, 설정 화면, RelativeLayout, ScrollView, 벨소리 |
+| Patolli (`ru.henridellal.patolli`) | 11/45 | 대화 상자, Toast, RelativeLayout, ImageView, 입력창, AsyncTask |
+| Page (`com.page.bizzle`) | 15/31 | 입력창, 옵션 메뉴, Toast, Timer, SeekBar, 클립보드 |
+| Bouncy (`io.github.ebraminio.bouncy`) | 15/43 | RuntimeShader(안드로이드 13의 셰이더), 소리(AudioTrack), 제스처 |
+| RPN (`com.ath0.rpn`) | 24/54 | BigDecimal, GridLayout, 대화 상자, 옵션 메뉴, 클립보드, 직렬화 |
+| Giant Stopwatch (`omegacentauri.mobi.simplestopwatch`) | 51/101 | 위의 거의 전부와 소리, 음성 |
+
+- 여러 앱이 함께 찾는 것 (앱 수): 대화 상자 `AlertDialog`(4), 입력창 `EditText`(4),
+  옵션 메뉴 `Menu`(4, Dodge 포함), `Toast`(4), 설정 화면 `PreferenceActivity`(3, Dodge 포함),
+  `RelativeLayout`(3), `ScrollView`(2), `ImageView`(2), `Timer`(2), 클립보드(2), `Build.VERSION`(2).
 
 ### 쓰레기 수집 (완료)
 - 쓰이지 않는 객체를 지운다. 방식은 "표시하고 쓸어 내기"(`heap.rs`, `gc.rs`): 뿌리에서
