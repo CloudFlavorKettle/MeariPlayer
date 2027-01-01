@@ -338,11 +338,16 @@ impl Runtime {
 
     /// 새 문자열 객체를 만든다.
     pub fn new_string(&mut self, text: &str) -> Result<ObjRef> {
+        self.new_string_utf16(text.encode_utf16().collect())
+    }
+
+    /// UTF-16 단위들로 새 문자열 객체를 만든다.
+    pub fn new_string_utf16(&mut self, units: Vec<u16>) -> Result<ObjRef> {
         let class = self.find_class(java::STRING)?;
         Ok(self.heap.alloc(Object {
             class,
             fields: Vec::new(),
-            native: Native::String(text.encode_utf16().collect()),
+            native: Native::String(units.into()),
         }))
     }
 
@@ -356,12 +361,17 @@ impl Runtime {
         Ok(object)
     }
 
-    /// 문자열 객체의 내용. 문자열이 아니면 `None`.
-    pub fn string_value(&self, object: ObjRef) -> Option<String> {
+    /// 문자열 객체의 내용을 UTF-16 단위로. 문자열이 아니면 `None`.
+    pub fn string_units(&self, object: ObjRef) -> Option<&[u16]> {
         match &self.object(object).native {
-            Native::String(units) => Some(String::from_utf16_lossy(units)),
+            Native::String(units) => Some(units),
             _ => None,
         }
+    }
+
+    /// 문자열 객체의 내용. 문자열이 아니면 `None`.
+    pub fn string_value(&self, object: ObjRef) -> Option<String> {
+        self.string_units(object).map(String::from_utf16_lossy)
     }
 
     // ---- 호출 ----

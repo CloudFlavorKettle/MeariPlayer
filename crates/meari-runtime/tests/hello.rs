@@ -3,7 +3,7 @@
 //! 안드로이드 클래스(Activity, TextView …)는 아직 런타임에 없으므로, 여기서는
 //! 호출을 기록만 하는 가짜 클래스를 등록해서 쓴다.
 
-use std::cell::RefCell;
+use std::cell::{Cell, RefCell};
 use std::rc::Rc;
 
 use meari_apk::Apk;
@@ -277,10 +277,18 @@ fn string_constants_are_interned() {
     assert_eq!(runtime.string_value(c).as_deref(), Some("안녕"));
 }
 
-/// onCreate 전체를 실행한다. 화면 클래스들은 호출을 기록만 하는 가짜다.
-#[test]
-fn on_create_runs_to_the_end_with_recording_views() {
+/// 호출을 기록만 하는 가짜 화면 클래스들을 갖춘 런타임.
+struct Recording {
+    runtime: Runtime,
+    /// 불린 메서드와 인자.
+    log: Rc<RefCell<Vec<String>>>,
+    /// 앱이 버튼에 등록한 클릭 처리기.
+    listener: Rc<Cell<Option<ObjRef>>>,
+}
+
+fn recording_runtime() -> Recording {
     let log: Rc<RefCell<Vec<String>>> = Rc::default();
+    let listener: Rc<Cell<Option<ObjRef>>> = Rc::default();
 
     // 호출된 사실과 인자를 기록하는 네이티브 메서드를 만든다.
     let record = |name: &'static str| {
@@ -303,6 +311,13 @@ fn on_create_runs_to_the_end_with_recording_views() {
             log.borrow_mut()
                 .push(format!("{name}({})", shown.join(", ")));
             Ok(None)
+        }
+    };
+    let set_listener = {
+        let (record, listener) = (record("setOnClickListener"), listener.clone());
+        move |runtime: &mut Runtime, args: &[Value]| {
+            listener.set(args[1].as_ref().flatten());
+            record(runtime, args)
         }
     };
 
@@ -336,7 +351,7 @@ fn on_create_runs_to_the_end_with_recording_views() {
             .method(
                 "setOnClickListener",
                 "(Landroid/view/View$OnClickListener;)V",
-                record("setOnClickListener"),
+                set_listener,
             ),
     ] {
         runtime.define_class(class).unwrap();
@@ -344,7 +359,19 @@ fn on_create_runs_to_the_end_with_recording_views() {
     runtime
         .load_dex(Dex::parse(&hello_bytes()).unwrap())
         .unwrap();
+    Recording {
+        runtime,
+        log,
+        listener,
+    }
+}
 
+/// onCreate 전체를 실행한다.
+#[test]
+fn on_create_runs_to_the_end_with_recording_views() {
+    let Recording {
+        mut runtime, log, ..
+    } = recording_runtime();
     let activity = new_activity(&mut runtime);
     let result = runtime.call_virtual(activity, "onCreate(Landroid/os/Bundle;)V", &[Value::NULL]);
     assert_eq!(result.unwrap(), None);
@@ -367,4 +394,41 @@ fn on_create_runs_to_the_end_with_recording_views() {
         .get_field(activity, "label:Landroid/widget/TextView;")
         .unwrap();
     assert!(matches!(label, Value::Ref(Some(_))));
+}
+
+/// 버튼을 누른 것처럼 onClick을 부르면, 앱이 횟수를 세어 새 글자를 만든다.
+/// 글자를 만드는 StringBuilder는 가짜가 아니라 런타임의 진짜 구현이다.
+#[test]
+fn clicking_builds_the_new_label_text() {
+    let Recording {
+        mut runtime,
+        log,
+        listener,
+    } = recording_runtime();
+    let activity = new_activity(&mut runtime);
+    runtime
+        .call_virtual(activity, "onCreate(Landroid/os/Bundle;)V", &[Value::NULL])
+        .unwrap();
+    let listener = listener
+        .get()
+        .expect("onCreate가 클릭 처리기를 등록했어야 한다");
+    log.borrow_mut().clear();
+
+    for _ in 0..3 {
+        runtime
+            .call_virtual(listener, "onClick(Landroid/view/View;)V", &[Value::NULL])
+            .unwrap();
+    }
+    assert_eq!(
+        *log.borrow(),
+        [
+            "setText(메아리! 1번 눌렀어요)",
+            "setText(메아리! 2번 눌렀어요)",
+            "setText(메아리! 3번 눌렀어요)",
+        ]
+    );
+    assert_eq!(
+        runtime.get_field(activity, "count:I").unwrap(),
+        Value::Int(3)
+    );
 }

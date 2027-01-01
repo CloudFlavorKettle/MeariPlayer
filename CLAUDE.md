@@ -47,7 +47,7 @@ crates/
     runtime.rs       클래스 준비, 객체, 메서드 호출
     exec/            Executor 트레이트 + 해석기 (JIT 교체 지점)
     heap.rs          객체 저장소 (핸들 방식)
-    java.rs          java.lang.* 최소 구현 (4단계에서 채움)
+    java.rs          java.lang.* 최소 구현 (Object, String, StringBuilder)
     android/         Activity, View, TextView, Button …          (5단계에서 추가)
     host/            창·그리기·입력 트레이트 + 헤드리스 구현       (5~6단계에서 추가)
   meari-player/    `meari` 실행 파일, Win32 구현                 (있음)
@@ -79,7 +79,7 @@ cargo run -- run tests/fixtures/hello.apk          # 아직 없는 것에서 멈
 | 1 | zip 열기, 바이너리 매니페스트에서 시작 Activity 찾기 | `meari manifest hello.apk` | 완료 |
 | 2 | classes.dex 파싱 | `meari dex hello.apk`가 클래스·메서드 목록 출력 | 완료 |
 | 3 | `Executor` 트레이트와 해석기 (hello.apk가 쓰는 명령어 17종만) | 미지원 명령어는 이름을 찍고 중단 | 완료 |
-| 4 | `Object`, `String`, `StringBuilder` 등 자바 기본 클래스 | 미구현 메서드는 `클래스->메서드` 로그 | |
+| 4 | `Object`, `String`, `StringBuilder` 등 자바 기본 클래스 | 미구현 메서드는 `클래스->메서드`를 담은 오류로 멈춤 | 완료 |
 | 5 | `Activity`, `TextView`, `Button`, `OnClickListener` | 헤드리스 테스트: onCreate → 클릭 → 글자 변경 | |
 | 6 | Win32 창, 그리기, 클릭을 onClick으로 전달 | `meari run hello.apk` | |
 

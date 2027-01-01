@@ -17,6 +17,8 @@ pub enum Native {
     None,
     /// `java.lang.String`의 내용. 자바와 같이 UTF-16 단위로 둔다.
     String(Box<[u16]>),
+    /// `java.lang.StringBuilder`가 모으고 있는 글자들.
+    StringBuilder(Vec<u16>),
 }
 
 /// 객체들이 사는 곳. 객체는 번호(핸들)로 가리킨다.
