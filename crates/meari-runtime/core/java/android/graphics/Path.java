@@ -117,6 +117,67 @@ public class Path {
         bounds.set(out[0], out[1], out[2], out[3]);
     }
 
+    /** 모서리가 둥근 네모를 더한다. 모서리마다 굽은 선 하나로 그린다. */
+    public void addRoundRect(float left, float top, float right, float bottom, float rx,
+            float ry, Direction dir) {
+        float[] radii = {rx, ry, rx, ry, rx, ry, rx, ry};
+        addRoundRect(left, top, right, bottom, radii, dir);
+    }
+
+    public void addRoundRect(RectF rect, float rx, float ry, Direction dir) {
+        addRoundRect(rect.left, rect.top, rect.right, rect.bottom, rx, ry, dir);
+    }
+
+    public void addRoundRect(RectF rect, float[] radii, Direction dir) {
+        addRoundRect(rect.left, rect.top, rect.right, rect.bottom, radii, dir);
+    }
+
+    /** radii는 모서리 넷(왼쪽 위부터 시계 방향)의 가로·세로 반지름 여덟 개다. */
+    public void addRoundRect(float left, float top, float right, float bottom, float[] radii,
+            Direction dir) {
+        if (radii == null || radii.length < 8) {
+            throw new ArrayIndexOutOfBoundsException("radii[] needs 8 values");
+        }
+        float width = right - left;
+        float height = bottom - top;
+        if (width < 0 || height < 0) {
+            return;
+        }
+        float[] r = new float[8];
+        for (int i = 0; i < 8; i++) {
+            float limit = (i % 2 == 0 ? width : height) / 2f;
+            r[i] = Math.max(0f, Math.min(radii[i], limit));
+        }
+        // 원의 4분의 1을 굽은 선 하나로 그릴 때 조절점이 놓이는 비율.
+        final float k = 0.5522848f;
+        // 시계 방향으로 한 바퀴의 점들을 만든 뒤, 반대 방향이면 거꾸로 돈다.
+        if (dir == Direction.CCW) {
+            moveTo(left + r[0], top);
+            cubicTo(left + r[0] * (1 - k), top, left, top + r[1] * (1 - k), left, top + r[1]);
+            lineTo(left, bottom - r[7]);
+            cubicTo(left, bottom - r[7] * (1 - k), left + r[6] * (1 - k), bottom,
+                    left + r[6], bottom);
+            lineTo(right - r[4], bottom);
+            cubicTo(right - r[4] * (1 - k), bottom, right, bottom - r[5] * (1 - k),
+                    right, bottom - r[5]);
+            lineTo(right, top + r[3]);
+            cubicTo(right, top + r[3] * (1 - k), right - r[2] * (1 - k), top, right - r[2], top);
+        } else {
+            moveTo(left + r[0], top);
+            lineTo(right - r[2], top);
+            cubicTo(right - r[2] * (1 - k), top, right, top + r[3] * (1 - k), right, top + r[3]);
+            lineTo(right, bottom - r[5]);
+            cubicTo(right, bottom - r[5] * (1 - k), right - r[4] * (1 - k), bottom,
+                    right - r[4], bottom);
+            lineTo(left + r[6], bottom);
+            cubicTo(left + r[6] * (1 - k), bottom, left, bottom - r[7] * (1 - k),
+                    left, bottom - r[7]);
+            lineTo(left, top + r[1]);
+            cubicTo(left, top + r[1] * (1 - k), left + r[0] * (1 - k), top, left + r[0], top);
+        }
+        close();
+    }
+
     /**
      * 타원의 한 토막을 잇는다. 각도는 3시 방향이 0이고 시계 방향으로 커진다. 지금 자리에서
      * 토막의 시작점까지 선을 긋고(길이 비었거나 `forceMoveTo`이면 거기로 옮기고) 토막을 그린다.

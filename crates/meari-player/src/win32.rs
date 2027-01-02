@@ -11,7 +11,7 @@ use std::path::Path;
 use std::ptr::{null, null_mut};
 use std::time::{Duration, Instant};
 
-use meari_runtime::canvas::{Canvas, Color, DrawCommand, Rect, Size};
+use meari_runtime::canvas::{Canvas, Color, DrawCommand, Rect, Size, TextMeasure};
 use meari_runtime::pixmap::Pixmap;
 use meari_runtime::{App, Touch};
 
@@ -902,31 +902,37 @@ impl GdiCanvas {
 
     /// 주어진 높이의 글꼴을 DC에 고른다.
     fn select_font(&mut self, font_px: i32) {
-        let face = wide(FONT_FACE);
-        let font = *self.fonts.entry(font_px).or_insert_with(|| {
-            // SAFETY: face는 이 호출 동안 살아 있는 널 종료 문자열이다.
-            unsafe {
-                CreateFontW(
-                    font_px,
-                    0,
-                    0,
-                    0,
-                    FW_NORMAL as _,
-                    0,
-                    0,
-                    0,
-                    DEFAULT_CHARSET as _,
-                    OUT_DEFAULT_PRECIS as _,
-                    CLIP_DEFAULT_PRECIS as _,
-                    CLEARTYPE_QUALITY as _,
-                    DEFAULT_PITCH as _,
-                    face.as_ptr(),
-                )
-            }
-        });
+        let font = *self
+            .fonts
+            .entry(font_px)
+            .or_insert_with(|| make_font(font_px));
         // SAFETY: dc는 이 캔버스가 쓰이는 동안 유효하고, font는 위에서 만든 것이다.
         let previous = unsafe { SelectObject(self.dc, font) };
         self.original_font.get_or_insert(previous);
+    }
+}
+
+/// 주어진 높이의 화면 글꼴을 만든다.
+fn make_font(font_px: i32) -> HFONT {
+    let face = wide(FONT_FACE);
+    // SAFETY: face는 이 호출 동안 살아 있는 널 종료 문자열이다.
+    unsafe {
+        CreateFontW(
+            font_px,
+            0,
+            0,
+            0,
+            FW_NORMAL as _,
+            0,
+            0,
+            0,
+            DEFAULT_CHARSET as _,
+            OUT_DEFAULT_PRECIS as _,
+            CLIP_DEFAULT_PRECIS as _,
+            CLEARTYPE_QUALITY as _,
+            DEFAULT_PITCH as _,
+            face.as_ptr(),
+        )
     }
 }
 
@@ -945,7 +951,72 @@ impl Drop for GdiCanvas {
     }
 }
 
+/// 창 없이 글자의 크기만 재는 잣대. 화면과 같은 글꼴을 메모리 DC에 골라 잰다. 앱이 그리는
+/// 때가 아닌 자리에서 뷰의 크기를 물을 때 런타임이 쓴다.
+struct GdiMeasure {
+    dc: HDC,
+    /// 글자 높이별로 만들어 둔 글꼴.
+    fonts: RefCell<HashMap<i32, HFONT>>,
+    /// 우리 글꼴을 고르기 전에 DC에 있던 글꼴. 끝날 때 되돌린다.
+    original_font: RefCell<Option<HGDIOBJ>>,
+}
+
+impl GdiMeasure {
+    fn new() -> GdiMeasure {
+        GdiMeasure {
+            // SAFETY: 화면과 맞는 메모리 DC를 만든다. 실패하면 널이고, 그러면 잴 때 0이 나온다.
+            dc: unsafe { CreateCompatibleDC(null_mut()) },
+            fonts: RefCell::new(HashMap::new()),
+            original_font: RefCell::new(None),
+        }
+    }
+}
+
+impl TextMeasure for GdiMeasure {
+    fn text_size(&self, text: &str, font_px: i32) -> Size {
+        let font = *self
+            .fonts
+            .borrow_mut()
+            .entry(font_px)
+            .or_insert_with(|| make_font(font_px));
+        let units: Vec<u16> = text.encode_utf16().collect();
+        let mut size = SIZE { cx: 0, cy: 0 };
+        // SAFETY: dc와 font는 이 잣대가 사는 동안 유효하고, units와 size는 이 호출 동안 살아 있다.
+        unsafe {
+            let previous = SelectObject(self.dc, font);
+            self.original_font.borrow_mut().get_or_insert(previous);
+            GetTextExtentPoint32W(self.dc, units.as_ptr(), units.len() as i32, &mut size);
+        }
+        Size {
+            width: size.cx,
+            // 빈 글자여도 한 줄 높이는 차지한다 (그리는 쪽과 같다).
+            height: size.cy.max(font_px),
+        }
+    }
+}
+
+impl Drop for GdiMeasure {
+    fn drop(&mut self) {
+        // SAFETY: 글꼴을 지우기 전에 DC에서 빼고, 우리가 만든 것만 지운다.
+        unsafe {
+            if let Some(original) = *self.original_font.borrow() {
+                SelectObject(self.dc, original);
+            }
+            for &font in self.fonts.borrow().values() {
+                DeleteObject(font);
+            }
+            if !self.dc.is_null() {
+                DeleteDC(self.dc);
+            }
+        }
+    }
+}
+
 impl Canvas for GdiCanvas {
+    fn measurer(&self) -> Option<std::rc::Rc<dyn TextMeasure>> {
+        Some(std::rc::Rc::new(GdiMeasure::new()))
+    }
+
     fn text_size(&mut self, text: &str, font_px: i32) -> Size {
         self.select_font(font_px);
         let units: Vec<u16> = text.encode_utf16().collect();

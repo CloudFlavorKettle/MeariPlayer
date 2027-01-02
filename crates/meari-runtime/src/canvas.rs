@@ -62,9 +62,37 @@ impl Color {
     pub const BLACK: Color = Color(0x000000);
 }
 
+/// 그리지 않고 글자의 크기만 재는 것. 앱이 화면을 그리는 때가 아닌 자리에서 뷰의 크기를
+/// 물을 때(`View.measure`) 런타임이 쓴다.
+pub trait TextMeasure {
+    /// 글자를 그렸을 때 차지할 크기. `font_px`는 글자 높이(픽셀).
+    fn text_size(&self, text: &str, font_px: i32) -> Size;
+}
+
+/// 글꼴 없이 어림하는 잣대: 영문자는 글자 높이의 반, 그 밖의 글자는 글자 높이만큼 넓다.
+pub struct RoughMeasure;
+
+impl TextMeasure for RoughMeasure {
+    fn text_size(&self, text: &str, font_px: i32) -> Size {
+        let width = text
+            .chars()
+            .map(|c| if c.is_ascii() { font_px / 2 } else { font_px })
+            .sum();
+        Size {
+            width,
+            height: font_px,
+        }
+    }
+}
+
 pub trait Canvas {
     /// 글자를 그렸을 때 차지할 크기. `font_px`는 글자 높이(픽셀).
     fn text_size(&mut self, text: &str, font_px: i32) -> Size;
+
+    /// 이 캔버스와 같은 값을 내는, 캔버스 없이도 쓸 수 있는 잣대. 없으면 런타임이 어림한다.
+    fn measurer(&self) -> Option<std::rc::Rc<dyn TextMeasure>> {
+        None
+    }
 
     fn fill_rect(&mut self, rect: Rect, color: Color);
 
@@ -141,14 +169,11 @@ impl HeadlessCanvas {
 
 impl Canvas for HeadlessCanvas {
     fn text_size(&mut self, text: &str, font_px: i32) -> Size {
-        let width = text
-            .chars()
-            .map(|c| if c.is_ascii() { font_px / 2 } else { font_px })
-            .sum();
-        Size {
-            width,
-            height: font_px,
-        }
+        RoughMeasure.text_size(text, font_px)
+    }
+
+    fn measurer(&self) -> Option<std::rc::Rc<dyn TextMeasure>> {
+        Some(std::rc::Rc::new(RoughMeasure))
     }
 
     fn fill_rect(&mut self, rect: Rect, color: Color) {

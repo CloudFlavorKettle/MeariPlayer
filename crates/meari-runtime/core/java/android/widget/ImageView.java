@@ -40,7 +40,9 @@ public class ImageView extends View {
         }
         int source = Host.attrResource(attrs, "src");
         if (source != 0) {
-            setImageResource(source);
+            // 앱이 재정의한 setImageResource를 거치지 않는다: 앱의 클래스는 아직 만들어지는
+            // 중이라 자기 필드를 쓸 수 없다 (폰에서도 생성자는 그림을 바로 단다).
+            show(Host.drawable(context, source));
         }
     }
 
@@ -57,6 +59,10 @@ public class ImageView extends View {
     }
 
     public void setImageDrawable(Drawable drawable) {
+        show(drawable);
+    }
+
+    private void show(Drawable drawable) {
         this.drawable = drawable;
         // 크기를 따로 정하지 않으면 그림의 크기가 뷰의 크기다.
         setMinimumWidth(drawable == null ? 0 : Math.max(0, drawable.getIntrinsicWidth())
@@ -103,6 +109,22 @@ public class ImageView extends View {
 
     public void setColorFilter(int color, android.graphics.PorterDuff.Mode mode) {
         Host.notice("ImageView.setColorFilter");
+    }
+
+    /** 그림에 색 입히기: 받기만 한다. */
+    public void setImageTintList(android.content.res.ColorStateList tint) {
+        Host.notice("ImageView.setImageTintList");
+    }
+
+    public void setImageTintMode(android.graphics.PorterDuff.Mode tintMode) {
+    }
+
+    public android.content.res.ColorStateList getImageTintList() {
+        return null;
+    }
+
+    public android.graphics.PorterDuff.Mode getImageTintMode() {
+        return null;
     }
 
     public void clearColorFilter() {

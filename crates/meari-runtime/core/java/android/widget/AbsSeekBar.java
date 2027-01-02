@@ -20,6 +20,10 @@ public abstract class AbsSeekBar extends ProgressBar {
         super(context, attrs, defStyle);
     }
 
+    /** 손잡이에 색 입히기: 받기만 한다. */
+    public void setThumbTintList(android.content.res.ColorStateList tint) {
+    }
+
     public void setThumbOffset(int offset) {
     }
 

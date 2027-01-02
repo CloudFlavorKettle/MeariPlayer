@@ -419,12 +419,40 @@ impl Pixmap {
         clip: Clip,
         blend: Blend,
     ) {
+        self.fill_polygons_by(polygons, even_odd, argb, None, smooth, clip, blend);
+    }
+
+    /// [`fill_polygons_with`](Self::fill_polygons_with)와 같되 색을 점마다 묻는다 (색의 흐름).
+    /// `shade`는 점의 한가운데 좌표를 받아 그 점의 색(ARGB)을 준다.
+    pub fn fill_polygons_shaded(
+        &mut self,
+        polygons: &[Vec<(f32, f32)>],
+        even_odd: bool,
+        shade: &dyn Fn(f32, f32) -> u32,
+        smooth: bool,
+        clip: Clip,
+        blend: Blend,
+    ) {
+        self.fill_polygons_by(polygons, even_odd, 0, Some(shade), smooth, clip, blend);
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    fn fill_polygons_by(
+        &mut self,
+        polygons: &[Vec<(f32, f32)>],
+        even_odd: bool,
+        argb: u32,
+        shade: Option<&dyn Fn(f32, f32) -> u32>,
+        smooth: bool,
+        clip: Clip,
+        blend: Blend,
+    ) {
         let clip = clip.intersect(self.bounds());
         let source = match blend {
             Blend::Clear => 0,
             _ => premultiply(argb),
         };
-        if clip.is_empty() || (blend == Blend::SrcOver && source >> 24 == 0) {
+        if clip.is_empty() || (shade.is_none() && blend == Blend::SrcOver && source >> 24 == 0) {
             return;
         }
         let mut edges = Vec::new();
@@ -541,6 +569,17 @@ impl Pixmap {
                 cover[index] = 0.0;
                 if amount > 0.0 {
                     let coverage = (amount.min(1.0) * 255.0).round() as u32;
+                    let source = match (shade, blend) {
+                        (Some(shade), Blend::Clear) => {
+                            let _ = shade;
+                            0
+                        }
+                        (Some(shade), _) => premultiply(shade(
+                            (clip.left + index as i32) as f32 + 0.5,
+                            row as f32 + 0.5,
+                        )),
+                        (None, _) => source,
+                    };
                     let target = &mut self.pixels[start + index];
                     match blend {
                         Blend::SrcOver => blend_pixel(target, source, coverage),
@@ -930,5 +969,24 @@ mod tests {
             whole,
         );
         assert_eq!(target.pixels.iter().filter(|p| **p != 0).count(), 2);
+    }
+
+    #[test]
+    fn a_shaded_fill_asks_the_colour_of_each_pixel() {
+        let mut map = blank(4, 2);
+        let square = vec![vec![(0.0, 0.0), (4.0, 0.0), (4.0, 2.0), (0.0, 2.0)]];
+        let bounds = map.bounds();
+        map.fill_polygons_shaded(
+            &square,
+            false,
+            &|x, _| if x < 2.0 { 0xFFFF_0000 } else { 0xFF00_00FF },
+            false,
+            bounds,
+            Blend::SrcOver,
+        );
+        assert_eq!(map.pixel(0, 0), Some(0xFFFF_0000));
+        assert_eq!(map.pixel(1, 1), Some(0xFFFF_0000));
+        assert_eq!(map.pixel(2, 0), Some(0xFF00_00FF));
+        assert_eq!(map.pixel(3, 1), Some(0xFF00_00FF));
     }
 }

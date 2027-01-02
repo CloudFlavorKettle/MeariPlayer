@@ -28,8 +28,9 @@ public class ViewGroup extends View {
         }
 
         public LayoutParams(android.content.Context context, android.util.AttributeSet attrs) {
-            this.width = WRAP_CONTENT;
-            this.height = WRAP_CONTENT;
+            int[] values = dev.meari.android.Host.layoutAttrs(attrs);
+            this.width = values[0];
+            this.height = values[1];
         }
     }
 
@@ -58,6 +59,11 @@ public class ViewGroup extends View {
 
         public MarginLayoutParams(android.content.Context context, android.util.AttributeSet attrs) {
             super(context, attrs);
+            int[] values = dev.meari.android.Host.layoutAttrs(attrs);
+            leftMargin = values[2];
+            topMargin = values[3];
+            rightMargin = values[4];
+            bottomMargin = values[5];
         }
 
         // 메아리는 글을 왼쪽에서 오른쪽으로만 놓으므로 시작이 왼쪽, 끝이 오른쪽이다.

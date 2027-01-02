@@ -8,7 +8,7 @@ here="$(cd "$(dirname "$0")" && pwd)"
 : "${LIBCORE_SRC:?LIBCORE_SRC에 libcore 소스 경로를 지정하세요}"
 for file in "$@"; do
     found=""
-    for module in luni libart dalvik json; do
+    for module in luni libart dalvik json xml; do
         if [ -f "$LIBCORE_SRC/$module/src/main/java/$file" ]; then
             found="$LIBCORE_SRC/$module/src/main/java/$file"
             break

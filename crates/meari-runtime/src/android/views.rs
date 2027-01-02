@@ -41,6 +41,7 @@ pub(crate) fn with_constructors(class: NativeClass, widget: fn() -> Widget) -> N
         // 입력창은 따로 정하지 않아도 키 입력을 받는다.
         data.focusable = matches!(data.widget, Widget::Text { edit: Some(_), .. });
         data.measure_hook = overridden(runtime, "onMeasure(II)V");
+        data.layout_hook = overridden(runtime, "onLayout(ZIIII)V");
         // 표와 표의 줄은 칸 너비를 맞추는 상태를 갖는다.
         for (name, row) in [(TABLE_LAYOUT, false), (TABLE_ROW, true)] {
             let table = runtime.find_class(name)?;
@@ -71,6 +72,68 @@ pub(crate) fn with_constructors(class: NativeClass, widget: fn() -> Widget) -> N
         )
 }
 
+/// 뷰의 모양 값(비침, 옮기기, 늘이기, 돌리기)을 읽고 쓰는 메서드들. 값은 기억하지만, 비침이
+/// 0인 뷰를 그리지 않는 것 말고는 아직 그리기에 쓰지 않는다.
+fn shape_methods(mut class: NativeClass) -> NativeClass {
+    const NAMES: [(&str, &str, usize); 6] = [
+        ("setAlpha", "getAlpha", 0),
+        ("setTranslationX", "getTranslationX", 1),
+        ("setTranslationY", "getTranslationY", 2),
+        ("setScaleX", "getScaleX", 3),
+        ("setScaleY", "getScaleY", 4),
+        ("setRotation", "getRotation", 5),
+    ];
+    for (setter, getter, slot) in NAMES {
+        class = class
+            .method(setter, "(F)V", move |runtime, args| {
+                let value = crate::native::float(args, 1);
+                let data = view_mut(runtime, this(args))?;
+                if data.shape[slot] != value {
+                    data.shape[slot] = value;
+                    // 보이는 것이 달라질 때만 다시 그린다 (지금은 비침이 0을 넘나들 때뿐이다).
+                    if slot == 0 {
+                        runtime.request_redraw();
+                    } else {
+                        runtime.notice(format!("View.{setter} (모양은 바뀌지 않습니다)"));
+                    }
+                }
+                Ok(None)
+            })
+            .method(getter, "()F", move |runtime, args| {
+                Ok(Some(Value::Float(view(runtime, this(args))?.shape[slot])))
+            });
+    }
+    // x·y는 부모 안에서의 자리에 옮긴 만큼을 더한 것이다.
+    for (setter, getter, slot) in [("setX", "getX", 1), ("setY", "getY", 2)] {
+        class = class
+            .method(setter, "(F)V", move |runtime, args| {
+                let offset = offset_in_parent(runtime, this(args))?;
+                let base = if slot == 1 { offset.0 } else { offset.1 };
+                let value = crate::native::float(args, 1) - base as f32;
+                view_mut(runtime, this(args))?.shape[slot] = value;
+                Ok(None)
+            })
+            .method(getter, "()F", move |runtime, args| {
+                let offset = offset_in_parent(runtime, this(args))?;
+                let base = if slot == 1 { offset.0 } else { offset.1 };
+                let moved = view(runtime, this(args))?.shape[slot];
+                Ok(Some(Value::Float(base as f32 + moved)))
+            });
+    }
+    for getter in [
+        "getPivotX",
+        "getPivotY",
+        "getElevation",
+        "getTranslationZ",
+        "getRotationX",
+        "getRotationY",
+        "getZ",
+    ] {
+        class = class.method(getter, "()F", |_, _| Ok(Some(Value::Float(0.0))));
+    }
+    class
+}
+
 /// 자식 뷰를 부모(자식을 담는 뷰)에 붙인다.
 pub(crate) fn add_child(runtime: &mut Runtime, parent: ObjRef, child: ObjRef) -> Result<()> {
     if !matches!(view(runtime, parent)?.widget, Widget::Group { .. }) {
@@ -80,6 +143,7 @@ pub(crate) fn add_child(runtime: &mut Runtime, parent: ObjRef, child: ObjRef) ->
         ))
         .into());
     }
+    adopt_params(runtime, parent, child)?;
     attach(runtime, child, Parent::View(parent))?;
     if let Widget::Group { children, .. } = &mut view_mut(runtime, parent)?.widget {
         children.push(child);
@@ -233,6 +297,14 @@ fn layout_object(runtime: &mut Runtime, object: ObjRef) -> Result<ObjRef> {
         Some(GroupKind::Relative) => 2,
         _ => 0,
     };
+    let params = params_object(runtime, &layout, code)?;
+    view_mut(runtime, object)?.layout_object = Some(params);
+    Ok(params)
+}
+
+/// 자리 값을 담은 자바 객체를 만든다. `code`는 종류다: 1 한 줄(LinearLayout), 2 서로 맞추기
+/// (RelativeLayout), 그 밖은 겹치기(FrameLayout).
+fn params_object(runtime: &mut Runtime, layout: &LayoutParams, code: i32) -> Result<ObjRef> {
     let dim = |dim: Dim| match dim {
         Dim::Match => -1,
         Dim::Wrap => -2,
@@ -264,8 +336,66 @@ fn layout_object(runtime: &mut Runtime, object: ObjRef) -> Result<ObjRef> {
     let Some(Value::Ref(Some(params))) = made else {
         return Err(ErrorKind::InvalidCode("LayoutParams를 만들지 못했습니다".into()).into());
     };
-    view_mut(runtime, object)?.layout_object = Some(params);
     Ok(params)
+}
+
+/// 묶음의 종류를 [`params_object`]의 번호로.
+fn params_code(runtime: &Runtime, group: ObjRef) -> Result<(i32, GroupKind)> {
+    let kind = match &view(runtime, group)?.widget {
+        Widget::Group { kind, .. } => *kind,
+        _ => GroupKind::Frame,
+    };
+    Ok((
+        match kind {
+            GroupKind::Linear { .. } => 1,
+            GroupKind::Relative => 2,
+            _ => 0,
+        },
+        kind,
+    ))
+}
+
+const CHECK_PARAMS: &str = "checkLayoutParams(Landroid/view/ViewGroup$LayoutParams;)Z";
+const DEFAULT_PARAMS: &str = "generateDefaultLayoutParams()Landroid/view/ViewGroup$LayoutParams;";
+const CONVERT_PARAMS: &str = concat!(
+    "generateLayoutParams(Landroid/view/ViewGroup$LayoutParams;)",
+    "Landroid/view/ViewGroup$LayoutParams;"
+);
+
+/// 앱의 묶음이 자식의 자리 값을 스스로 정하면(자기 `LayoutParams` 클래스를 쓰면), 폰에서처럼
+/// 자식을 넣을 때 그 묶음에 맞는 것으로 바꿔 단다.
+fn adopt_params(runtime: &mut Runtime, parent: ObjRef, child: ObjRef) -> Result<()> {
+    let class = runtime.class_of(parent);
+    let base = runtime.find_class(VIEW_GROUP)?;
+    let overridden = |runtime: &Runtime, key: &str| {
+        runtime.find_virtual(class, key) != runtime.find_method(base, key)
+    };
+    if !runtime.is_subclass(class, base)
+        || !(overridden(runtime, CHECK_PARAMS) || overridden(runtime, DEFAULT_PARAMS))
+    {
+        return Ok(());
+    }
+    let data = view(runtime, child)?;
+    let current = match (data.layout_object, data.layout.is_some()) {
+        (Some(params), _) => Some(params),
+        (None, true) => Some(layout_object(runtime, child)?),
+        (None, false) => None,
+    };
+    let made = match current {
+        None => runtime.call_virtual(parent, DEFAULT_PARAMS, &[])?,
+        Some(params) => {
+            let fits = runtime.call_virtual(parent, CHECK_PARAMS, &[params.into()])?;
+            if matches!(fits, Some(Value::Int(flag)) if flag != 0) {
+                Some(params.into())
+            } else {
+                runtime.call_virtual(parent, CONVERT_PARAMS, &[params.into()])?
+            }
+        }
+    };
+    if let Some(Value::Ref(Some(params))) = made {
+        view_mut(runtime, child)?.layout_object = Some(params);
+    }
+    Ok(())
 }
 
 /// 뷰의 왼쪽 위가 창 안에서 어디인지를 `int[2]`에 적는다.
@@ -320,7 +450,9 @@ pub(crate) fn register(runtime: &mut Runtime) -> Result<()> {
     runtime.define_class(NativeClass::interface("Landroid/view/ViewParent;"))?;
     runtime.define_class(NativeClass::interface("Landroid/view/ViewManager;"))?;
     runtime.define_class(
-        NativeClass::new(inflate::ATTRIBUTES_IMPL, Some(OBJECT)).implements(ATTRIBUTE_SET),
+        NativeClass::new(inflate::ATTRIBUTES_IMPL, Some(OBJECT))
+            .implements(ATTRIBUTE_SET)
+            .with(super::xml::attribute_set_methods),
     )?;
     runtime.define_class(
         NativeClass::interface(ON_CLICK_LISTENER)
@@ -338,6 +470,15 @@ pub(crate) fn register(runtime: &mut Runtime) -> Result<()> {
             "View",
             &[
                 ("setSystemUiVisibility", "(I)V"),
+                (
+                    "setBackgroundTintList",
+                    "(Landroid/content/res/ColorStateList;)V",
+                ),
+                (
+                    "setBackgroundTintMode",
+                    "(Landroid/graphics/PorterDuff$Mode;)V",
+                ),
+                ("setFadingEdgeLength", "(I)V"),
                 ("setTooltipText", "(Ljava/lang/CharSequence;)V"),
                 (
                     "setAccessibilityDelegate",
@@ -348,7 +489,6 @@ pub(crate) fn register(runtime: &mut Runtime) -> Result<()> {
                 ("setAccessibilityLiveRegion", "(I)V"),
                 ("setKeepScreenOn", "(Z)V"),
                 ("getSystemUiVisibility", "()I"),
-                ("setAlpha", "(F)V"),
                 ("setWillNotDraw", "(Z)V"),
                 ("setContentDescription", "(Ljava/lang/CharSequence;)V"),
                 ("getContentDescription", "()Ljava/lang/CharSequence;"),
@@ -382,14 +522,55 @@ pub(crate) fn register(runtime: &mut Runtime) -> Result<()> {
                     "setOnCreateContextMenuListener",
                     "(Landroid/view/View$OnCreateContextMenuListener;)V",
                 ),
-                ("setRotation", "(F)V"),
-                ("setScaleX", "(F)V"),
-                ("setScaleY", "(F)V"),
-                ("setTranslationX", "(F)V"),
-                ("setTranslationY", "(F)V"),
                 ("setElevation", "(F)V"),
-                ("startAnimation", "(Landroid/view/animation/Animation;)V"),
+                (
+                    "addOnAttachStateChangeListener",
+                    "(Landroid/view/View$OnAttachStateChangeListener;)V",
+                ),
+                (
+                    "removeOnAttachStateChangeListener",
+                    "(Landroid/view/View$OnAttachStateChangeListener;)V",
+                ),
+                ("setForeground", "(Landroid/graphics/drawable/Drawable;)V"),
+                (
+                    "setOnHoverListener",
+                    "(Landroid/view/View$OnHoverListener;)V",
+                ),
+                ("setClipToOutline", "(Z)V"),
+                (
+                    "getBackgroundTintList",
+                    "()Landroid/content/res/ColorStateList;",
+                ),
+                (
+                    "getBackgroundTintMode",
+                    "()Landroid/graphics/PorterDuff$Mode;",
+                ),
+                (
+                    "setStateListAnimator",
+                    "(Landroid/animation/StateListAnimator;)V",
+                ),
+                ("drawableStateChanged", "()V"),
+                ("jumpDrawablesToCurrentState", "()V"),
+                ("cancelPendingInputEvents", "()V"),
+                ("getImportantForAccessibility", "()I"),
+                ("getWindowSystemUiVisibility", "()I"),
+                ("setLayoutDirection", "(I)V"),
+                // 글은 언제나 왼쪽에서 오른쪽으로 쓴다.
+                ("getLayoutDirection", "()I"),
+                ("getForeground", "()Landroid/graphics/drawable/Drawable;"),
+                ("setTranslationZ", "(F)V"),
+                ("setRotationX", "(F)V"),
+                ("setRotationY", "(F)V"),
+                ("setPivotX", "(F)V"),
+                ("setPivotY", "(F)V"),
+                ("setCameraDistance", "(F)V"),
+                ("setAnimation", "(Landroid/view/animation/Animation;)V"),
+                ("getAnimation", "()Landroid/view/animation/Animation;"),
                 ("clearAnimation", "()V"),
+                ("requestFocusFromTouch", "()Z"),
+                ("onSaveInstanceState", "()Landroid/os/Parcelable;"),
+                ("onRestoreInstanceState", "(Landroid/os/Parcelable;)V"),
+                ("setSaveEnabled", "(Z)V"),
                 ("setFitsSystemWindows", "(Z)V"),
                 ("setNextFocusDownId", "(I)V"),
                 ("setNextFocusUpId", "(I)V"),
@@ -922,7 +1103,79 @@ pub(crate) fn register(runtime: &mut Runtime) -> Result<()> {
         .method("onDraw", "(Landroid/graphics/Canvas;)V", |_, _| Ok(None))
         .method("onSizeChanged", "(IIII)V", |_, _| Ok(None))
         // 앱이 재정의하고 super를 부르는 것들. 뷰 자체는 할 일이 없다.
-        .method("onLayout", "(ZIIII)V", |_, _| Ok(None))
+        .method("onLayout", "(ZIIII)V", |runtime, args| {
+            super::ui::place_children(runtime, this(args), 0)?;
+            Ok(None)
+        })
+        // 앱이 자식의 크기와 자리를 직접 정한다 (앱이 직접 놓는 묶음의 onMeasure·onLayout에서).
+        .method("measure", "(II)V", |runtime, args| {
+            super::ui::measure_now(runtime, this(args), int(args, 1), int(args, 2))?;
+            Ok(None)
+        })
+        .method("layout", "(IIII)V", |runtime, args| {
+            let edges = [int(args, 1), int(args, 2), int(args, 3), int(args, 4)];
+            super::ui::place_at(runtime, this(args), edges)?;
+            Ok(None)
+        })
+        .with(shape_methods)
+        // 옛 방식의 움직임: 뷰는 그대로이고, 시작과 끝의 알림만 제때 간다.
+        .method(
+            "startAnimation",
+            "(Landroid/view/animation/Animation;)V",
+            |runtime, args| {
+                if let Some(animation) = reference(args, 1) {
+                    runtime.notice("View.startAnimation (움직임은 보이지 않습니다)");
+                    runtime.call_virtual(animation, "begin()V", &[])?;
+                }
+                Ok(None)
+            },
+        )
+        .method(
+            "animate",
+            "()Landroid/view/ViewPropertyAnimator;",
+            |runtime, args| {
+                if let Some(animator) = view(runtime, this(args))?.animator {
+                    return Ok(Some(animator.into()));
+                }
+                let made = runtime.call(
+                    "Landroid/view/ViewPropertyAnimator;",
+                    "of(Landroid/view/View;)Landroid/view/ViewPropertyAnimator;",
+                    &[args[0]],
+                )?;
+                if let Some(Value::Ref(animator)) = made {
+                    view_mut(runtime, this(args))?.animator = animator;
+                }
+                Ok(made)
+            },
+        )
+        // 뷰의 상태 묶음: 켜져 있는가만 안다 (눌림 등은 없다).
+        .method("getDrawableState", "()[I", |runtime, args| {
+            const STATE_ENABLED: i32 = 0x0101_009e;
+            let enabled = view(runtime, this(args))?.enabled;
+            let ints = runtime.find_class("[I")?;
+            let array = runtime.new_array(ints, enabled as i32)?;
+            if let Some(crate::ArrayData::Int(slots)) = runtime.array_mut(array) {
+                slots.fill(STATE_ENABLED);
+            }
+            Ok(Some(array.into()))
+        })
+        // 자리를 잡은 적이 있는가.
+        .method("isLaidOut", "()Z", |runtime, args| {
+            let frame = view(runtime, this(args))?.frame;
+            Ok(Some(Value::Int(
+                (frame.width > 0 || frame.height > 0) as i32,
+            )))
+        })
+        .method("getMeasuredState", "()I", |_, _| Ok(Some(Value::Int(0))))
+        .method("getMeasuredWidthAndState", "()I", |runtime, args| {
+            Ok(Some(Value::Int(view(runtime, this(args))?.measured.width)))
+        })
+        .method("getMeasuredHeightAndState", "()I", |runtime, args| {
+            Ok(Some(Value::Int(view(runtime, this(args))?.measured.height)))
+        })
+        .static_method("combineMeasuredStates", "(II)I", |_, args| {
+            Ok(Some(Value::Int(int(args, 0) | int(args, 1))))
+        })
         // 창 가장자리: 메아리의 앱 창에는 시스템이 차지하는 자리가 없다. 알려 달라고 한 뷰에는
         // 다음 차례에 "가장자리 없음"을 알린다 (앱이 이 알림에서 여백을 정한다).
         .method(
@@ -997,27 +1250,39 @@ pub(crate) fn register(runtime: &mut Runtime) -> Result<()> {
             },
         )
         // 앱이 재정의한 onMeasure가 부르는 것들: 조건이나 크기를 적어 두면 배치가 쓴다.
-        .method(
-            "onMeasure",
-            "(II)V",
-            change(|data, args| {
-                data.measure_ask = Some(super::MeasureAsk::Super(int(args, 1), int(args, 2)));
-            }),
-        )
-        .method(
-            "setMeasuredDimension",
-            "(II)V",
-            change(|data, args| {
-                data.measure_ask = Some(super::MeasureAsk::Set(int(args, 1), int(args, 2)));
-            }),
-        ),
+        .method("onMeasure", "(II)V", |runtime, args| {
+            super::ui::measure_super(runtime, this(args), int(args, 1), int(args, 2))?;
+            Ok(None)
+        })
+        .method("setMeasuredDimension", "(II)V", |runtime, args| {
+            let data = view_mut(runtime, this(args))?;
+            // 앞서 `super.onMeasure`를 불렀으면 자식들은 이미 쟀다.
+            let children = matches!(
+                data.measure_ask,
+                Some(super::MeasureAsk::Done | super::MeasureAsk::Set { children: true, .. })
+            );
+            data.measure_ask = Some(super::MeasureAsk::Set {
+                width: int(args, 1),
+                height: int(args, 2),
+                children,
+            });
+            // 앱이 재는 때가 아닌 자리에서 불러도 크기는 바로 읽힌다.
+            data.measured = crate::canvas::Size {
+                width: int(args, 1).clamp(0, super::ui::UNBOUNDED),
+                height: int(args, 2).clamp(0, super::ui::UNBOUNDED),
+            };
+            Ok(None)
+        }),
     )?;
 
     runtime.define_class(
         ignored(
-            NativeClass::new(VIEW_GROUP, Some(VIEW))
-                .implements("Landroid/view/ViewParent;")
-                .implements("Landroid/view/ViewManager;"),
+            // `ViewGroup`을 바로 물려받은 앱의 클래스는 자식을 직접 놓는다.
+            with_constructors(NativeClass::new(VIEW_GROUP, Some(VIEW)), || {
+                Widget::group(GroupKind::Custom)
+            })
+            .implements("Landroid/view/ViewParent;")
+            .implements("Landroid/view/ViewManager;"),
             "ViewGroup",
             &[
                 ("setClipChildren", "(Z)V"),
@@ -1028,6 +1293,9 @@ pub(crate) fn register(runtime: &mut Runtime) -> Result<()> {
                     "(Landroid/animation/LayoutTransition;)V",
                 ),
                 ("requestDisallowInterceptTouchEvent", "(Z)V"),
+                ("setMotionEventSplittingEnabled", "(Z)V"),
+                ("setAlwaysDrawnWithCacheEnabled", "(Z)V"),
+                ("setChildrenDrawingOrderEnabled", "(Z)V"),
                 ("setForegroundGravity", "(I)V"),
             ],
         )
@@ -1042,6 +1310,76 @@ pub(crate) fn register(runtime: &mut Runtime) -> Result<()> {
                 )
             },
         )
+        // 자식의 자리 값(LayoutParams) 만들기. 앱의 묶음이 재정의해서 자기 것을 만든다.
+        .method(
+            "generateLayoutParams",
+            "(Landroid/util/AttributeSet;)Landroid/view/ViewGroup$LayoutParams;",
+            |runtime, args| {
+                let (code, _) = params_code(runtime, this(args))?;
+                let layout = match reference(args, 1) {
+                    Some(attributes) => inflate::layout_from_attributes(runtime, attributes),
+                    None => LayoutParams::new(Dim::Wrap, Dim::Wrap),
+                };
+                Ok(Some(params_object(runtime, &layout, code)?.into()))
+            },
+        )
+        .method("generateLayoutParams", &CONVERT_PARAMS[20..], |_, args| {
+            Ok(Some(Value::Ref(reference(args, 1))))
+        })
+        .method(
+            "generateDefaultLayoutParams",
+            "()Landroid/view/ViewGroup$LayoutParams;",
+            |runtime, args| {
+                let (code, kind) = params_code(runtime, this(args))?;
+                let layout = default_layout(kind);
+                Ok(Some(params_object(runtime, &layout, code)?.into()))
+            },
+        )
+        .method(
+            "checkLayoutParams",
+            "(Landroid/view/ViewGroup$LayoutParams;)Z",
+            |_, args| Ok(Some(Value::Int(reference(args, 1).is_some() as i32))),
+        )
+        // 앱의 onMeasure가 자식을 잴 때 쓰는 것들.
+        .static_method("getChildMeasureSpec", "(III)I", |_, args| {
+            Ok(Some(Value::Int(super::ui::child_spec(
+                int(args, 0),
+                int(args, 1),
+                int(args, 2),
+            ))))
+        })
+        .method(
+            "measureChild",
+            "(Landroid/view/View;II)V",
+            |runtime, args| {
+                if let Some(child) = reference(args, 1) {
+                    let specs = (int(args, 2), int(args, 3));
+                    super::ui::measure_child(runtime, this(args), child, specs, (0, 0), false)?;
+                }
+                Ok(None)
+            },
+        )
+        .method(
+            "measureChildWithMargins",
+            "(Landroid/view/View;IIII)V",
+            |runtime, args| {
+                if let Some(child) = reference(args, 1) {
+                    let specs = (int(args, 2), int(args, 4));
+                    let used = (int(args, 3), int(args, 5));
+                    super::ui::measure_child(runtime, this(args), child, specs, used, true)?;
+                }
+                Ok(None)
+            },
+        )
+        .method("measureChildren", "(II)V", |runtime, args| {
+            let specs = (int(args, 1), int(args, 2));
+            for child in children_of(runtime, this(args))? {
+                if view(runtime, child)?.visibility != Visibility::Gone {
+                    super::ui::measure_child(runtime, this(args), child, specs, (0, 0), false)?;
+                }
+            }
+            Ok(None)
+        })
         .method("addView", "(Landroid/view/View;I)V", |runtime, args| {
             let child = child_argument(runtime, args)?;
             add_child_at(runtime, this(args), child, int(args, 2))?;
@@ -1337,6 +1675,10 @@ pub(crate) fn register(runtime: &mut Runtime) -> Result<()> {
                 ("setHintTextColor", "(I)V"),
                 ("setAllCaps", "(Z)V"),
                 ("setLetterSpacing", "(F)V"),
+                ("setBreakStrategy", "(I)V"),
+                ("setTextAppearance", "(Landroid/content/Context;I)V"),
+                ("setTextAppearance", "(I)V"),
+                ("setHyphenationFrequency", "(I)V"),
                 ("setTextScaleX", "(F)V"),
                 ("setLinksClickable", "(Z)V"),
                 ("setLineSpacing", "(FF)V"),
@@ -1899,7 +2241,7 @@ pub(crate) fn default_layout(kind: GroupKind) -> LayoutParams {
         GroupKind::Scroll {
             horizontal: true, ..
         } => LayoutParams::new(Dim::Wrap, Dim::Match),
-        GroupKind::Grid { .. } => LayoutParams::new(Dim::Wrap, Dim::Wrap),
+        GroupKind::Grid { .. } | GroupKind::Custom => LayoutParams::new(Dim::Wrap, Dim::Wrap),
     }
 }
 

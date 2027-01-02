@@ -24,12 +24,19 @@ public class FrameLayout extends android.view.ViewGroup {
             super(source);
         }
 
+        public LayoutParams(LayoutParams source) {
+            super((android.view.ViewGroup.MarginLayoutParams) source);
+            this.gravity = source.gravity;
+        }
+
         public LayoutParams(android.view.ViewGroup.MarginLayoutParams source) {
             super(source);
         }
 
         public LayoutParams(android.content.Context context, android.util.AttributeSet attrs) {
             super(context, attrs);
+            int[] values = dev.meari.android.Host.layoutAttrs(attrs);
+            gravity = values[6] == 0 ? -1 : values[6];
         }
     }
 }

@@ -85,7 +85,7 @@ pub struct Surface {
 }
 
 /// 그리기에 쓰는 Paint의 값들.
-#[derive(Debug, Clone, Copy)]
+#[derive(Debug, Clone)]
 struct PaintInfo {
     color: u32,
     smooth: bool,
@@ -95,6 +95,173 @@ struct PaintInfo {
     align: TextAlign,
     /// 섞는 방법 (`Paint.setXfermode`).
     blend: Blend,
+    /// 색의 흐름 (`Paint.setShader`). 있으면 도형을 이것으로 칠한다.
+    shader: Option<Rc<Gradient>>,
+}
+
+/// 색의 흐름 (`LinearGradient`·`RadialGradient`·`SweepGradient`).
+#[derive(Debug, Clone, PartialEq)]
+struct Gradient {
+    shape: GradientShape,
+    /// 색들과 그 자리(0~1, 커지는 차례).
+    colors: Vec<(f32, u32)>,
+    /// 끝을 넘은 곳: 0 끝 색 그대로, 1 되풀이, 2 뒤집어 되풀이.
+    tile: i32,
+    /// 앱이 흐름에 건 변환 (`Shader.setLocalMatrix`).
+    local: Option<[f32; 6]>,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq)]
+enum GradientShape {
+    /// 한 점에서 다른 점으로.
+    Linear { from: (f32, f32), to: (f32, f32) },
+    /// 가운데에서 반지름만큼 바깥으로.
+    Radial { center: (f32, f32), radius: f32 },
+    /// 가운데를 돌며 (오른쪽에서 시작해 시계 방향).
+    Sweep { center: (f32, f32) },
+}
+
+impl Gradient {
+    /// 흐름의 좌표 `(x, y)`에서의 색.
+    fn color_at(&self, x: f32, y: f32) -> u32 {
+        let t = match self.shape {
+            GradientShape::Linear { from, to } => {
+                let (dx, dy) = (to.0 - from.0, to.1 - from.1);
+                let length = dx * dx + dy * dy;
+                if length <= 0.0 {
+                    0.0
+                } else {
+                    ((x - from.0) * dx + (y - from.1) * dy) / length
+                }
+            }
+            GradientShape::Radial { center, radius } => (x - center.0).hypot(y - center.1) / radius,
+            GradientShape::Sweep { center } => {
+                let turn = (y - center.1).atan2(x - center.0) / std::f32::consts::TAU;
+                turn.rem_euclid(1.0)
+            }
+        };
+        let t = if !t.is_finite() {
+            0.0
+        } else {
+            match self.tile {
+                1 => t.rem_euclid(1.0),
+                2 => {
+                    let folded = t.rem_euclid(2.0);
+                    if folded > 1.0 {
+                        2.0 - folded
+                    } else {
+                        folded
+                    }
+                }
+                _ => t.clamp(0.0, 1.0),
+            }
+        };
+        let (Some(first), Some(last)) = (self.colors.first(), self.colors.last()) else {
+            return 0;
+        };
+        if t <= first.0 {
+            return first.1;
+        }
+        if t >= last.0 {
+            return last.1;
+        }
+        for pair in self.colors.windows(2) {
+            let ((t0, c0), (t1, c1)) = (pair[0], pair[1]);
+            if t <= t1 {
+                let along = if t1 > t0 { (t - t0) / (t1 - t0) } else { 1.0 };
+                let channel = |shift: u32| {
+                    let (a, b) = ((c0 >> shift) & 0xFF, (c1 >> shift) & 0xFF);
+                    (a as f32 + along * (b as f32 - a as f32)).round() as u32 & 0xFF
+                };
+                return (channel(24) << 24) | (channel(16) << 16) | (channel(8) << 8) | channel(0);
+            }
+        }
+        last.1
+    }
+}
+
+/// 변환 `[a, b, c, d, e, f]`의 거꾸로. 거꾸로가 없으면(넓이가 0이 되는 변환) `None`.
+fn invert(matrix: [f32; 6]) -> Option<[f32; 6]> {
+    let [a, b, c, d, e, f] = matrix;
+    let det = a * d - b * c;
+    if !det.is_finite() || det.abs() < 1e-12 {
+        return None;
+    }
+    Some([
+        d / det,
+        -b / det,
+        -c / det,
+        a / det,
+        (c * f - d * e) / det,
+        (b * e - a * f) / det,
+    ])
+}
+
+/// `Paint`에 걸린 색의 흐름을 읽는다. 그리지 못하는 것(그림으로 칠하기 등)이면 `None`.
+fn read_shader(runtime: &Runtime, paint: ObjRef) -> Option<Rc<Gradient>> {
+    let Ok(Value::Ref(Some(shader))) = runtime.get_field(paint, "shader:Landroid/graphics/Shader;")
+    else {
+        return None;
+    };
+    let int = |key: &str| match runtime.get_field(shader, key) {
+        Ok(Value::Int(value)) => value,
+        _ => 0,
+    };
+    let floats = |key: &str| -> Option<Vec<f32>> {
+        match runtime.get_field(shader, key) {
+            Ok(Value::Ref(Some(array))) => match runtime.array(array) {
+                Some(crate::ArrayData::Float(values)) => Some(values.clone()),
+                _ => None,
+            },
+            _ => None,
+        }
+    };
+    let coords = floats("coords:[F")?;
+    let shape = match (int("kind:I"), coords.as_slice()) {
+        (1, [x0, y0, x1, y1]) => GradientShape::Linear {
+            from: (*x0, *y0),
+            to: (*x1, *y1),
+        },
+        (2, [x, y, radius]) if *radius > 0.0 => GradientShape::Radial {
+            center: (*x, *y),
+            radius: *radius,
+        },
+        (3, [x, y]) => GradientShape::Sweep { center: (*x, *y) },
+        _ => return None,
+    };
+    let colors: Vec<u32> = match runtime.get_field(shader, "colors:[I") {
+        Ok(Value::Ref(Some(array))) => match runtime.array(array) {
+            Some(crate::ArrayData::Int(values)) => values.iter().map(|c| *c as u32).collect(),
+            _ => return None,
+        },
+        _ => return None,
+    };
+    if colors.len() < 2 || colors.len() > 4096 {
+        return None;
+    }
+    let count = colors.len();
+    let stops = floats("stops:[F").filter(|stops| stops.len() == count);
+    let mut last = 0.0f32;
+    let colors = colors
+        .into_iter()
+        .enumerate()
+        .map(|(at, color)| {
+            let stop = match &stops {
+                Some(stops) if stops[at].is_finite() => stops[at].clamp(0.0, 1.0),
+                _ => at as f32 / (count - 1) as f32,
+            };
+            // 자리는 커지는 차례여야 한다.
+            last = last.max(stop);
+            (last, color)
+        })
+        .collect();
+    let local = floats("local:[F").and_then(|values| <[f32; 6]>::try_from(values).ok());
+    Some(Rc::new(Gradient {
+        shape,
+        colors,
+        tile: int("tile:I"),
+        local,
+    }))
 }
 
 /// `PorterDuff.Mode`의 이름들, 자바에 적힌 차례대로 (`Paint`가 차례 + 1을 적어 둔다).
@@ -463,14 +630,53 @@ impl CanvasState {
             .into_iter()
             .map(|shape| shape.into_iter().map(|point| self.map(point)).collect())
             .collect();
-        self.target.borrow_mut().fill_polygons_with(
-            &mapped,
-            even_odd,
-            paint.color,
-            paint.smooth,
-            self.clip,
-            paint.blend,
-        );
+        // 색의 흐름: 그림의 점을 흐름의 좌표로 되돌려(캔버스의 변환과 흐름의 변환을 거꾸로)
+        // 그 자리의 색을 묻는다. 비침은 Paint의 것을 곱한다.
+        let shade = paint.shader.as_ref().and_then(|gradient| {
+            let [a, b, c, d, e, f] = self.matrix;
+            let whole = match gradient.local {
+                Some([la, lb, lc, ld, le, lf]) => [
+                    a * la + c * lb,
+                    b * la + d * lb,
+                    a * lc + c * ld,
+                    b * lc + d * ld,
+                    a * le + c * lf + e,
+                    b * le + d * lf + f,
+                ],
+                None => self.matrix,
+            };
+            Some((gradient.clone(), invert(whole)?))
+        });
+        let mut target = self.target.borrow_mut();
+        match shade {
+            Some((gradient, [a, b, c, d, e, f])) => {
+                let alpha = paint.color >> 24;
+                let shade = move |x: f32, y: f32| {
+                    let color = gradient.color_at(a * x + c * y + e, b * x + d * y + f);
+                    if alpha == 255 {
+                        color
+                    } else {
+                        ((color >> 24) * alpha / 255) << 24 | (color & 0x00FF_FFFF)
+                    }
+                };
+                target.fill_polygons_shaded(
+                    &mapped,
+                    even_odd,
+                    &shade,
+                    paint.smooth,
+                    self.clip,
+                    paint.blend,
+                );
+            }
+            None => target.fill_polygons_with(
+                &mapped,
+                even_odd,
+                paint.color,
+                paint.smooth,
+                self.clip,
+                paint.blend,
+            ),
+        }
     }
 
     /// 선의 굵기(앱 좌표). 0이면 화면의 점 하나 굵기다.
@@ -665,6 +871,7 @@ fn paint_info(runtime: &mut Runtime, paint: Option<ObjRef>) -> Result<PaintInfo>
                 .and_then(|name| Blend::named(name))
                 .unwrap_or(Blend::SrcOver),
         },
+        shader: read_shader(runtime, paint),
     })
 }
 
@@ -1430,6 +1637,7 @@ mod tests {
             text_size: 12.0,
             align: TextAlign::Left,
             blend: Blend::SrcOver,
+            shader: None,
         }
     }
 
@@ -1662,5 +1870,65 @@ mod tests {
             "{top} {bottom}"
         );
         assert_eq!(PathData::default().bounds(), [0.0; 4]);
+    }
+
+    #[test]
+    fn a_gradient_gives_the_colour_between_its_stops() {
+        let mut flow = Gradient {
+            shape: GradientShape::Linear {
+                from: (0.0, 0.0),
+                to: (100.0, 0.0),
+            },
+            colors: vec![(0.0, 0xFF00_0000), (1.0, 0xFFFF_FFFF)],
+            tile: 0,
+            local: None,
+        };
+        assert_eq!(flow.color_at(0.0, 7.0), 0xFF00_0000);
+        assert_eq!(flow.color_at(50.0, 0.0), 0xFF80_8080);
+        assert_eq!(flow.color_at(250.0, 0.0), 0xFFFF_FFFF, "끝을 넘으면 끝 색");
+        flow.tile = 1;
+        assert_eq!(flow.color_at(150.0, 0.0), 0xFF80_8080, "되풀이");
+        flow.tile = 2;
+        assert_eq!(flow.color_at(175.0, 0.0), 0xFF40_4040, "뒤집어 되풀이");
+
+        let round = Gradient {
+            shape: GradientShape::Radial {
+                center: (10.0, 10.0),
+                radius: 10.0,
+            },
+            colors: vec![(0.0, 0xFFFF_0000), (0.5, 0xFF00_FF00), (1.0, 0xFF00_00FF)],
+            tile: 0,
+            local: None,
+        };
+        assert_eq!(round.color_at(10.0, 10.0), 0xFFFF_0000);
+        assert_eq!(round.color_at(15.0, 10.0), 0xFF00_FF00);
+        assert_eq!(round.color_at(10.0, 30.0), 0xFF00_00FF);
+
+        // 길이가 0인 흐름, 색이 없는 흐름에서도 멈추지 않는다.
+        let flat = Gradient {
+            shape: GradientShape::Linear {
+                from: (3.0, 3.0),
+                to: (3.0, 3.0),
+            },
+            colors: vec![],
+            tile: 0,
+            local: None,
+        };
+        assert_eq!(flat.color_at(1.0, 1.0), 0);
+    }
+
+    #[test]
+    fn a_transform_times_its_inverse_is_nothing() {
+        let matrix = [2.0, 0.5, -1.0, 3.0, 40.0, -7.0];
+        let back = invert(matrix).unwrap();
+        let apply = |m: [f32; 6], (x, y): (f32, f32)| {
+            (m[0] * x + m[2] * y + m[4], m[1] * x + m[3] * y + m[5])
+        };
+        for point in [(0.0, 0.0), (5.0, -3.0), (120.0, 64.0)] {
+            let (x, y) = apply(back, apply(matrix, point));
+            assert!((x - point.0).abs() < 1e-3 && (y - point.1).abs() < 1e-3);
+        }
+        assert_eq!(invert([1.0, 2.0, 2.0, 4.0, 0.0, 0.0]), None);
+        assert_eq!(invert([f32::NAN, 0.0, 0.0, 1.0, 0.0, 0.0]), None);
     }
 }

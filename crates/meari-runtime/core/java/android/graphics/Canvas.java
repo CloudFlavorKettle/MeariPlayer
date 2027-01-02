@@ -117,6 +117,11 @@ public class Canvas {
     private native void nDrawRoundRect(float left, float top, float right, float bottom,
             float rx, float ry, Paint paint);
 
+    public void drawRoundRect(float left, float top, float right, float bottom, float rx,
+            float ry, Paint paint) {
+        drawRoundRect(new RectF(left, top, right, bottom), rx, ry, paint);
+    }
+
     public void drawRoundRect(RectF rect, float rx, float ry, Paint paint) {
         nDrawRoundRect(rect.left, rect.top, rect.right, rect.bottom, rx, ry, paint);
     }

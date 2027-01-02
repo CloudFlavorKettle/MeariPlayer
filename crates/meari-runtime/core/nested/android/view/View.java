@@ -43,6 +43,18 @@ public class View {
         boolean onKey(View v, int keyCode, KeyEvent event);
     }
 
+    /** 마우스가 뷰 위에 머무는 것을 듣는 것. 메아리는 받아 두기만 하고 부르지 않는다. */
+    public interface OnHoverListener {
+        boolean onHover(View v, android.view.MotionEvent event);
+    }
+
+    /** 뷰가 창에 붙고 떨어질 때 알려 달라는 것. 메아리는 받아 두기만 하고 부르지 않는다. */
+    public interface OnAttachStateChangeListener {
+        void onViewAttachedToWindow(View v);
+
+        void onViewDetachedFromWindow(View v);
+    }
+
     public interface OnFocusChangeListener {
         void onFocusChange(View v, boolean hasFocus);
     }

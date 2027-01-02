@@ -28,7 +28,8 @@ public class ApplicationInfo {
     public static final int FLAG_SUPPORTS_RTL = 1 << 22;
     public static final int FLAG_LARGE_HEAP = 1 << 20;
 
+    /** 앱의 이름. 메아리에서는 자기 앱뿐이다. */
     public CharSequence loadLabel(PackageManager pm) {
-        return packageName;
+        return dev.meari.android.Host.appLabel();
     }
 }

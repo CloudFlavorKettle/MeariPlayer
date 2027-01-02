@@ -123,6 +123,10 @@ pub struct Runtime {
     window_size: (i32, i32),
     /// 받아 주기는 했지만 하는 일이 없는 기능들의 이름. 같은 것은 한 번만 적는다.
     notices: Vec<String>,
+    /// 글자의 크기를 재는 잣대. 화면을 처음 그릴 때 창이 준 것을 적어 둔다.
+    pub(crate) text_measure: Option<Rc<dyn crate::canvas::TextMeasure>>,
+    /// 앱의 이름 (매니페스트의 label). 모르면 비어 있다.
+    pub(crate) app_label: String,
     notices_taken: usize,
     /// 키보드 입력을 먼저 받는 뷰.
     pub(crate) focused_view: Option<ObjRef>,
@@ -276,6 +280,8 @@ impl Runtime {
             activity_themes: Vec::new(),
             window_size: (480, 360),
             notices: Vec::new(),
+            text_measure: None,
+            app_label: String::new(),
             notices_taken: 0,
             focused_view: None,
             activities: Vec::new(),
@@ -1034,6 +1040,15 @@ impl Runtime {
         let (info, target) = (self.class(class), self.class(of));
         if let (Some(Element::Ref(a)), Some(Element::Ref(b))) = (info.element, target.element) {
             return self.is_subclass(a, b);
+        }
+        // 배열은 어떤 것이든 통째로 저장할 수 있고 베낄 수 있다.
+        if info.element.is_some()
+            && matches!(
+                target.descriptor.as_str(),
+                "Ljava/io/Serializable;" | "Ljava/lang/Cloneable;"
+            )
+        {
+            return true;
         }
         info.superclass
             .into_iter()

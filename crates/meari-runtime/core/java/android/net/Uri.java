@@ -31,6 +31,36 @@ public final class Uri implements Comparable<Uri>, android.os.Parcelable {
         return colon < 0 ? null : text.substring(0, colon);
     }
 
+    /** 주소의 '//' 뒤, 다음 '/' 앞 (기기 이름과 포트). 없으면 null. */
+    public String getAuthority() {
+        int colon = text.indexOf(':');
+        String rest = colon < 0 ? text : text.substring(colon + 1);
+        if (!rest.startsWith("//")) {
+            return null;
+        }
+        int end = rest.length();
+        for (int i = 2; i < rest.length(); i++) {
+            char c = rest.charAt(i);
+            if (c == '/' || c == '?' || c == '#') {
+                end = i;
+                break;
+            }
+        }
+        return rest.substring(2, end);
+    }
+
+    /** 기기 이름 (사용자 이름과 포트는 뺀다). 없으면 null. */
+    public String getHost() {
+        String authority = getAuthority();
+        if (authority == null) {
+            return null;
+        }
+        int at = authority.lastIndexOf('@');
+        String host = at < 0 ? authority : authority.substring(at + 1);
+        int colon = host.lastIndexOf(':');
+        return colon < 0 ? host : host.substring(0, colon);
+    }
+
     /** 주소에서 '//기기이름' 뒤의 경로. */
     public String getPath() {
         int colon = text.indexOf(':');

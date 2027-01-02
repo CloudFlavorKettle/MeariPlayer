@@ -29,6 +29,9 @@ public class LinearLayout extends android.view.ViewGroup {
 
         public LayoutParams(android.content.Context context, android.util.AttributeSet attrs) {
             super(context, attrs);
+            int[] values = dev.meari.android.Host.layoutAttrs(attrs);
+            gravity = values[6] == 0 ? -1 : values[6];
+            weight = Float.intBitsToFloat(values[7]);
         }
     }
 }

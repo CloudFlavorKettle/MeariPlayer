@@ -106,6 +106,8 @@ crates/
       sound.rs         자바로 쓴 소리 부품이 런타임의 믹서에 묻는 창구
       db.rs            자바로 쓴 데이터베이스 부품이 SQLite에 묻는 창구
       html.rs          웹 화면(WebView)을 위해 HTML을 문단들로 풀기
+      xml.rs           앱의 XML 리소스를 자바에 내주기: 속성 묶음(AttributeSet)의 메서드,
+                       XML 파일을 요소의 차례로 펴기 (Resources.getXml의 밑)
       graphics.rs      앱이 직접 그리는 길: Canvas·Bitmap·Path의 Rust 구현, SurfaceView의
                        그릴 곳, onDraw 부르기
       ui.rs            뷰 트리의 측정·배치, 그리기, 눌린 뷰·키 받을 뷰 찾기
@@ -543,9 +545,88 @@ ARM 번역, .so 로딩, OpenGL ES, 구글 플레이 서비스, 게임 호환, �
   - 다음에 넓힌다면: `java.util.concurrent`와 약한 참조가 가장 많은 앱의 첫 걸림돌이다 (AndroidX를
     담아 온 앱은 거의 모두 여기서 멈춘다). 그다음이 리플렉션의 생성자, 색의 흐름, 움직임이다.
 
+### XML 읽기, 앱이 직접 놓는 뷰 묶음, 움직임, 색의 흐름 (완료)
+- 이것으로 **요즘 방식(AndroidX)으로 만든 앱이 처음으로 된다.** F-Droid의 오픈소스 앱이고
+  저장소에 넣지 않는다. 폰 모양 창의 Wine에서 눌러 봤다:
+  - Enchanted Fortress(`hr.kravarscan.enchantedfortress`. AppCompat으로 만든 차례제 게임): 메뉴 →
+    "New Game"(이름 입력창, 난이도 고르는 상자) → "Start game" → 게임 화면이 뜨고, 일꾼 비율을
+    바꾸는 단추와 "End turn"이 된다 (차례가 넘어가고 인구가 는다). 위쪽 띠(제목과 뒤로 가기
+    화살표)는 AppCompat이 스스로 그린 것이다. 틀린 것: 더하기·빼기 단추의 그림이 둘 다 같은
+    작은 줄로 나온다. 끝까지 해 보지 않았고, 다른 메뉴(Hall of Fame 등)는 보지 않았다.
+  - 창 없이 켜 보기만 한 것 (오류 없이 첫 화면이 나온다. 눌러 보지 않았다): luke.kfz(AppCompat),
+    unote, nightlight, kingpong, simplefileexplorer, reteclock, sgaod, karui, cathunt, breakout,
+    PipePanic, keeply(웹 앱이라 "열 수 없습니다" 문서가 나온다).
+- 받아 둔 97개를 창 없이 켜 봤을 때 오류 없이 켜지는 앱: 49 → 62. 전에 켜지던 앱 가운데 안
+  켜지게 된 것은 없다.
+- XML 읽기 (`org.xmlpull.v1.XmlPullParser`):
+  - 앱의 XML 리소스 (`Resources.getXml`·`getLayout`·`getAnimation`; `android/xml.rs`, 자바의
+    `XmlBlock`): 런타임이 XML 파일을 요소의 차례로 펴 주고 자바 쪽이 그 위를 걷는다. 걷는 동안
+    그 자신이 지금 요소의 속성 묶음(`AttributeSet`)이다. 요소 사이의 글(TEXT)은 내주지 않고
+    (리소스 XML에는 거의 없다), 줄 번호는 모른다 (−1).
+  - 속성 묶음의 메서드들 (`getAttributeCount`·`getAttributeName`·`getAttributeValue`·
+    `getAttributeNameResource`·`getAttributeResourceValue`·`getAttributeIntValue` 등).
+  - 글로 된 XML (`android.util.Xml.newPullParser()`): AOSP가 쓰던 kXML의 파서를 그대로
+    가져왔다 (MIT 라이선스. `docs/THIRD-PARTY.md`). 인터페이스 `XmlPullParser`와 그 예외는
+    AOSP의 파일에 라이선스 머리말이 없어 직접 썼다. XML 쓰기(`XmlSerializer`), `org.w3c.dom`,
+    SAX는 없다.
+- 앱이 직접 놓는 뷰 묶음: 앱이 `ViewGroup`을 물려받아 `onMeasure`·`onLayout`에서 자식을 스스로
+  재고 놓는 것 (AppCompat의 화면 틀, `ConstraintLayout` 같은 것이 모두 이 방식이다).
+  - `View.measure(w, h)`(자식을 바로 잰다), `View.layout(l, t, r, b)`(자식을 그 자리에 놓는다),
+    `ViewGroup`의 `measureChild`·`measureChildWithMargins`·`measureChildren`·
+    `getChildMeasureSpec`, `generateLayoutParams`(화면 XML을 읽을 때 부모가 이것을 재정의했으면
+    그 부모가 만든 `LayoutParams`를 자식에 단다)·`generateDefaultLayoutParams`·
+    `checkLayoutParams`, `getMeasuredState`·`combineMeasuredStates` 등.
+  - 이제 `super.onMeasure`는 그 자리에서 바로 잰다 (지금까지는 앱의 메서드가 돌아온 뒤에
+    쟀다). 글자 너비를 재는 도구를 창이 런타임에 맡겨 두기 때문이다 (`canvas.rs`의
+    `TextMeasure`. 창 쪽은 GDI, 창이 없으면 어림값).
+  - `ViewGroup`을 곧바로 물려받고 아무것도 재정의하지 않은 묶음은 자식을 왼쪽 위에 겹쳐 놓는다.
+  - 폰과 다른 점: 놓은 자리는 부모 안의 자리 그대로지만, 자식이 부모 밖으로 나가도 잘라 내지
+    않는다. `requestLayout`이 어디까지 다시 재는지는 따지지 않고 그릴 때마다 전부 다시 잰다.
+- 화면을 담는 틀과 창 (`Window`): `Window.setContentView`·`findViewById(android.R.id.content)`·
+  `getDecorView`가 그 창을 가진 화면의 것을 준다 (AppCompat은 창에서 화면을 담는 틀을 찾아 그
+  안에 자기 틀을 넣는다). `Activity.getTitle()`은 앱 이름이다.
+- 움직임 (`android.animation`; 자바로 썼다): `ValueAnimator`(16밀리초마다 메인 스레드에서 값을
+  바꾼다. 되풀이·뒤집기·멈춤), `ObjectAnimator`(뷰의 값은 바로, 다른 객체는 setter를 이름으로
+  찾아 부른다), `AnimatorSet`, `AnimatorListenerAdapter`, `PropertyValuesHolder`, 값 셈하는 것
+  셋, `View.animate()`(`ViewPropertyAnimator`).
+  - 뷰의 투명도·옮김·늘임·돌림 값(`setAlpha`, `setTranslationX`, `setScaleX`, `setRotation` 등)은
+    기억만 한다: **보이는 모양은 달라지지 않는다.** 투명도가 0이면 그리지 않는 것 하나만 한다.
+    그래서 움직임은 보이지 않고, 끝나는 때와 끝난 뒤의 알림만 맞는다.
+  - 옛 방식의 움직임(`android.view.animation`의 `Animation`, `AlphaAnimation` 등)은 그려지지 않고,
+    시작·끝 알림만 제때 온다. `AnimationUtils.loadAnimation`은 빈 움직임을 준다.
+- 색의 흐름 (`Shader`: `LinearGradient`·`RadialGradient`·`SweepGradient`, `Paint.setShader`):
+  도형을 칠할 때 점마다 색을 셈한다 (`pixmap.rs`의 `fill_polygons_shaded`). 끝을 넘은 곳의 세
+  방식, 흐름에 건 변환(`setLocalMatrix`). 글자와 그림(`drawBitmap`)에는 걸리지 않고,
+  그림으로 칠하기(`BitmapShader`)는 알림만 남긴다.
+- 상태별 색 (`res/color`의 `<selector>`): `getColorStateList`가 XML을 읽어 항목들을 담고,
+  `getColor`는 그 가운데 평소의 색을 준다 (지금까지는 "색이 아니다"라는 예외였다). 색에 적힌
+  테마 값(`?attr/…`)은 맨 위 화면의 테마에서 찾는다. `View.getDrawableState()`는 켜져 있는지만
+  담는다 (눌림 등은 없다).
+- 받아 주는 것들 (하는 일은 없거나 적다): `OverScroller`·`Scroller`(셈은 하지만 끝에서 튕기지
+  않는다), `EdgeEffect`, `ViewAnimator`·`ViewSwitcher`·`ViewFlipper`·`TextSwitcher`(움직임 없이
+  바꿔 보인다), `ColorFilter`들(기억만 한다), `InsetDrawable`·`ScaleDrawable`·`DrawableContainer`,
+  `Path.addRoundRect`, `StatFs`·`ActivityManager`(고정된 수를 답한다), `KeyguardManager`(잠겨 있지
+  않다), `PersistableBundle`, `ComponentCallbacks`(부르지 않는다), `StateSet`, `Gravity`,
+  `TypedArray.getValue`·`peekValue`(값의 종류는 어림한다), 뷰의 자잘한 메서드 수십 개
+  (`setBackgroundTintList`, `OnAttachStateChangeListener`·`OnHoverListener`(부르지 않는다) 등).
+- 고친 것: 화면 XML의 `ImageView`가 생성자에서 앱이 재정의한 `setImageResource`를 부르던 것
+  (앱의 클래스가 아직 만들어지는 중이라 멈췄다).
+- 확인: 실제 앱(위), Rust 단위 테스트 다섯(색의 흐름의 색과 되풀이, 변환의 거꾸로, 점마다 색을
+  묻는 칠하기, 자식에게 주는 조건, 속성 값 읽기), 그리고 있던 테스트 전부 (재고 놓는 길을
+  바꿨는데 테스트 앱들의 화면이 그대로다).
+- 테스트 앱이 없어 확인하지 못한 것: 글로 된 XML 읽기(kXML. 돌려 본 적이 없다), 움직임의 값
+  (`ValueAnimator`의 셈, `AnimatorSet`의 차례), 색의 흐름이 화면에 제 모양으로 나오는지,
+  `ObjectAnimator`가 setter를 찾는 길, `OverScroller`의 셈, 상태별 색의 조건. AppCompat의 띠에
+  달린 메뉴(점 셋)는 눌러 보지 않았다.
+- 아직 막는 것 (받아 둔 앱이 멈추는 곳): `Toolbar`(4개. 안드로이드 자체의 액션 바를 뷰로 찾는
+  앱들이다), OpenGL(3개: 하지 않는다), `TabActivity`(2), `View.ALPHA` 같은 뷰의 `Property`
+  상수(2. 런타임이 Rust로 구현한 클래스에는 static 필드를 둘 수 없다), `java.time`, `java.net.URL`,
+  `ContentProvider`, `SearchView`, `DatePickerDialog`, 주석을 읽는 리플렉션(EventBus),
+  AndroidX의 `Fragment`·`ViewPager`.
+
 ### 테마 값 읽기, 화면 공장, 리플렉션의 생성자, 자잘한 부품 (완료)
 - 목표는 둘이었다: 요즘 방식(AndroidX)으로 만든 앱들의 다음 걸림돌을 치우는 것과, 가까운 앱을
-  살리는 것. 앞의 것은 **아직 안 된다**: AndroidX 앱은 여전히 하나도 켜지지 않는다 (걸림돌
+  살리는 것. 앞의 것은 이때는 **아직 안 됐다**(그 뒤에 됐다. 위): AndroidX 앱은 여전히 하나도 켜지지 않는다 (걸림돌
   넷을 넘었고 다섯째에서 멈춘다. 아래). 뒤의 것으로 새로 되는 앱이 셋이다.
 - 새로 되는 앱 (F-Droid의 오픈소스 앱. 저장소에 넣지 않는다. 폰 모양 창의 Wine에서 눌러 봤다):
   - Mobapp Game(`io.github.vipaol.mobapp.game`): 메뉴가 뜨고 "Play"를 누르면 길과 차가 그려지고,
@@ -593,7 +674,8 @@ ARM 번역, .so 로딩, OpenGL ES, 구글 플레이 서비스, 게임 호환, �
     안드로이드 자체의 글자 13가지(`android.R.string.ok` 등. 영어), `View.findViewWithTag`·
     `isAttachedToWindow`, `Color.luminance`, `Canvas.getClipBounds`(언제나 그림 전체) 등.
 - 고친 것: 꾸민 글(링크 등)에 빈 줄이 있으면 그 뒤의 꾸밈이 몇 글자씩 밀려 그려지던 것.
-- AndroidX 앱이 넘은 걸림돌과 지금 멈추는 곳: 화면 공장 → 창 콜백·설정 값 → "Theme.AppCompat
+- (그 뒤 XML 읽기와 앱이 직접 놓는 뷰 묶음을 만들어 AndroidX 앱이 켜지게 됐다. 위.)
+- AndroidX 앱이 넘은 걸림돌과 그때 멈추던 곳: 화면 공장 → 창 콜백·설정 값 → "Theme.AppCompat
   테마를 쓰라"(테마 값 읽기) → `Resources.getValue`·`TypedValue` → 지금은 `Resources.getXml`
   (XML 읽기 `XmlPullParser`: 6개가 여기서 멈춘다). 그 뒤에는 AppCompat이 자기 화면 틀을 짓는
   일이 남아 있다 (앱이 직접 배치하는 뷰 묶음: `ConstraintLayout`이 이미 "자식 뷰 넣기"에서

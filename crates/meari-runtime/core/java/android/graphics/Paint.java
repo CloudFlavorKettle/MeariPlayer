@@ -358,6 +358,26 @@ public class Paint {
     /** 뾰족한 꺾임을 얼마나 길게 둘지: 메아리는 꺾이는 곳을 언제나 둥글게 그린다. 기억만 한다. */
     private float strokeMiter = 4f;
 
+    /** 색의 흐름. 런타임이 도형을 칠할 때 읽는다 (이름을 바꾸지 말 것). */
+    private Shader shader;
+
+    public Shader setShader(Shader shader) {
+        this.shader = shader;
+        return shader;
+    }
+
+    public Shader getShader() {
+        return shader;
+    }
+
+    /** 글자 기울이기: 받기만 한다. */
+    public void setTextSkewX(float skewX) {
+    }
+
+    /** 굵게 흉내 내기: 받기만 한다. */
+    public void setFakeBoldText(boolean fakeBoldText) {
+    }
+
     public void setStrokeMiter(float miter) {
         strokeMiter = miter;
     }

@@ -16,6 +16,9 @@ public class CookieManager {
         return instance;
     }
 
+    public static void setAcceptFileSchemeCookies(boolean accept) {
+    }
+
     public void setAcceptCookie(boolean accept) {
         this.accept = accept;
     }

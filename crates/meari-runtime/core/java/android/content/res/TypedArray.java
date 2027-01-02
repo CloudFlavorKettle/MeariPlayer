@@ -56,6 +56,46 @@ public class TypedArray {
         return index >= 0 && index < values.length ? values[index] : null;
     }
 
+    /**
+     * 값을 종류와 함께 꺼낸다. 메아리는 값의 종류를 다 기억하지 않아 어림한다: 위쪽 바이트가
+     * 찬 정수는 색, 그 밖의 정수는 그냥 정수, 실수는 실수(크기도 점 수로 바뀐 실수다).
+     */
+    public boolean getValue(int index, android.util.TypedValue outValue) {
+        Object value = value(index);
+        if (value == null) {
+            return false;
+        }
+        outValue.resourceId = references[index];
+        outValue.string = null;
+        if (value instanceof Integer) {
+            int number = (Integer) value;
+            outValue.type = (number >>> 24) != 0 ? android.util.TypedValue.TYPE_INT_COLOR_ARGB8
+                    : android.util.TypedValue.TYPE_INT_DEC;
+            outValue.data = number;
+        } else if (value instanceof Boolean) {
+            outValue.type = android.util.TypedValue.TYPE_INT_BOOLEAN;
+            outValue.data = ((Boolean) value) ? -1 : 0;
+        } else if (value instanceof Float) {
+            outValue.type = android.util.TypedValue.TYPE_FLOAT;
+            outValue.data = Float.floatToIntBits((Float) value);
+        } else {
+            outValue.type = android.util.TypedValue.TYPE_STRING;
+            outValue.string = value.toString();
+            outValue.data = 0;
+        }
+        return true;
+    }
+
+    public android.util.TypedValue peekValue(int index) {
+        android.util.TypedValue value = new android.util.TypedValue();
+        return getValue(index, value) ? value : null;
+    }
+
+    public int getType(int index) {
+        android.util.TypedValue value = peekValue(index);
+        return value == null ? android.util.TypedValue.TYPE_NULL : value.type;
+    }
+
     public String getString(int index) {
         Object value = value(index);
         return value == null ? null : value.toString();

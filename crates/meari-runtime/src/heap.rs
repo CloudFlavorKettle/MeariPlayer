@@ -205,6 +205,9 @@ impl Native {
                     keyed_tags,
                     min_size: _,
                     measure_hook: _,
+                    shape: _,
+                    animator,
+                    layout_hook: _,
                     measure_ask: _,
                     backdrop,
                     backdrop_picture: _,
@@ -217,6 +220,7 @@ impl Native {
                     on_insets,
                 } = &**view;
                 maybe(observer);
+                maybe(animator);
                 maybe(on_insets);
                 maybe(tag);
                 maybe(backdrop);

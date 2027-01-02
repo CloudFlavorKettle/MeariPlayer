@@ -166,6 +166,25 @@ public final class Host {
     /** XML 속성이 가리키는 리소스의 번호. 리소스를 가리키지 않으면 0. */
     public static native int attrResource(android.util.AttributeSet attributes, String name);
 
+    /** 속성 묶음에 적힌 자리 값: 너비, 높이, 여백 넷(왼·위·오른·아래), 정렬, 몫(실수의 비트). */
+    public static native int[] layoutAttrs(android.util.AttributeSet attributes);
+
+    /** 앱의 이름 (매니페스트의 label. 없으면 꾸러미 이름). */
+    public static native String appLabel();
+
+    /** 그 창을 가진 화면의 "화면을 담는 틀". 없으면 만든다. */
+    public static native android.view.View contentFrame(android.view.Window window);
+
+    /** 창의 내용을 이 뷰로 바꾼다 (그 창을 가진 화면의 것). */
+    public static native void setWindowContent(android.view.Window window,
+            android.view.View view);
+
+    /** 앱 안의 XML 파일을 펴 준다: 조각마다 (이름, 이름 공간, 속성 묶음 또는 null). */
+    public static native Object[] xmlNodes(int resource);
+
+    /** 속성 묶음의 index째 속성의 이름 공간 (없으면 빈 글). */
+    public static native String attrNamespace(android.util.AttributeSet attributes, int index);
+
     /** 뷰에 부모에게 바라는 크기가 정해져 있는가 (XML이나 코드로). */
     public static native boolean hasLayout(android.view.View view);
 
@@ -266,11 +285,72 @@ public final class Host {
         if ("power".equals(name)) {
             return new android.os.PowerManager();
         }
+        if ("activity".equals(name)) {
+            return new android.app.ActivityManager(context);
+        }
+        if ("keyguard".equals(name)) {
+            return new android.app.KeyguardManager();
+        }
         return null;
     }
 
     public static android.content.res.ColorStateList colors(int color) {
         return android.content.res.ColorStateList.valueOf(color);
+    }
+
+    /**
+     * XML로 적은 상태별 색(res/color의 selector)을 읽는다. 항목마다 색 하나와 조건들(눌림, 켜짐
+     * 등)이 있다. 색에 적힌 테마 값은 context의 테마에서 찾는다 (context가 없으면 0이 된다).
+     */
+    public static android.content.res.ColorStateList colorStates(
+            android.content.Context context, int id) {
+        final int attrColor = 0x010101a5;
+        final int attrAlpha = 0x0101031f;
+        XmlBlock parser = XmlBlock.open(id);
+        java.util.ArrayList<int[]> states = new java.util.ArrayList<int[]>();
+        java.util.ArrayList<Integer> colors = new java.util.ArrayList<Integer>();
+        int type;
+        while ((type = parser.next()) != XmlBlock.END_DOCUMENT) {
+            if (type != XmlBlock.START_TAG || !"item".equals(parser.getName())) {
+                continue;
+            }
+            int count = parser.getAttributeCount();
+            int[] spec = new int[count < 0 ? 0 : count];
+            int used = 0;
+            for (int i = 0; i < count; i++) {
+                int name = parser.getAttributeNameResource(i);
+                // 안드로이드의 상태 속성만 조건이다 (앱이 만든 속성은 조건이 아니다).
+                if (name == attrColor || name == attrAlpha || (name >>> 24) != 0x01) {
+                    continue;
+                }
+                spec[used++] = parser.getAttributeBooleanValue(i, false) ? name : -name;
+            }
+            int color = 0;
+            float alpha = 1.0f;
+            if (context != null) {
+                android.content.res.TypedArray values =
+                        context.obtainStyledAttributes(parser, new int[] {attrColor, attrAlpha});
+                color = values.getColor(0, 0);
+                alpha = values.getFloat(1, 1.0f);
+                values.recycle();
+            } else {
+                color = parser.getAttributeIntValue(
+                        "http://schemas.android.com/apk/res/android", "color", 0);
+            }
+            if (alpha < 1.0f) {
+                int opacity = Math.round((color >>> 24) * Math.max(0.0f, alpha));
+                color = (color & 0x00ffffff) | (opacity << 24);
+            }
+            states.add(java.util.Arrays.copyOf(spec, used));
+            colors.add(Integer.valueOf(color));
+        }
+        int[][] specs = new int[states.size()][];
+        int[] list = new int[colors.size()];
+        for (int i = 0; i < list.length; i++) {
+            specs[i] = states.get(i);
+            list[i] = colors.get(i).intValue();
+        }
+        return new android.content.res.ColorStateList(specs, list);
     }
 
     // ---- 소리 (런타임의 믹서) ----

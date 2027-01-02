@@ -171,6 +171,107 @@ public abstract class Drawable {
         return this;
     }
 
+    /**
+     * 그릴 것을 다시 찍어 낼 틀. 메아리의 그릴 것들은 틀을 두지 않는다 (getConstantState는
+     * null). 앱이 가져온 그릴 것(AppCompat의 것 등)이 물려받아 쓴다.
+     */
+    public abstract static class ConstantState {
+        public abstract Drawable newDrawable();
+
+        public Drawable newDrawable(android.content.res.Resources res) {
+            return newDrawable();
+        }
+
+        public Drawable newDrawable(android.content.res.Resources res,
+                android.content.res.Resources.Theme theme) {
+            return newDrawable(res);
+        }
+
+        public abstract int getChangingConfigurations();
+
+        public boolean canApplyTheme() {
+            return false;
+        }
+    }
+
+    public ConstantState getConstantState() {
+        return null;
+    }
+
+    private int changingConfigurations;
+
+    public void setChangingConfigurations(int configs) {
+        changingConfigurations = configs;
+    }
+
+    public int getChangingConfigurations() {
+        return changingConfigurations;
+    }
+
+    public void setAutoMirrored(boolean mirrored) {
+    }
+
+    public boolean isAutoMirrored() {
+        return false;
+    }
+
+    /** 테마의 값을 입히기: 메아리의 그릴 것들은 테마를 보지 않는다. */
+    public void applyTheme(android.content.res.Resources.Theme t) {
+    }
+
+    public boolean canApplyTheme() {
+        return false;
+    }
+
+    public void jumpToCurrentState() {
+    }
+
+    public void setHotspot(float x, float y) {
+    }
+
+    public void setHotspotBounds(int left, int top, int right, int bottom) {
+    }
+
+    public ColorFilter getColorFilter() {
+        return null;
+    }
+
+    public Rect getDirtyBounds() {
+        return getBounds();
+    }
+
+    public int getLayoutDirection() {
+        return 0;
+    }
+
+    public boolean setLayoutDirection(int layoutDirection) {
+        return false;
+    }
+
+    public void scheduleSelf(Runnable what, long when) {
+        if (callback != null) {
+            callback.scheduleDrawable(this, what, when);
+        }
+    }
+
+    public void unscheduleSelf(Runnable what) {
+        if (callback != null) {
+            callback.unscheduleDrawable(this, what);
+        }
+    }
+
+    /** XML에서 자기 값을 읽기. 앱이 가져온 그릴 것(AppCompat의 것 등)이 재정의한다. */
+    public void inflate(android.content.res.Resources r, org.xmlpull.v1.XmlPullParser parser,
+            android.util.AttributeSet attrs)
+            throws org.xmlpull.v1.XmlPullParserException, java.io.IOException {
+    }
+
+    public void inflate(android.content.res.Resources r, org.xmlpull.v1.XmlPullParser parser,
+            android.util.AttributeSet attrs, android.content.res.Resources.Theme theme)
+            throws org.xmlpull.v1.XmlPullParserException, java.io.IOException {
+        inflate(r, parser, attrs);
+    }
+
     public Drawable getCurrent() {
         return this;
     }

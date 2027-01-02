@@ -210,6 +210,9 @@ public class WebSettings {
     public void setAppCacheEnabled(boolean flag) {
     }
 
+    public void setAppCacheMaxSize(long appCacheMaxSize) {
+    }
+
     public void setAppCachePath(String path) {
     }
 

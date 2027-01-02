@@ -72,6 +72,13 @@ public class Window {
 
     private int flags;
     private Callback callback;
+    /** 이 창을 가진 화면(Activity). 런타임이 읽는다 (이름을 바꾸지 말 것). */
+    private Object owner;
+
+    /** 런타임이 창을 만들 때 부른다. */
+    public void own(Object owner) {
+        this.owner = owner;
+    }
 
     public void setCallback(Callback callback) {
         this.callback = callback;
@@ -86,13 +93,37 @@ public class Window {
     }
 
     public android.content.Context getContext() {
+        if (owner instanceof android.content.Context) {
+            return (android.content.Context) owner;
+        }
         return callback instanceof android.content.Context
                 ? (android.content.Context) callback : null;
     }
 
     public View findViewById(int id) {
         View decor = getDecorView();
-        return decor == null ? null : decor.findViewById(id);
+        View found = decor == null ? null : decor.findViewById(id);
+        // 화면을 담는 틀은 폰에서처럼 언제나 있다 (없으면 이때 만든다).
+        if (found == null && id == ID_ANDROID_CONTENT) {
+            return Host.contentFrame(this);
+        }
+        return found;
+    }
+
+    /**
+     * 창의 내용을 이 뷰로 바꾼다. 화면(Activity)의 setContentView를 거치지 않는다: 앱이 가져온
+     * 부품(AppCompat)이 화면의 setContentView를 가로챈 뒤 자기 틀을 이리로 넣기 때문이다.
+     */
+    public void setContentView(View view) {
+        Host.setWindowContent(this, view);
+    }
+
+    public void setContentView(View view, ViewGroup.LayoutParams params) {
+        Host.setWindowContent(this, view);
+    }
+
+    public void setContentView(int layoutResID) {
+        setContentView(getLayoutInflater().inflate(layoutResID, null));
     }
 
     public LayoutInflater getLayoutInflater() {
@@ -118,7 +149,9 @@ public class Window {
 
     /** 창의 맨 바깥 뷰. 메아리에서는 화면의 내용 뷰(없으면 빈 뷰)다. */
     public View getDecorView() {
-        return Host.decorView();
+        View decor = Host.decorView();
+        // 아직 화면을 정하지 않았으면 화면을 담는 틀이 맨 바깥 뷰다.
+        return decor != null ? decor : Host.contentFrame(this);
     }
 
     public View peekDecorView() {

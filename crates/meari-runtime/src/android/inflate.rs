@@ -462,9 +462,7 @@ fn inflate_preference(
 
 /// 속성 묶음에서 이름이 `name`인 속성의 값. 리소스를 가리키면 따라간다.
 fn attribute_value(runtime: &Runtime, attributes: ObjRef, name: &str) -> Option<ResValue> {
-    let Native::Attributes(attributes) = &runtime.object(attributes).native else {
-        return None;
-    };
+    let attributes = super::xml::attribute_list(runtime, attributes)?;
     let attribute = attributes.iter().find(|attribute| attribute.name == name)?;
     match &attribute.value {
         // 묶음(배열)은 따라가지 않고 그대로 꺼낸다.
@@ -581,6 +579,23 @@ fn inflate_element(
             object
         }
     };
+
+    // 앱의 묶음이 자식에게 줄 자리 값(LayoutParams)을 스스로 만들면, 그것을 쓴다.
+    if let Some(parent) = parent {
+        const GENERATE: &str =
+            "generateLayoutParams(Landroid/util/AttributeSet;)Landroid/view/ViewGroup$LayoutParams;";
+        let base = runtime.find_class(super::VIEW_GROUP)?;
+        let class = runtime.class_of(parent);
+        if runtime.is_subclass(class, base)
+            && runtime.find_virtual(class, GENERATE) != runtime.find_method(base, GENERATE)
+        {
+            if let Some(Value::Ref(Some(params))) =
+                runtime.call_virtual(parent, GENERATE, &[attributes.into()])?
+            {
+                view_mut(runtime, object)?.layout_object = Some(params);
+            }
+        }
+    }
 
     for child in &element.children {
         // <requestFocus/>: 이 뷰가 키 입력을 받게 한다.
@@ -723,11 +738,11 @@ pub(crate) fn apply_attributes(
     object: ObjRef,
     attributes: ObjRef,
 ) -> Result<()> {
-    let Native::Attributes(attributes) = &runtime.object(attributes).native else {
+    let Some(attributes) = super::xml::attribute_list(runtime, attributes) else {
         // 앱이 직접 만든 AttributeSet에는 우리가 아는 속성이 없다.
         return Ok(());
     };
-    let attributes: Rc<Vec<Attribute>> = attributes.clone();
+    let attributes: Rc<Vec<Attribute>> = attributes;
     let mut layout = LayoutParams::new(Dim::Wrap, Dim::Wrap);
     let mut has_layout = false;
     // 스타일에 적힌 속성이 먼저이고, 요소에 직접 적힌 속성이 그것을 덮는다.
@@ -826,6 +841,43 @@ pub(crate) fn apply_attributes(
         view_mut(runtime, object)?.layout = Some(layout);
     }
     Ok(())
+}
+
+/// 속성 묶음에 적힌 자리 값(`layout_width`, 여백 등)만 읽는다. 앱이 만든 `LayoutParams`의
+/// `(Context, AttributeSet)` 생성자가 쓴다.
+pub(crate) fn layout_from_attributes(runtime: &Runtime, attributes: ObjRef) -> LayoutParams {
+    let mut layout = LayoutParams::new(Dim::Wrap, Dim::Wrap);
+    let Some(attributes) = super::xml::attribute_list(runtime, attributes) else {
+        return layout;
+    };
+    let mut items = Vec::new();
+    let style = attributes
+        .iter()
+        .find(|attribute| attribute.name == "style" && attribute.namespace.is_none());
+    if let Some(XmlValue::Reference(style)) = style.map(|attribute| &attribute.value) {
+        style_items(runtime, *style, 0, &mut items);
+    }
+    for attribute in attributes.iter() {
+        items.push(Item {
+            name: attribute.name.clone(),
+            resource_id: attribute.resource_id,
+            reference: None,
+            text: None,
+            value: value_of(runtime, &attribute.value),
+        });
+    }
+    for item in &items {
+        let id = NAMES
+            .iter()
+            .find(|(name, _)| *name == item.name)
+            .map(|(_, id)| *id)
+            .or(item.resource_id.filter(|id| *id != 0))
+            .map(left_to_right);
+        if let (Some(id), Some(value)) = (id, &item.value) {
+            apply_layout(&mut layout, id, value);
+        }
+    }
+    layout
 }
 
 /// `layout_` 속성. 알아들었으면 `Some`.
@@ -986,9 +1038,10 @@ fn apply_view(data: &mut super::ViewData, id: u32, value: &ResValue) -> Option<(
                     GroupKind::Linear { vertical } | GroupKind::Grid { vertical, .. } => {
                         *vertical = int(value)? == 1
                     }
-                    GroupKind::Frame | GroupKind::Relative | GroupKind::Scroll { .. } => {
-                        return None
-                    }
+                    GroupKind::Frame
+                    | GroupKind::Relative
+                    | GroupKind::Scroll { .. }
+                    | GroupKind::Custom => return None,
                 },
                 ATTR_COLUMN_COUNT | ATTR_ROW_COUNT => match kind {
                     GroupKind::Grid { columns, rows, .. } => {

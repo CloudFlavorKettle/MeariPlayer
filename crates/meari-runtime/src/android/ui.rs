@@ -188,6 +188,7 @@ pub fn render(
     height: i32,
 ) -> Result<()> {
     let window = Rect::new(0, 0, width, height);
+    adopt_measurer(runtime, canvas);
     canvas.fill_rect(window, palette(runtime).window);
     layout(runtime, root, canvas, window)?;
     // 화면이 자리를 잡은 뒤에야 앱에 "창이 초점을 얻었다"고 알린다 (폰에서도 그렇다: 앱이
@@ -227,6 +228,137 @@ fn notify_observers(runtime: &mut Runtime, root: ObjRef) -> Result<bool> {
         told |= matches!(result, Some(Value::Int(flag)) if flag != 0);
     }
     Ok(told)
+}
+
+/// 창이 글자를 재는 잣대를 런타임에 적어 둔다 (처음 한 번). 앱이 그리는 때가 아닌 자리에서
+/// 뷰의 크기를 물으면(`View.measure`) 이것으로 잰다.
+pub(crate) fn adopt_measurer(runtime: &mut Runtime, canvas: &dyn Canvas) {
+    if runtime.text_measure.is_none() {
+        runtime.text_measure = canvas.measurer();
+    }
+}
+
+/// 그리지 않고 재기만 하는 캔버스.
+struct MeasureOnly(std::rc::Rc<dyn crate::canvas::TextMeasure>);
+
+impl MeasureOnly {
+    fn new(runtime: &Runtime) -> MeasureOnly {
+        MeasureOnly(
+            runtime
+                .text_measure
+                .clone()
+                .unwrap_or_else(|| std::rc::Rc::new(crate::canvas::RoughMeasure)),
+        )
+    }
+}
+
+impl Canvas for MeasureOnly {
+    fn text_size(&mut self, text: &str, font_px: i32) -> Size {
+        self.0.text_size(text, font_px)
+    }
+    fn fill_rect(&mut self, _: Rect, _: crate::canvas::Color) {}
+    fn blend_rect(&mut self, _: Rect, _: crate::canvas::Color, _: u8) {}
+    fn draw_image(&mut self, _: i32, _: i32, _: &crate::pixmap::Pixmap) {}
+    fn clip(&mut self, _: Option<Rect>) {}
+    fn draw_text(&mut self, _: &str, _: i32, _: i32, _: i32, _: crate::canvas::Color) {}
+}
+
+/// `View.measure(w, h)`: 앱이 자식의 크기를 직접 잰다. 조건은 자바의 `MeasureSpec` 숫자다.
+pub(crate) fn measure_now(runtime: &mut Runtime, object: ObjRef, w: i32, h: i32) -> Result<()> {
+    let mut canvas = MeasureOnly::new(runtime);
+    measure(
+        runtime,
+        &mut canvas,
+        object,
+        decode_spec(w),
+        decode_spec(h),
+        0,
+    )?;
+    Ok(())
+}
+
+/// 뷰 자체의 `onMeasure(w, h)` (앱이 `super.onMeasure`로 부른다): 그 자리에서 보통처럼 잰다.
+pub(crate) fn measure_super(runtime: &mut Runtime, object: ObjRef, w: i32, h: i32) -> Result<()> {
+    let mut canvas = MeasureOnly::new(runtime);
+    measure_plain(
+        runtime,
+        &mut canvas,
+        object,
+        decode_spec(w),
+        decode_spec(h),
+        0,
+    )?;
+    view_mut(runtime, object)?.measure_ask = Some(super::MeasureAsk::Done);
+    Ok(())
+}
+
+/// `View.layout(l, t, r, b)`: 앱이 자식의 자리를 직접 정한다. 좌표는 부모의 왼쪽 위에서 잰다.
+pub(crate) fn place_at(runtime: &mut Runtime, object: ObjRef, edges: [i32; 4]) -> Result<()> {
+    let origin = match view(runtime, object)?.parent {
+        super::Parent::View(parent) => {
+            let frame = view(runtime, parent)?.frame;
+            (frame.x, frame.y)
+        }
+        _ => (0, 0),
+    };
+    let [left, top, right, bottom] = edges;
+    let frame = Rect::new(
+        origin.0.saturating_add(left),
+        origin.1.saturating_add(top),
+        right.saturating_sub(left).clamp(0, UNBOUNDED),
+        bottom.saturating_sub(top).clamp(0, UNBOUNDED),
+    );
+    place(runtime, object, frame, 0)
+}
+
+/// 자바의 `ViewGroup.getChildMeasureSpec`: 부모의 조건과 자식이 바라는 크기(-1 부모만큼,
+/// -2 내용만큼, 0 이상은 그 크기)로 자식의 조건을 만든다.
+pub(crate) fn child_spec(spec: i32, padding: i32, wanted: i32) -> i32 {
+    let mode = (spec as u32) >> 30;
+    let size = ((spec & 0x3fff_ffff).saturating_sub(padding)).max(0);
+    const EXACTLY: i32 = 1 << 30;
+    const AT_MOST: i32 = 2 << 30;
+    if wanted >= 0 {
+        return EXACTLY | wanted.min(0x3fff_ffff);
+    }
+    match (mode, wanted) {
+        (1, -1) => EXACTLY | size,
+        (1, _) | (2, _) => AT_MOST | size,
+        // 정하지 않은 조건에서는 자식도 바라는 만큼이다.
+        _ => 0,
+    }
+}
+
+/// 자바의 `ViewGroup.measureChild`·`measureChildWithMargins`: 자식이 바라는 크기와 부모의
+/// 조건으로 자식을 잰다. `used`는 이미 쓴 자리(가로, 세로)이고, `margins`이면 자식의 바깥
+/// 여백도 뺀다.
+pub(crate) fn measure_child(
+    runtime: &mut Runtime,
+    parent: ObjRef,
+    child: ObjRef,
+    specs: (i32, i32),
+    used: (i32, i32),
+    margins: bool,
+) -> Result<()> {
+    let padding = padding_of(view(runtime, parent)?);
+    let layout = layout_of(runtime, child, GroupKind::Custom)?;
+    let margin = if margins { layout.margin } else { [0; 4] };
+    let wanted = |dim: Dim| match dim {
+        Dim::Match => -1,
+        Dim::Wrap => -2,
+        Dim::Exact(size) => size,
+    };
+    let w = child_spec(
+        specs.0,
+        padding[0] + padding[2] + margin[0] + margin[2] + used.0,
+        wanted(layout.width),
+    );
+    let h = child_spec(
+        specs.1,
+        padding[1] + padding[3] + margin[1] + margin[3] + used.1,
+        wanted(layout.height),
+    );
+    measure_now(runtime, child, w, h)
 }
 
 /// 뿌리 뷰부터 크기를 재고 자리를 정한다.
@@ -542,23 +674,31 @@ fn measure(
         Value::Int(encode_spec(height)),
     ];
     runtime.call_virtual(object, "onMeasure(II)V", &specs)?;
-    match view_mut(runtime, object)?.measure_ask.take() {
-        Some(super::MeasureAsk::Super(w, h)) => measure_plain(
-            runtime,
-            canvas,
-            object,
-            decode_spec(w),
-            decode_spec(h),
-            depth,
-        ),
-        Some(super::MeasureAsk::Set(w, h)) => {
-            // 자식들도 그 크기 안에서 자리를 잡게 한 번 잰 뒤, 앱이 정한 크기를 적는다.
+    let data = view_mut(runtime, object)?;
+    let custom = matches!(
+        data.widget,
+        Widget::Group {
+            kind: GroupKind::Custom,
+            ..
+        }
+    );
+    match data.measure_ask.take() {
+        Some(super::MeasureAsk::Done) => Ok(data.measured),
+        Some(super::MeasureAsk::Set {
+            width: w,
+            height: h,
+            children,
+        }) => {
             let size = Size {
                 width: w.clamp(0, UNBOUNDED),
                 height: h.clamp(0, UNBOUNDED),
             };
-            let (w, h) = (Spec::Exactly(size.width), Spec::Exactly(size.height));
-            measure_plain(runtime, canvas, object, w, h, depth)?;
+            // 앱이 자식들을 재지 않았으면(`super.onMeasure`도 부르지 않았으면), 자식들도 그 크기
+            // 안에서 자리를 잡게 한 번 잰다. 앱이 직접 놓는 묶음은 앱이 잰 그대로 둔다.
+            if !children && !custom {
+                let (w, h) = (Spec::Exactly(size.width), Spec::Exactly(size.height));
+                measure_plain(runtime, canvas, object, w, h, depth)?;
+            }
             view_mut(runtime, object)?.measured = size;
             Ok(size)
         }
@@ -646,6 +786,20 @@ fn measure_plain(
                 height: height.resolve(content_height),
             }
         }
+        // 앱이 직접 놓는 묶음: 자식은 앱이 잰다. 스스로는 맨 뷰처럼 주어진 자리를 차지한다.
+        Widget::Group {
+            kind: GroupKind::Custom,
+            ..
+        } => {
+            let fill = |spec: Spec, least: i32| match spec {
+                Spec::AtMost(limit) if limit < UNBOUNDED => limit.max(0),
+                _ => spec.resolve(least),
+            };
+            Size {
+                width: fill(width, pad_w.max(data.min_size.0)),
+                height: fill(height, pad_h.max(data.min_size.1)),
+            }
+        }
         Widget::Group { kind, children, .. } => {
             let (kind, children) = (*kind, children.clone());
             let children = present(runtime, &children)?;
@@ -696,6 +850,11 @@ fn measure_plain(
                     inner_h,
                     depth,
                 )?,
+                // 위에서 따로 다뤘다.
+                GroupKind::Custom => Size {
+                    width: 0,
+                    height: 0,
+                },
             };
             let min_size = view(runtime, object)?.min_size;
             let size = Size {
@@ -1046,7 +1205,7 @@ fn measure_frame(
 }
 
 /// 높이에 끝이 없다는 뜻으로 쓰는 큰 값.
-const UNBOUNDED: i32 = 1 << 24;
+pub(crate) const UNBOUNDED: i32 = 1 << 24;
 
 /// 밀어 보는 뷰의 자식들을 잰다. 미는 방향으로는 자식이 "부모만큼"을 바라도 내용만큼만
 /// 커진다 (부모의 크기에 끝이 없으므로).
@@ -1573,6 +1732,33 @@ fn place(runtime: &mut Runtime, object: ObjRef, frame: Rect, depth: usize) -> Re
     }
     let data = view_mut(runtime, object)?;
     data.frame = frame;
+    if !data.layout_hook {
+        return place_children(runtime, object, depth);
+    }
+    // 앱이 `onLayout`을 재정의했다: 자식들의 자리는 앱이 정한다 (`super.onLayout`을 부르면
+    // 보통의 배치가 [`place_children`]으로 온다). 좌표는 폰에서처럼 부모의 왼쪽 위에서 잰다.
+    let origin = match data.parent {
+        super::Parent::View(parent) => {
+            let outer = view(runtime, parent)?.frame;
+            (frame.x - outer.x, frame.y - outer.y)
+        }
+        _ => (frame.x, frame.y),
+    };
+    let edges = [
+        Value::Int(1),
+        Value::Int(origin.0),
+        Value::Int(origin.1),
+        Value::Int(origin.0 + frame.width),
+        Value::Int(origin.1 + frame.height),
+    ];
+    runtime.call_virtual(object, "onLayout(ZIIII)V", &edges)?;
+    Ok(())
+}
+
+/// 자식들을 이 뷰의 자리 안에 놓는다 (뷰 자체의 `onLayout`).
+pub(crate) fn place_children(runtime: &mut Runtime, object: ObjRef, depth: usize) -> Result<()> {
+    let data = view(runtime, object)?;
+    let frame = data.frame;
     let padding = padding_of(data);
     let Widget::Group {
         kind,
@@ -1598,6 +1784,8 @@ fn place(runtime: &mut Runtime, object: ObjRef, frame: Rect, depth: usize) -> Re
     );
 
     match kind {
+        // 앱이 `child.layout()`으로 놓는다.
+        GroupKind::Custom => {}
         GroupKind::Relative | GroupKind::Grid { .. } => {
             for child in children {
                 let data = view(runtime, child)?;
@@ -1727,6 +1915,10 @@ fn draw(
         return Err(too_deep());
     }
     let data = view(runtime, object)?;
+    // 다 비치는 뷰는 보이지 않는다 (앱이 서서히 나타나게 하려고 0으로 둔 것).
+    if data.shape[0] <= 0.0 {
+        return Ok(());
+    }
     if data.visibility != Visibility::Visible {
         return Ok(());
     }
@@ -2154,5 +2346,22 @@ mod tests {
         // 뒤에 붙인 꾸밈이 앞의 것을 덮는다.
         assert_eq!((pieces[1].strike, pieces[1].color), (true, Color(0x0000FF)));
         assert_eq!(pieces[1].font, 12, "첫 줄에만 붙은 크기는 따라오지 않는다");
+    }
+
+    #[test]
+    fn a_child_is_asked_within_what_the_parent_has() {
+        const EXACTLY: i32 = 1 << 30;
+        const AT_MOST: i32 = 2 << 30;
+        // 부모의 크기가 정해져 있을 때: 부모만큼 → 꼭 그만큼, 내용만큼 → 그 안에서.
+        assert_eq!(child_spec(EXACTLY | 300, 20, -1), EXACTLY | 280);
+        assert_eq!(child_spec(EXACTLY | 300, 20, -2), AT_MOST | 280);
+        // 부모가 "그 안에서"일 때는 부모만큼도 그 안에서다.
+        assert_eq!(child_spec(AT_MOST | 300, 0, -1), AT_MOST | 300);
+        // 크기를 적은 자식은 언제나 그 크기다.
+        assert_eq!(child_spec(AT_MOST | 300, 0, 48), EXACTLY | 48);
+        assert_eq!(child_spec(0, 0, 48), EXACTLY | 48);
+        // 조건이 없으면 자식도 조건이 없다. 여백이 자리보다 커도 음수가 되지 않는다.
+        assert_eq!(child_spec(0, 10, -2), 0);
+        assert_eq!(child_spec(EXACTLY | 10, 50, -1), EXACTLY);
     }
 }

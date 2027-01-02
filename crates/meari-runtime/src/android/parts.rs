@@ -124,6 +124,30 @@ fn attribute_pixels(runtime: &Runtime, element: &Element, name: &str, id: u32) -
 ///
 /// 밀도별로 여러 장이 있으면 기준 밀도(160) 이상에서 가장 가까운 것을 고른다: 큰 그림을
 /// 줄이는 편이 작은 그림을 늘이는 것보다 낫다. 밀도와 무관한 것(anydpi: 벡터 XML)은 맨 뒤다.
+/// XML로 적은 상태별 색(`res/color`의 `<selector>`)을 읽어 `ColorStateList`를 만든다. 그런
+/// 리소스가 아니면 "색이 아니다"라는 자바 예외다.
+pub(crate) fn color_states(runtime: &mut Runtime, id: i32) -> Result<Option<Value>> {
+    let is_xml = resource_file(runtime, id as u32).is_some_and(|(path, _)| path.ends_with(".xml"));
+    if !is_xml {
+        return Err(super::wrong_resource(runtime, id, "색"));
+    }
+    // 색에 적힌 테마 값(`?attr/…`)은 맨 위 화면의 테마에서 찾는다.
+    let context = super::screens::top(runtime);
+    host(
+        runtime,
+        "colorStates(Landroid/content/Context;I)Landroid/content/res/ColorStateList;",
+        &[Value::Ref(context), Value::Int(id)],
+    )
+}
+
+/// 상태별 색 리소스의 평소 색 (`getColor`가 그런 리소스를 받았을 때).
+pub(crate) fn default_color(runtime: &mut Runtime, id: i32) -> Result<Option<Value>> {
+    match color_states(runtime, id)? {
+        Some(Value::Ref(Some(list))) => runtime.call_virtual(list, "getDefaultColor()I", &[]),
+        _ => Ok(Some(Value::Int(0))),
+    }
+}
+
 pub(crate) fn resource_file(runtime: &Runtime, id: u32) -> Option<(String, u16)> {
     let resources = runtime.resources();
     let mut id = id;
@@ -455,10 +479,7 @@ pub(crate) fn styled_attributes(
 ) -> Result<Option<Value>> {
     let wanted = ids_of(runtime, wanted);
     let from_xml: Option<Rc<Vec<Attribute>>> = match attributes {
-        Some(attributes) => match &runtime.object(attributes).native {
-            Native::Attributes(list) => Some(list.clone()),
-            _ => None,
-        },
+        Some(attributes) => super::xml::attribute_list(runtime, attributes),
         None => None,
     };
     let raw = |value: &XmlValue| match value {
@@ -1304,7 +1325,7 @@ pub(crate) fn resources_methods(class: NativeClass) -> NativeClass {
                         "colors(I)Landroid/content/res/ColorStateList;",
                         &[Value::Int(color as i32)],
                     ),
-                    _ => Err(super::wrong_resource(runtime, id, "색")),
+                    _ => color_states(runtime, id),
                 }
             },
         )
@@ -1430,7 +1451,7 @@ pub(crate) fn context_methods(class: NativeClass) -> NativeClass {
             let id = int(args, 1);
             match super::resource(runtime, id)? {
                 ResValue::Color(color) => Ok(Some(Value::Int(color as i32))),
-                _ => Err(super::wrong_resource(runtime, id, "색")),
+                _ => default_color(runtime, id),
             }
         })
         .method(
@@ -1527,6 +1548,37 @@ pub(crate) fn context_methods(class: NativeClass) -> NativeClass {
         .method("checkPermission", "(Ljava/lang/String;II)I", |_, _| {
             Ok(Some(Value::Int(0)))
         })
+        .method("isRestricted", "()Z", |_, _| Ok(Some(Value::Int(0))))
+        // 설정이 바뀔 때 알려 달라는 것: 메아리에서는 바뀌지 않는다.
+        .method(
+            "registerComponentCallbacks",
+            "(Landroid/content/ComponentCallbacks;)V",
+            |_, _| Ok(None),
+        )
+        .method(
+            "unregisterComponentCallbacks",
+            "(Landroid/content/ComponentCallbacks;)V",
+            |_, _| Ok(None),
+        )
+        .method(
+            "getColorStateList",
+            "(I)Landroid/content/res/ColorStateList;",
+            |runtime, args| {
+                let resources = runtime.call_virtual(
+                    super::this(args),
+                    "getResources()Landroid/content/res/Resources;",
+                    &[],
+                )?;
+                match resources {
+                    Some(Value::Ref(Some(resources))) => runtime.call_virtual(
+                        resources,
+                        "getColorStateList(I)Landroid/content/res/ColorStateList;",
+                        &[args[1]],
+                    ),
+                    _ => Ok(Some(Value::NULL)),
+                }
+            },
+        )
         .method(
             "getApplicationInfo",
             "()Landroid/content/pm/ApplicationInfo;",
@@ -1824,6 +1876,34 @@ pub(crate) fn activity_methods(class: NativeClass) -> NativeClass {
         // 창 제목은 앱 이름으로 정해져 있다. 화면마다 바꾸는 것은 받아 주기만 한다.
         .method("setTitle", "(Ljava/lang/CharSequence;)V", |_, _| Ok(None))
         .method("setTitle", "(I)V", |_, _| Ok(None))
+        .method("setTitleColor", "(I)V", |_, _| Ok(None))
+        .method("getTitle", "()Ljava/lang/CharSequence;", |runtime, args| {
+            // 화면의 제목은 앱의 이름이다.
+            let info = runtime.call_virtual(
+                super::this(args),
+                "getApplicationInfo()Landroid/content/pm/ApplicationInfo;",
+                &[],
+            )?;
+            let label = match info {
+                Some(Value::Ref(Some(info))) => {
+                    let manager = runtime.call_virtual(
+                        super::this(args),
+                        "getPackageManager()Landroid/content/pm/PackageManager;",
+                        &[],
+                    )?;
+                    runtime.call_virtual(
+                        info,
+                        "loadLabel(Landroid/content/pm/PackageManager;)Ljava/lang/CharSequence;",
+                        &[manager.unwrap_or(Value::NULL)],
+                    )?
+                }
+                _ => None,
+            };
+            match label {
+                Some(Value::Ref(Some(label))) => Ok(Some(label.into())),
+                _ => Ok(Some(runtime.new_string("")?.into())),
+            }
+        })
         // 화면 방향: 창은 돌아가지 않는다.
         .method("setRequestedOrientation", "(I)V", |_, _| Ok(None))
         .method("getRequestedOrientation", "()I", |_, _| {
@@ -1931,6 +2011,13 @@ pub(crate) fn register_app_info(runtime: &mut Runtime) {
     runtime.register_intrinsic(HOST, "packageName", "()Ljava/lang/String;", |runtime, _| {
         let package = runtime.package().unwrap_or_default().to_string();
         Ok(Some(runtime.new_string(&package)?.into()))
+    });
+    runtime.register_intrinsic(HOST, "appLabel", "()Ljava/lang/String;", |runtime, _| {
+        let label = match runtime.app_label.as_str() {
+            "" => runtime.package().unwrap_or_default().to_string(),
+            label => label.to_string(),
+        };
+        Ok(Some(runtime.new_string(&label)?.into()))
     });
     runtime.register_intrinsic(HOST, "versionName", "()Ljava/lang/String;", |runtime, _| {
         let name = runtime.app_version.1.clone();
@@ -2100,16 +2187,14 @@ pub(crate) fn register_host(runtime: &mut Runtime) {
             else {
                 return Ok(Some(Value::Int(0)));
             };
-            let id = match &runtime.object(attributes).native {
-                Native::Attributes(list) => list
-                    .iter()
+            let id = super::xml::attribute_list(runtime, attributes).and_then(|list| {
+                list.iter()
                     .find(|attribute| attribute.name == name)
                     .and_then(|attribute| match attribute.value {
                         XmlValue::Reference(id) => Some(id),
                         _ => None,
-                    }),
-                _ => None,
-            };
+                    })
+            });
             Ok(Some(Value::Int(id.unwrap_or(0) as i32)))
         },
     );
