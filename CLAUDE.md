@@ -590,7 +590,7 @@ ARM 번역, .so 로딩, OpenGL ES, 구글 플레이 서비스, 게임 호환, �
     가리키기만 하고 실행되지 않는 것도 세므로 (없는 클래스가 174개인 앱도 켜졌다) 실제로는 더
     적게 채워도 켜진다.
   - 없는 것의 갈래: 미디어(`android.media` 61가지), 보안·암호(`java.security`·`javax.crypto`·
-    `javax.net.ssl` 합쳐 220가지쯤), 인터넷(`java.net` 39), 뷰·위젯 60쯤, 인쇄, 전환 효과 등.
+    `javax.net.ssl` 합쳐 170가지쯤), 인터넷(`java.net` 39), 뷰·위젯 60쯤, 인쇄, 전환 효과 등.
     자주 찾는 것은 `ParcelFileDescriptor`, `PopupWindow`, `VelocityTracker`,
     `View.OnLayoutChangeListener`, `AutoCompleteTextView`, `PathMeasure`, 위치(`LocationManager`),
     도움 기능의 곁 클래스들이다.
