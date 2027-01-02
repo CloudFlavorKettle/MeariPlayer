@@ -91,6 +91,11 @@ public class KeyEvent {
     }
 
     /** 키를 누르고 있어서 되풀이된 횟수. 처음 누른 것은 0. */
+    /** 키보드가 보낸 날것의 번호. 메아리는 알려 주지 않는다. */
+    public final int getScanCode() {
+        return 0;
+    }
+
     public final int getRepeatCount() {
         return repeat;
     }

@@ -930,6 +930,25 @@ pub(crate) fn builder_class(descriptor: &'static str) -> NativeClass {
             Ok(Some(args[0]))
         })
         .method(
+            "replace",
+            &returns_self("IILjava/lang/String;"),
+            |runtime, args| {
+                let Some(string) = reference(args, 3) else {
+                    return Err(
+                        runtime.throw(crate::java::NULL_POINTER_EXCEPTION, "string == null")
+                    );
+                };
+                let text = string_units(runtime, string)?.to_vec();
+                let length = builder(runtime, this(args))?.len();
+                // 끝이 길이를 넘으면 길이까지로 본다.
+                let end = int(args, 2).min(length as i32);
+                let (start, end) =
+                    range(runtime, int(args, 1), end.max(int(args, 1).min(0)), length)?;
+                builder(runtime, this(args))?.splice(start..end, text);
+                Ok(Some(args[0]))
+            },
+        )
+        .method(
             "insert",
             &returns_self("ILjava/lang/String;"),
             |runtime, args| {

@@ -137,6 +137,8 @@ AOSP의 해당 코드가 기계어 라이브러리(ICU 등)나 런타임 안쪽�
   부품에 기대어 쓸 수 없다. 자바 배열 위에 놓인 것만 새로 썼다), `java.util.function`의
   인터페이스 24개(안드로이드 6.0 뒤에 생긴 것이라 원본이 GPL 계열이다. 공개된 API 설명의
   이름과 메서드 모양만 맞췄고 덧붙은 메서드는 없다),
+  `java.lang.reflect.Field`·`java.lang.NoSuchFieldException`(AOSP의 `Field`는 런타임 안쪽(ART)에
+  기대어 쓸 수 없다. 값을 읽고 쓰는 일은 Rust의 `reflect.rs`가 한다),
   `java.nio.charset`의 `Charset`·`StandardCharsets`·`UnsupportedCharsetException`(AOSP 것은
   ICU의 변환기에 기대어 쓸 수 없다. 이름만 담고, 글자를 바꾸는 일은 Rust의 `strings.rs`가 한다),
   `dev.meari.runtime.HostFiles`(파일 읽고 쓰기의 밑바닥), `java.lang.Thread`(AOSP 것은

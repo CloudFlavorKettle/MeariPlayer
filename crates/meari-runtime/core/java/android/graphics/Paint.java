@@ -40,6 +40,9 @@ public class Paint {
     }
 
     public void set(Paint other) {
+        xfermode = other.xfermode;
+        xferCode = other.xferCode;
+        textScaleX = other.textScaleX;
         color = other.color;
         antiAlias = other.antiAlias;
         textSize = other.textSize;
@@ -53,6 +56,59 @@ public class Paint {
     public int getColor() {
         return color;
     }
+
+    /** 섞는 방식. OVERLAY는 덧칠로 그린다. */
+    public Xfermode setXfermode(Xfermode xfermode) {
+        this.xfermode = xfermode;
+        xferCode = 0;
+        if (xfermode instanceof PorterDuffXfermode) {
+            PorterDuff.Mode mode = ((PorterDuffXfermode) xfermode).mode;
+            // 런타임이 읽는 번호: 방식의 차례 + 1 (0은 보통의 덧칠).
+            xferCode = mode.ordinal() + 1;
+            if (mode == PorterDuff.Mode.OVERLAY) {
+                dev.meari.android.Host.notice("Paint.setXfermode " + mode + " (덧칠로 그린다)");
+            }
+        }
+        return xfermode;
+    }
+
+    public Xfermode getXfermode() {
+        return xfermode;
+    }
+
+    private Xfermode xfermode;
+    private int xferCode;
+
+    /** 글자를 가로로 늘이기: 기억만 한다. */
+    public void setTextScaleX(float scaleX) {
+        textScaleX = scaleX;
+    }
+
+    public float getTextScaleX() {
+        return textScaleX;
+    }
+
+    private float textScaleX = 1.0f;
+
+    /** 밑줄·가운데 줄·굵게 흉내: 기억만 한다. */
+    public void setUnderlineText(boolean underlineText) {
+        underline = underlineText;
+    }
+
+    public boolean isUnderlineText() {
+        return underline;
+    }
+
+    public void setStrikeThruText(boolean strikeThruText) {
+        strike = strikeThruText;
+    }
+
+    public boolean isStrikeThruText() {
+        return strike;
+    }
+
+    private boolean underline;
+    private boolean strike;
 
     /** 글꼴: 메아리는 글꼴을 바꾸지 못해서 기억만 한다. */
     public Typeface setTypeface(Typeface typeface) {

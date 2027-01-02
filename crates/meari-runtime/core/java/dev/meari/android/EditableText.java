@@ -84,4 +84,56 @@ public final class EditableText implements Editable {
     public void clear() {
         replace(0, length(), "");
     }
+
+    // 입력창의 글에는 꾸밈이 붙지 않는다: 받기만 하고, 물으면 없다고 답한다.
+    @Override
+    public void clearSpans() {
+    }
+
+    @Override
+    public void setSpan(Object what, int start, int end, int flags) {
+    }
+
+    @Override
+    public void removeSpan(Object what) {
+    }
+
+    @Override
+    @SuppressWarnings("unchecked")
+    public <T> T[] getSpans(int start, int end, Class<T> type) {
+        Class<?> element = type == null ? Object.class : type;
+        return (T[]) java.lang.reflect.Array.newInstance(element, 0);
+    }
+
+    @Override
+    public int getSpanStart(Object tag) {
+        return -1;
+    }
+
+    @Override
+    public int getSpanEnd(Object tag) {
+        return -1;
+    }
+
+    @Override
+    public int getSpanFlags(Object tag) {
+        return 0;
+    }
+
+    @Override
+    public int nextSpanTransition(int start, int limit, Class type) {
+        return limit;
+    }
+
+    @Override
+    public void setFilters(android.text.InputFilter[] filters) {
+        this.filters = filters;
+    }
+
+    @Override
+    public android.text.InputFilter[] getFilters() {
+        return filters;
+    }
+
+    private android.text.InputFilter[] filters = new android.text.InputFilter[0];
 }

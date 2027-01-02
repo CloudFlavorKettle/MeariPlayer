@@ -133,6 +133,35 @@ public class Canvas {
 
     public native void drawPath(Path path, Paint paint);
 
+    /**
+     * 타원의 한 토막. `useCenter`이면 가운데까지 이어 부채꼴로, 아니면 활 모양(칠할 때는 두
+     * 끝을 곧게 이은 모양)으로 그린다.
+     */
+    public void drawArc(RectF oval, float startAngle, float sweepAngle, boolean useCenter,
+            Paint paint) {
+        drawArc(oval.left, oval.top, oval.right, oval.bottom, startAngle, sweepAngle, useCenter,
+                paint);
+    }
+
+    public void drawArc(float left, float top, float right, float bottom, float startAngle,
+            float sweepAngle, boolean useCenter, Paint paint) {
+        if (sweepAngle == 0) {
+            return;
+        }
+        Path path = new Path();
+        if (useCenter) {
+            path.moveTo((left + right) / 2, (top + bottom) / 2);
+            path.arcTo(left, top, right, bottom, startAngle, sweepAngle, false);
+            path.close();
+        } else {
+            path.arcTo(left, top, right, bottom, startAngle, sweepAngle, true);
+            if (Math.abs(sweepAngle) >= 360) {
+                path.close();
+            }
+        }
+        drawPath(path, paint);
+    }
+
     // 그림
 
     private native void nDrawBitmap(Bitmap bitmap, int srcLeft, int srcTop, int srcRight,

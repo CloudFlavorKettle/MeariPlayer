@@ -22,6 +22,11 @@ public class PackageManager {
         }
     }
 
+    /** 앱을 설치한 곳(스토어). 메아리는 그런 것이 없다. */
+    public String getInstallerPackageName(String packageName) {
+        return null;
+    }
+
     public PackageInfo getPackageInfo(String packageName, int flags)
             throws NameNotFoundException {
         if (!Host.packageName().equals(packageName)) {

@@ -342,6 +342,95 @@ pub fn render_overlays(
     Ok(())
 }
 
+/// 같은 꾸밈으로 이어지는 글 한 토막.
+struct Piece {
+    text: String,
+    font: i32,
+    color: Color,
+    background: Option<u32>,
+    underline: bool,
+    strike: bool,
+}
+
+/// 한 줄(`line`. 글 전체에서 `at`번째 글자부터)을 꾸밈이 바뀌는 자리마다 토막 낸다.
+fn styled_pieces(
+    line: &[char],
+    at: usize,
+    spans: &[super::TextSpan],
+    font: i32,
+    color: Color,
+) -> Vec<Piece> {
+    use super::SpanStyle;
+    let look = |index: usize| {
+        let mut piece = Piece {
+            text: String::new(),
+            font,
+            color,
+            background: None,
+            underline: false,
+            strike: false,
+        };
+        for span in spans.iter().filter(|s| s.start <= index && index < s.end) {
+            match span.style {
+                SpanStyle::Color(argb) => piece.color = Color(argb & 0xFF_FFFF),
+                SpanStyle::Background(argb) => piece.background = Some(argb),
+                SpanStyle::RelativeSize(times) => {
+                    piece.font = ((piece.font as f32 * times).round() as i32).clamp(1, 1000)
+                }
+                SpanStyle::AbsoluteSize(size) => piece.font = size.clamp(1, 1000),
+                SpanStyle::Underline => piece.underline = true,
+                SpanStyle::Strike => piece.strike = true,
+            }
+        }
+        piece
+    };
+    let mut pieces: Vec<Piece> = Vec::new();
+    for (offset, &letter) in line.iter().enumerate() {
+        let mut next = look(at + offset);
+        match pieces.last_mut() {
+            Some(last)
+                if last.font == next.font
+                    && last.color == next.color
+                    && last.background == next.background
+                    && last.underline == next.underline
+                    && last.strike == next.strike =>
+            {
+                last.text.push(letter)
+            }
+            _ => {
+                next.text.push(letter);
+                pieces.push(next);
+            }
+        }
+    }
+    pieces
+}
+
+/// 크기를 키우는 꾸밈이 있으면 줄 높이도 가장 큰 글자에 맞춘다 (모든 줄이 같은 높이다).
+fn styled_line_height(
+    canvas: &mut dyn Canvas,
+    spans: &[super::TextSpan],
+    font: i32,
+    line_height: i32,
+) -> i32 {
+    use super::SpanStyle;
+    let largest = spans
+        .iter()
+        .map(|span| match span.style {
+            SpanStyle::RelativeSize(times) => (font as f32 * times).round() as i32,
+            SpanStyle::AbsoluteSize(size) => size,
+            _ => font,
+        })
+        .max()
+        .unwrap_or(font)
+        .clamp(1, 1000);
+    if largest > font {
+        line_height.max(canvas.text_size("", largest).height)
+    } else {
+        line_height
+    }
+}
+
 /// 글자의 줄들과 한 줄의 높이. 줄바꿈 문자에서 나누고, `max_width`가 있으면 그보다 긴
 /// 줄을 낱말 사이(빈칸)에서 접는다. 낱말 하나가 너비를 넘으면 글자 사이에서 자른다.
 fn text_lines(
@@ -503,6 +592,7 @@ fn measure_plain(
             button,
             fixed,
             edit,
+            spans,
             ..
         } => {
             let fixed = *fixed;
@@ -518,7 +608,11 @@ fn measure_plain(
                     let lines = placed.lines.into_iter().map(|(_, line)| line).collect();
                     (lines, placed.line_height)
                 }
-                None => text_lines(canvas, text, font, limit),
+                None => {
+                    let (lines, line_height) = text_lines(canvas, text, font, limit);
+                    let line_height = styled_line_height(canvas, spans, font, line_height);
+                    (lines, line_height)
+                }
             };
             let text_width = text_lines
                 .iter()
@@ -1546,6 +1640,7 @@ fn draw(
             size,
             color,
             gravity,
+            spans,
             ..
         } => {
             // 바탕을 따로 정한 버튼은 그 바탕만 갖는다.
@@ -1577,12 +1672,61 @@ fn draw(
             );
             let font = size.unwrap_or(FONT_PX);
             let (lines, line_height) = text_lines(canvas, text, font, Some(inner.width));
+            let line_height = styled_line_height(canvas, spans, font, line_height);
             let mut y =
                 inner.y + align_vertical(gravity, inner.height, lines.len() as i32 * line_height);
+            // 꾸밈의 자리와 맞추려고 줄마다 글의 어디서 시작하는지 센다.
+            let letters: Vec<char> = if spans.is_empty() {
+                Vec::new()
+            } else {
+                text.chars().collect()
+            };
+            let mut at = 0;
             for line in lines {
-                let width = canvas.text_size(&line, font).width;
-                let x = inner.x + align_horizontal(gravity, inner.width, width);
-                canvas.draw_text(&line, x, y, font, color);
+                if spans.is_empty() {
+                    let width = canvas.text_size(&line, font).width;
+                    let x = inner.x + align_horizontal(gravity, inner.width, width);
+                    canvas.draw_text(&line, x, y, font, color);
+                } else {
+                    let line_letters: Vec<char> = line.chars().collect();
+                    // 줄을 접으면서 빠진 빈칸·줄바꿈 하나를 건너뛴다.
+                    if !letters[at.min(letters.len())..].starts_with(&line_letters) {
+                        at += 1;
+                    }
+                    let pieces = styled_pieces(&line_letters, at, spans, font, color);
+                    let width: i32 = pieces
+                        .iter()
+                        .map(|piece| canvas.text_size(&piece.text, piece.font).width)
+                        .sum();
+                    let mut x = inner.x + align_horizontal(gravity, inner.width, width);
+                    for piece in pieces {
+                        let size = canvas.text_size(&piece.text, piece.font);
+                        // 크기가 다른 글자는 줄의 아래쪽에 맞춘다.
+                        let top = y + (line_height - size.height).max(0);
+                        if let Some(background) = piece.background {
+                            let rect = Rect::new(x, y, size.width, line_height);
+                            match (background >> 24) as u8 {
+                                0 => {}
+                                255 => canvas.fill_rect(rect, Color(background & 0xFF_FFFF)),
+                                alpha => {
+                                    canvas.blend_rect(rect, Color(background & 0xFF_FFFF), alpha)
+                                }
+                            }
+                        }
+                        canvas.draw_text(&piece.text, x, top, piece.font, piece.color);
+                        let thick = (piece.font / 14).max(1);
+                        if piece.underline {
+                            let line_y = top + size.height - thick - 1;
+                            canvas.fill_rect(Rect::new(x, line_y, size.width, thick), piece.color);
+                        }
+                        if piece.strike {
+                            let line_y = top + size.height * 11 / 20;
+                            canvas.fill_rect(Rect::new(x, line_y, size.width, thick), piece.color);
+                        }
+                        x += size.width;
+                    }
+                    at += line_letters.len();
+                }
                 y += line_height;
             }
         }
@@ -1805,4 +1949,53 @@ pub fn find_by_id(runtime: &Runtime, root: ObjRef, id: i32) -> Result<Option<Obj
         }
     }
     Ok(None)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::super::{SpanStyle, TextSpan};
+    use super::*;
+
+    fn span(start: usize, end: usize, style: SpanStyle) -> TextSpan {
+        TextSpan { start, end, style }
+    }
+
+    #[test]
+    fn a_line_is_cut_where_the_decoration_changes() {
+        let spans = [
+            span(2, 6, SpanStyle::Color(0xFFFF0000)),
+            span(4, 8, SpanStyle::Underline),
+            span(4, 6, SpanStyle::RelativeSize(2.0)),
+            span(9, 10, SpanStyle::Background(0x8000FF00)),
+        ];
+        let line: Vec<char> = "0123456789".chars().collect();
+        let pieces = styled_pieces(&line, 0, &spans, 10, Color(0x111111));
+        let texts: Vec<&str> = pieces.iter().map(|piece| piece.text.as_str()).collect();
+        assert_eq!(texts, ["01", "23", "45", "67", "8", "9"]);
+        assert_eq!(pieces[0].color, Color(0x111111));
+        assert_eq!(pieces[1].color, Color(0xFF0000));
+        assert!(!pieces[1].underline);
+        assert_eq!((pieces[2].font, pieces[2].underline), (20, true));
+        assert_eq!((pieces[3].font, pieces[3].color), (10, Color(0x111111)));
+        assert!(pieces[3].underline && !pieces[4].underline);
+        assert_eq!(pieces[5].background, Some(0x8000FF00));
+    }
+
+    #[test]
+    fn a_later_line_reads_the_decorations_from_its_own_place() {
+        // 둘째 줄은 글 전체에서 6번째 글자부터다.
+        let spans = [
+            span(7, 9, SpanStyle::Strike),
+            span(0, 3, SpanStyle::AbsoluteSize(30)),
+            span(7, 8, SpanStyle::Color(0xFF00FF00)),
+            span(7, 9, SpanStyle::Color(0xFF0000FF)),
+        ];
+        let line: Vec<char> = "abcde".chars().collect();
+        let pieces = styled_pieces(&line, 6, &spans, 12, Color(0));
+        let texts: Vec<&str> = pieces.iter().map(|piece| piece.text.as_str()).collect();
+        assert_eq!(texts, ["a", "bc", "de"]);
+        // 뒤에 붙인 꾸밈이 앞의 것을 덮는다.
+        assert_eq!((pieces[1].strike, pieces[1].color), (true, Color(0x0000FF)));
+        assert_eq!(pieces[1].font, 12, "첫 줄에만 붙은 크기는 따라오지 않는다");
+    }
 }

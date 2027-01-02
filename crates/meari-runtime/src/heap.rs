@@ -237,7 +237,10 @@ impl Native {
                         lines: _,
                         fixed: _,
                         edit,
+                        spans: _,
+                        source,
                     } => {
+                        maybe(source);
                         if let Some(edit) = edit {
                             let Edit {
                                 cursor: _,

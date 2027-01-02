@@ -239,6 +239,10 @@ pub enum Widget {
         fixed: (Option<i32>, Option<i32>),
         /// 입력창(EditText)이면 그 상태.
         edit: Option<Box<Edit>>,
+        /// 글의 일부에만 붙은 꾸밈들 (붙인 순서대로. 뒤의 것이 앞의 것을 덮는다).
+        spans: Vec<TextSpan>,
+        /// 앱이 `setText`로 준 꾸밈 붙은 글 객체. `getText`가 그대로 돌려준다.
+        source: Option<ObjRef>,
     },
     /// 자식을 담는 뷰.
     Group {
@@ -247,6 +251,29 @@ pub enum Widget {
         gravity: i32,
         children: Vec<ObjRef>,
     },
+}
+
+/// 글의 일부에 붙은 꾸밈 하나. 자리는 글자(유니코드 문자) 수로 센다.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct TextSpan {
+    pub start: usize,
+    pub end: usize,
+    pub style: SpanStyle,
+}
+
+/// 메아리가 그릴 줄 아는 꾸밈.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub enum SpanStyle {
+    /// 글자색 (`0xAARRGGBB`).
+    Color(u32),
+    /// 글자 뒤의 바탕색.
+    Background(u32),
+    /// 글자 크기를 몇 배로.
+    RelativeSize(f32),
+    /// 글자 크기(픽셀).
+    AbsoluteSize(i32),
+    Underline,
+    Strike,
 }
 
 /// 입력창(EditText)의 상태. 글자 자체는 `Widget::Text`의 `text`에 있다.
@@ -315,6 +342,8 @@ impl Widget {
             lines: None,
             fixed: (None, None),
             edit: None,
+            spans: Vec::new(),
+            source: None,
         }
     }
 
@@ -1193,6 +1222,9 @@ pub fn register(runtime: &mut Runtime) -> Result<()> {
                 set_content(runtime, this(args), content)
             })
             .method("findViewById", "(I)Landroid/view/View;", |runtime, args| {
+                if int(args, 1) == CONTENT_FRAME_ID {
+                    return Ok(Some(Value::Ref(content_frame(runtime, this(args))?)));
+                }
                 let found = match activity(runtime, this(args))?.content {
                     Some(root) => ui::find_by_id(runtime, root, int(args, 1))?,
                     None => None,
@@ -1224,13 +1256,75 @@ pub(crate) fn new_plain(runtime: &mut Runtime, class: &str) -> Result<Option<Val
     Ok(Some(object.into()))
 }
 
+/// 화면을 담는 틀의 번호 (`android.R.id.content`).
+const CONTENT_FRAME_ID: i32 = 0x0102_0002;
+
+/// 뷰를 화면을 담는 틀에 꽉 차게 넣는다.
+fn put_in_frame(runtime: &mut Runtime, frame: ObjRef, content: ObjRef) -> Result<Option<Value>> {
+    const PARAMS: &str = "Landroid/widget/FrameLayout$LayoutParams;";
+    let class = runtime.find_class(PARAMS)?;
+    let params = runtime.new_object(class)?;
+    runtime.call(
+        PARAMS,
+        "<init>(II)V",
+        &[params.into(), Value::Int(-1), Value::Int(-1)],
+    )?;
+    runtime.call_virtual(
+        frame,
+        "addView(Landroid/view/View;Landroid/view/ViewGroup$LayoutParams;)V",
+        &[content.into(), params.into()],
+    )?;
+    runtime.request_redraw();
+    Ok(None)
+}
+
+/// 화면을 담는 틀 (`findViewById(android.R.id.content)`). 폰에서는 화면마다 언제나 있는
+/// `FrameLayout`이다. 메아리는 앱이 찾을 때 처음 만들어 지금의 화면을 그 안으로 옮긴다
+/// (찾지 않는 앱의 화면은 틀 없이 그대로다).
+fn content_frame(runtime: &mut Runtime, activity_object: ObjRef) -> Result<Option<ObjRef>> {
+    let content = activity(runtime, activity_object)?.content;
+    if let Some(content) = content {
+        if view(runtime, content)?.id == CONTENT_FRAME_ID {
+            return Ok(Some(content));
+        }
+    }
+    const FRAME: &str = "Landroid/widget/FrameLayout;";
+    let class = runtime.find_class(FRAME)?;
+    let frame = runtime.new_object(class)?;
+    // 틀은 곧바로 화면에 걸린다: 그 사이에 쓰레기 수집이 돌 틈은 없다 (조용한 때에만 돈다).
+    runtime.call(
+        FRAME,
+        "<init>(Landroid/content/Context;)V",
+        &[frame.into(), activity_object.into()],
+    )?;
+    view_mut(runtime, frame)?.id = CONTENT_FRAME_ID;
+    if let Some(content) = content {
+        view_mut(runtime, content)?.parent = Parent::None;
+    }
+    attach(runtime, frame, Parent::Window)?;
+    if let Native::Activity(data) = &mut runtime.object_mut(activity_object).native {
+        data.content = Some(frame);
+    }
+    if let Some(content) = content {
+        put_in_frame(runtime, frame, content)?;
+    }
+    runtime.request_redraw();
+    Ok(Some(frame))
+}
+
 /// Activity의 화면을 이 뷰로 바꾼다.
 fn set_content(
     runtime: &mut Runtime,
     activity_object: ObjRef,
     content: ObjRef,
 ) -> Result<Option<Value>> {
-    activity(runtime, activity_object)?;
+    // 화면을 담는 틀이 있으면 그 안의 것만 바꾼다.
+    if let Some(frame) = activity(runtime, activity_object)?.content {
+        if frame != content && view(runtime, frame)?.id == CONTENT_FRAME_ID {
+            runtime.call_virtual(frame, "removeAllViews()V", &[])?;
+            return put_in_frame(runtime, frame, content);
+        }
+    }
     attach(runtime, content, Parent::Window)?;
     if let Native::Activity(data) = &mut runtime.object_mut(activity_object).native {
         // 전에 있던 화면은 떼어 낸다.

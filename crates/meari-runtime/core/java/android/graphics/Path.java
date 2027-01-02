@@ -75,6 +75,109 @@ public class Path {
 
     public native void close();
 
+    /** 여섯 숫자(a, b, c, d, e, f: x' = a·x + c·y + e, y' = b·x + d·y + f)로 모든 점을 옮긴다. */
+    private native void nTransform(float a, float b, float c, float d, float e, float f);
+
+    /** 점들을 에워싸는 네모(왼쪽, 위, 오른쪽, 아래)를 `out`에 적는다. */
+    private native void nBounds(float[] out);
+
+    public void transform(Matrix matrix) {
+        float[] v = new float[9];
+        matrix.getValues(v);
+        nTransform(v[Matrix.MSCALE_X], v[Matrix.MSKEW_Y], v[Matrix.MSKEW_X], v[Matrix.MSCALE_Y],
+                v[Matrix.MTRANS_X], v[Matrix.MTRANS_Y]);
+    }
+
+    public void transform(Matrix matrix, Path dst) {
+        if (dst == null || dst == this) {
+            transform(matrix);
+            return;
+        }
+        dst.set(this);
+        dst.transform(matrix);
+    }
+
+    public void offset(float dx, float dy) {
+        nTransform(1, 0, 0, 1, dx, dy);
+    }
+
+    public void offset(float dx, float dy, Path dst) {
+        if (dst == null || dst == this) {
+            offset(dx, dy);
+            return;
+        }
+        dst.set(this);
+        dst.offset(dx, dy);
+    }
+
+    /** 굽은 선은 그 조절점까지 넣어 센다 (폰에서 exact가 false일 때처럼 조금 넉넉하다). */
+    public void computeBounds(RectF bounds, boolean exact) {
+        float[] out = new float[4];
+        nBounds(out);
+        bounds.set(out[0], out[1], out[2], out[3]);
+    }
+
+    /**
+     * 타원의 한 토막을 잇는다. 각도는 3시 방향이 0이고 시계 방향으로 커진다. 지금 자리에서
+     * 토막의 시작점까지 선을 긋고(길이 비었거나 `forceMoveTo`이면 거기로 옮기고) 토막을 그린다.
+     */
+    public void arcTo(RectF oval, float startAngle, float sweepAngle, boolean forceMoveTo) {
+        arcTo(oval.left, oval.top, oval.right, oval.bottom, startAngle, sweepAngle, forceMoveTo);
+    }
+
+    public void arcTo(RectF oval, float startAngle, float sweepAngle) {
+        arcTo(oval.left, oval.top, oval.right, oval.bottom, startAngle, sweepAngle, false);
+    }
+
+    public void arcTo(float left, float top, float right, float bottom, float startAngle,
+            float sweepAngle, boolean forceMoveTo) {
+        double cx = (left + right) / 2.0;
+        double cy = (top + bottom) / 2.0;
+        double rx = (right - left) / 2.0;
+        double ry = (bottom - top) / 2.0;
+        if (sweepAngle > 360) {
+            sweepAngle = 360;
+        } else if (sweepAngle < -360) {
+            sweepAngle = -360;
+        }
+        double from = Math.toRadians(startAngle);
+        float x = (float) (cx + rx * Math.cos(from));
+        float y = (float) (cy + ry * Math.sin(from));
+        if (forceMoveTo || isEmpty()) {
+            moveTo(x, y);
+        } else {
+            lineTo(x, y);
+        }
+        // 90도 이하의 토막마다 굽은 선 하나로 그린다.
+        int pieces = (int) Math.ceil(Math.abs(sweepAngle) / 90.0);
+        if (pieces == 0) {
+            return;
+        }
+        double step = Math.toRadians(sweepAngle) / pieces;
+        double k = 4.0 / 3.0 * Math.tan(step / 4.0);
+        double angle = from;
+        for (int i = 0; i < pieces; i++) {
+            double next = angle + step;
+            double cos0 = Math.cos(angle);
+            double sin0 = Math.sin(angle);
+            double cos1 = Math.cos(next);
+            double sin1 = Math.sin(next);
+            cubicTo((float) (cx + rx * (cos0 - k * sin0)), (float) (cy + ry * (sin0 + k * cos0)),
+                    (float) (cx + rx * (cos1 + k * sin1)), (float) (cy + ry * (sin1 - k * cos1)),
+                    (float) (cx + rx * cos1), (float) (cy + ry * sin1));
+            angle = next;
+        }
+    }
+
+    public void addArc(RectF oval, float startAngle, float sweepAngle) {
+        arcTo(oval.left, oval.top, oval.right, oval.bottom, startAngle, sweepAngle, true);
+    }
+
+    public void addArc(float left, float top, float right, float bottom, float startAngle,
+            float sweepAngle) {
+        arcTo(left, top, right, bottom, startAngle, sweepAngle, true);
+    }
+
     public void addCircle(float x, float y, float radius, Direction direction) {
         nAddOval(x - radius, y - radius, x + radius, y + radius, direction == Direction.CW);
     }

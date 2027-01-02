@@ -599,6 +599,35 @@ pub(crate) fn touch(runtime: &mut Runtime, action: Touch, x: i32, y: i32) -> Res
     let Some(current) = top(runtime) else {
         return Ok(false);
     };
+    // 앱의 화면이 `dispatchTouchEvent`를 재정의했으면 폰에서처럼 터치가 먼저 거기로 간다.
+    // 앱이 `super.dispatchTouchEvent`를 부르면 그때 뷰들에게 간다.
+    if top_dialog(runtime).is_none() {
+        let overridden = runtime
+            .find_virtual(runtime.class_of(current), DISPATCH_TOUCH_EVENT)
+            .is_some_and(|method| {
+                !matches!(runtime.method(method).body, crate::class::Body::Native(_))
+            });
+        if overridden {
+            let down_time = match (action, runtime.touch) {
+                (Touch::Move | Touch::Up, Some(press)) => press.down_time,
+                _ => now_millis(runtime),
+            };
+            let event = motion_event(runtime, action, (x, y), (x, y), down_time)?;
+            let handled = truthy(runtime.call_virtual(current, DISPATCH_TOUCH_EVENT, &[event])?);
+            settle(runtime)?;
+            return Ok(handled);
+        }
+    }
+    touch_views(runtime, action, x, y)
+}
+
+const DISPATCH_TOUCH_EVENT: &str = "dispatchTouchEvent(Landroid/view/MotionEvent;)Z";
+
+/// 터치를 맨 위 화면의 뷰들에게(대화 상자가 떠 있으면 그 대화 상자에) 전한다.
+fn touch_views(runtime: &mut Runtime, action: Touch, x: i32, y: i32) -> Result<bool> {
+    let Some(current) = top(runtime) else {
+        return Ok(false);
+    };
     // 대화 상자가 떠 있으면 맨 위 대화 상자만 입력을 받는다.
     let dialog = top_dialog(runtime);
     let root = match dialog {
@@ -971,6 +1000,38 @@ pub(crate) fn activity_methods(class: NativeClass) -> NativeClass {
         .method("onTouchEvent", "(Landroid/view/MotionEvent;)Z", |_, _| {
             Ok(Some(Value::Int(0)))
         })
+        // 앱이 재정의하고 `super`로 부르는 자리: 터치를 뷰들에게 전한다.
+        .method(
+            "dispatchTouchEvent",
+            "(Landroid/view/MotionEvent;)Z",
+            |runtime, args| {
+                let Some(event) = reference(args, 1) else {
+                    return Ok(Some(Value::Int(0)));
+                };
+                let number = |runtime: &mut Runtime, key: &str| -> Result<i32> {
+                    Ok(match runtime.call_virtual(event, key, &[])? {
+                        Some(Value::Int(value)) => value,
+                        Some(Value::Float(value)) => value as i32,
+                        _ => 0,
+                    })
+                };
+                let action = match number(runtime, "getActionMasked()I")? {
+                    0 => Touch::Down,
+                    1 | 3 => Touch::Up,
+                    2 => Touch::Move,
+                    _ => return Ok(Some(Value::Int(0))),
+                };
+                let (x, y) = (number(runtime, "getX()F")?, number(runtime, "getY()F")?);
+                let handled = touch_views(runtime, action, x, y)?;
+                Ok(Some(Value::Int(handled as i32)))
+            },
+        )
+        // 화면을 이 앱에 묶어 두기(아이 잠금 같은 것): 창은 언제나 닫을 수 있다.
+        .method("startLockTask", "()V", |runtime, _| {
+            runtime.notice("Activity.startLockTask");
+            Ok(None)
+        })
+        .method("stopLockTask", "()V", |_, _| Ok(None))
         // 뒤로 가기: 누를 때 기억해 두었다가 뗄 때 onBackPressed를 부른다. 앱이 누를 때
         // 직접 처리했으면(이 메서드까지 오지 않으면) 뗄 때도 아무 일이 없다.
         .method(

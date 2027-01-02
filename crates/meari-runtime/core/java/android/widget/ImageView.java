@@ -101,6 +101,10 @@ public class ImageView extends View {
         Host.notice("ImageView.setColorFilter");
     }
 
+    public void setColorFilter(int color, android.graphics.PorterDuff.Mode mode) {
+        Host.notice("ImageView.setColorFilter");
+    }
+
     public void clearColorFilter() {
     }
 

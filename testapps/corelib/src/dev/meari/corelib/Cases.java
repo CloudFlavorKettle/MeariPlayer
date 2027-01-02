@@ -1344,6 +1344,17 @@ public class Cases {
         out.append(' ').append(Integer.sum(2, 3)).append(Integer.max(2, 3)).append(Integer.min(2, 3))
                 .append(Long.sum(2L, 3L)).append(Long.max(-2L, -3L)).append(Long.min(-2L, -3L));
 
+        StringBuilder swapped = new StringBuilder("0123456789");
+        swapped.replace(2, 5, "가나").replace(0, 0, "<").replace(8, 99, ">").replace(3, 3, "");
+        out.append(' ').append(swapped);
+        try {
+            swapped.replace(5, 2, "x");
+            out.append(" 바뀜");
+        } catch (StringIndexOutOfBoundsException e) {
+            out.append(" 거꾸로");
+        }
+        out.append(new StringBuffer("abc").replace(1, 2, "ZZ"));
+
         java.nio.ByteBuffer buffer = java.nio.ByteBuffer.allocate(20);
         buffer.putInt(0x01020304).putShort((short) 0x0506).put((byte) 7);
         buffer.order(java.nio.ByteOrder.LITTLE_ENDIAN).putInt(0x01020304).putLong(-2L);

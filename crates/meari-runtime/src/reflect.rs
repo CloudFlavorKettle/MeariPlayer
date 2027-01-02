@@ -1,6 +1,7 @@
 //! 이름으로 메서드를 찾아 부르기 (리플렉션)의 작은 부분.
 //!
-//! `Class.getMethod`로 public 메서드를 찾고 `Method.invoke`로 부른다. 필드, 생성자,
+//! `Class.getMethod`로 public 메서드를 찾고 `Method.invoke`로 부른다. 필드는
+//! `Class.getDeclaredFields` 등으로 찾아 `Field`(자바로 쓴 클래스)로 읽고 쓴다. 생성자,
 //! 어노테이션 등 나머지는 아직 없다.
 
 use crate::java::{ILLEGAL_ARGUMENT_EXCEPTION, NULL_POINTER_EXCEPTION, OBJECT};
@@ -12,6 +13,7 @@ use crate::{
 };
 
 pub const METHOD: &str = "Ljava/lang/reflect/Method;";
+const FIELD: &str = "Ljava/lang/reflect/Field;";
 const NO_SUCH_METHOD_EXCEPTION: &str = "Ljava/lang/NoSuchMethodException;";
 const INVOCATION_TARGET_EXCEPTION: &str = "Ljava/lang/reflect/InvocationTargetException;";
 
@@ -225,14 +227,269 @@ fn invoke(runtime: &mut Runtime, args: &[Value]) -> Result<Option<Value>> {
 
 /// `java.lang.Class`에 다는 메서드.
 pub(crate) fn class_methods(class: NativeClass) -> NativeClass {
-    class.method(
-        "getMethod",
-        "(Ljava/lang/String;[Ljava/lang/Class;)Ljava/lang/reflect/Method;",
-        get_method,
-    )
+    class
+        .method(
+            "getMethod",
+            "(Ljava/lang/String;[Ljava/lang/Class;)Ljava/lang/reflect/Method;",
+            get_method,
+        )
+        .method(
+            "getDeclaredFields",
+            "()[Ljava/lang/reflect/Field;",
+            |runtime, args| fields_of(runtime, args, false),
+        )
+        .method(
+            "getFields",
+            "()[Ljava/lang/reflect/Field;",
+            |runtime, args| fields_of(runtime, args, true),
+        )
+        .method(
+            "getDeclaredField",
+            "(Ljava/lang/String;)Ljava/lang/reflect/Field;",
+            |runtime, args| field_named(runtime, args, false),
+        )
+        .method(
+            "getField",
+            "(Ljava/lang/String;)Ljava/lang/reflect/Field;",
+            |runtime, args| field_named(runtime, args, true),
+        )
+}
+
+/// 클래스에 선언된 필드들: (이름, 타입, static인가). 선언된 차례대로 (인스턴스 필드 먼저).
+fn declared_fields(runtime: &Runtime, class: ClassId) -> Vec<(String, String, bool)> {
+    let info = runtime.class(class);
+    let mut all = Vec::new();
+    for (table, is_static) in [(&info.fields, false), (&info.static_fields, true)] {
+        let mut listed: Vec<(&String, &usize)> = table.iter().collect();
+        listed.sort_by_key(|&(key, slot)| (*slot, key.clone()));
+        for (key, _) in listed {
+            if let Some((name, kind)) = key.split_once(':') {
+                all.push((name.to_string(), kind.to_string(), is_static));
+            }
+        }
+    }
+    all
+}
+
+/// 클래스의 필드들과, `inherited`이면 부모·인터페이스의 것까지. (선언한 클래스와 함께.)
+fn listed_fields(
+    runtime: &Runtime,
+    class: ClassId,
+    inherited: bool,
+) -> Vec<(ClassId, String, String, bool)> {
+    let mut all = Vec::new();
+    let mut pending = vec![class];
+    let mut seen = Vec::new();
+    while let Some(current) = pending.pop() {
+        if seen.contains(&current) {
+            continue;
+        }
+        seen.push(current);
+        for (name, kind, is_static) in declared_fields(runtime, current) {
+            all.push((current, name, kind, is_static));
+        }
+        if inherited {
+            let info = runtime.class(current);
+            pending.extend(info.interfaces.iter().copied());
+            pending.extend(info.superclass);
+        }
+    }
+    all
+}
+
+fn new_field(
+    runtime: &mut Runtime,
+    (class, name, kind, is_static): (ClassId, String, String, bool),
+) -> Result<ObjRef> {
+    let mirror = runtime.class_object(class)?;
+    let field_class = runtime.find_class(FIELD)?;
+    let object = runtime.new_object(field_class)?;
+    let name = runtime.new_string(&name)?;
+    // 이름 객체는 아직 어디에도 걸려 있지 않다: 이 사이에 자바 코드가 돌지 않는 한 괜찮다
+    // (생성자는 필드에 담기만 한다).
+    let kind = runtime.new_string(&kind)?;
+    runtime.call(
+        FIELD,
+        "<init>(Ljava/lang/Class;Ljava/lang/String;Ljava/lang/String;Z)V",
+        &[
+            object.into(),
+            mirror.into(),
+            name.into(),
+            kind.into(),
+            Value::Int(is_static as i32),
+        ],
+    )?;
+    Ok(object)
+}
+
+fn fields_of(runtime: &mut Runtime, args: &[Value], inherited: bool) -> Result<Option<Value>> {
+    let Some(class) = mirror_class(runtime, this(args)) else {
+        return Err(ErrorKind::InvalidCode("Class가 아닌 객체를 Class로 썼습니다".into()).into());
+    };
+    let listed = listed_fields(runtime, class, inherited);
+    let array_class = runtime.find_class("[Ljava/lang/reflect/Field;")?;
+    let array = runtime.new_array(array_class, listed.len() as i32)?;
+    // 배열은 이 함수가 돌려줄 때까지 어디에도 걸려 있지 않지만, 수집은 조용한 때에만 돈다.
+    for (index, field) in listed.into_iter().enumerate() {
+        let object = new_field(runtime, field)?;
+        if let Some(ArrayData::Ref(slots)) = runtime.array_mut(array) {
+            slots[index] = Some(object);
+        }
+    }
+    Ok(Some(array.into()))
+}
+
+fn field_named(runtime: &mut Runtime, args: &[Value], inherited: bool) -> Result<Option<Value>> {
+    let Some(class) = mirror_class(runtime, this(args)) else {
+        return Err(ErrorKind::InvalidCode("Class가 아닌 객체를 Class로 썼습니다".into()).into());
+    };
+    let Some(name) = reference(args, 1).and_then(|name| runtime.string_value(name)) else {
+        return Err(runtime.throw(NULL_POINTER_EXCEPTION, "name == null"));
+    };
+    let found = listed_fields(runtime, class, inherited)
+        .into_iter()
+        .find(|(_, field, ..)| *field == name);
+    match found {
+        Some(field) => Ok(Some(new_field(runtime, field)?.into())),
+        None => Err(runtime.throw("Ljava/lang/NoSuchFieldException;", &name)),
+    }
+}
+
+/// `Field` 객체가 가리키는 곳: (선언한 클래스, `이름:타입`, 타입, static인가).
+fn field_target(runtime: &mut Runtime, field: ObjRef) -> Result<(ClassId, String, String, bool)> {
+    let text = |runtime: &Runtime, key: &str| -> Result<String> {
+        Ok(match runtime.get_field(field, key)? {
+            Value::Ref(Some(string)) => runtime.string_value(string).unwrap_or_default(),
+            _ => String::new(),
+        })
+    };
+    let name = text(runtime, "name:Ljava/lang/String;")?;
+    let kind = text(runtime, "descriptor:Ljava/lang/String;")?;
+    let is_static = matches!(runtime.get_field(field, "isStatic:Z")?, Value::Int(1));
+    let class = match runtime.get_field(field, "declaringClass:Ljava/lang/Class;")? {
+        Value::Ref(Some(mirror)) => mirror_class(runtime, mirror),
+        _ => None,
+    };
+    let Some(class) = class else {
+        return Err(runtime.throw(NULL_POINTER_EXCEPTION, "Field"));
+    };
+    Ok((class, format!("{name}:{kind}"), kind, is_static))
+}
+
+/// 필드의 인스턴스 쪽 자리를 찾는다: 받는 객체가 그 클래스의 것이어야 한다.
+fn instance_slot(
+    runtime: &mut Runtime,
+    target: Option<ObjRef>,
+    class: ClassId,
+    key: &str,
+) -> Result<(ObjRef, usize)> {
+    let Some(target) = target else {
+        return Err(runtime.throw(NULL_POINTER_EXCEPTION, "receiver == null"));
+    };
+    if !runtime.is_subclass(runtime.class_of(target), class) {
+        return Err(runtime.throw(
+            ILLEGAL_ARGUMENT_EXCEPTION,
+            "객체가 이 필드의 클래스가 아닙니다",
+        ));
+    }
+    match runtime.class(class).fields.get(key) {
+        Some(&slot) => Ok((target, slot)),
+        None => Err(runtime.throw(ILLEGAL_ARGUMENT_EXCEPTION, key)),
+    }
+}
+
+fn register_field(runtime: &mut Runtime) {
+    runtime.register_intrinsic(
+        FIELD,
+        "nGet",
+        "(Ljava/lang/Object;)Ljava/lang/Object;",
+        |runtime, args| {
+            let (class, key, kind, is_static) = field_target(runtime, this(args))?;
+            let value = if is_static {
+                runtime.ensure_initialized(class)?;
+                match runtime.class(class).static_fields.get(&key) {
+                    Some(&slot) => runtime.static_field(class, slot),
+                    None => return Err(runtime.throw(ILLEGAL_ARGUMENT_EXCEPTION, &key)),
+                }
+            } else {
+                let (target, slot) = instance_slot(runtime, reference(args, 1), class, &key)?;
+                runtime.object(target).fields[slot]
+            };
+            // 기본 타입 값은 객체로 싸서 돌려준다.
+            match BOXES.iter().find(|(letter, ..)| *letter == kind) {
+                Some(&(letter, boxed, _)) => {
+                    runtime.call(boxed, &format!("valueOf({letter}){boxed}"), &[value])
+                }
+                None => Ok(Some(value)),
+            }
+        },
+    );
+    runtime.register_intrinsic(
+        FIELD,
+        "nSet",
+        "(Ljava/lang/Object;Ljava/lang/Object;)V",
+        |runtime, args| {
+            let (class, key, kind, is_static) = field_target(runtime, this(args))?;
+            let given = reference(args, 2);
+            let value = match BOXES.iter().find(|(letter, ..)| *letter == kind) {
+                Some(&(letter, boxed, unbox)) => {
+                    let wrapper = runtime.find_class(boxed)?;
+                    let Some(given) = given.filter(|&v| runtime.class_of(v) == wrapper) else {
+                        return Err(
+                            runtime.throw(ILLEGAL_ARGUMENT_EXCEPTION, "값의 타입이 맞지 않습니다")
+                        );
+                    };
+                    runtime
+                        .call_virtual(given, &format!("{unbox}(){letter}"), &[])?
+                        .unwrap_or(Value::Int(0))
+                }
+                None => {
+                    if let Some(object) = given {
+                        let wanted = runtime.find_class(&kind)?;
+                        if !runtime.is_subclass(runtime.class_of(object), wanted) {
+                            return Err(runtime
+                                .throw(ILLEGAL_ARGUMENT_EXCEPTION, "값의 타입이 맞지 않습니다"));
+                        }
+                    }
+                    Value::Ref(given)
+                }
+            };
+            if is_static {
+                runtime.ensure_initialized(class)?;
+                match runtime.class(class).static_fields.get(&key) {
+                    Some(&slot) => runtime.set_static_field(class, slot, value),
+                    None => return Err(runtime.throw(ILLEGAL_ARGUMENT_EXCEPTION, &key)),
+                }
+            } else {
+                let (target, slot) = instance_slot(runtime, reference(args, 1), class, &key)?;
+                runtime.object_mut(target).fields[slot] = value;
+            }
+            Ok(None)
+        },
+    );
+    runtime.register_intrinsic(FIELD, "nType", "()Ljava/lang/Class;", |runtime, args| {
+        let (_, _, kind, _) = field_target(runtime, this(args))?;
+        // 기본 타입은 싸는 클래스의 TYPE이 그 타입이다.
+        match BOXES.iter().find(|(letter, ..)| *letter == kind) {
+            Some(&(_, boxed, _)) => {
+                let class = runtime.find_class(boxed)?;
+                runtime.ensure_initialized(class)?;
+                let found = runtime.find_static_field(class, "TYPE:Ljava/lang/Class;");
+                Ok(Some(match found {
+                    Some((owner, slot)) => runtime.static_field(owner, slot),
+                    None => Value::NULL,
+                }))
+            }
+            None => {
+                let class = runtime.find_class(&kind)?;
+                Ok(Some(runtime.class_object(class)?.into()))
+            }
+        }
+    });
 }
 
 pub(crate) fn register(runtime: &mut Runtime) -> Result<()> {
+    register_field(runtime);
     runtime.define_class(
         NativeClass::new(METHOD, Some(OBJECT))
             .method(

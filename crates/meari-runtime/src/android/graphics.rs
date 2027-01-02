@@ -14,7 +14,7 @@ use crate::java::{
 };
 use crate::native::{float, int, reference, this};
 use crate::pixmap::{Blend, Clip, Pixmap, TextAlign, TextItem};
-use crate::{ErrorKind, Native, ObjRef, Result, Runtime, Value};
+use crate::{ArrayData, ErrorKind, Native, ObjRef, Result, Runtime, Value};
 
 pub const CANVAS: &str = "Landroid/graphics/Canvas;";
 pub const BITMAP: &str = "Landroid/graphics/Bitmap;";
@@ -93,7 +93,15 @@ struct PaintInfo {
     stroke: f32,
     text_size: f32,
     align: TextAlign,
+    /// 섞는 방법 (`Paint.setXfermode`).
+    blend: Blend,
 }
+
+/// `PorterDuff.Mode`의 이름들, 자바에 적힌 차례대로 (`Paint`가 차례 + 1을 적어 둔다).
+const PORTER_DUFF_MODES: &[&str] = &[
+    "CLEAR", "SRC", "DST", "SRC_OVER", "DST_OVER", "SRC_IN", "DST_IN", "SRC_OUT", "DST_OUT",
+    "SRC_ATOP", "DST_ATOP", "XOR", "DARKEN", "LIGHTEN", "MULTIPLY", "SCREEN", "ADD", "OVERLAY",
+];
 
 /// 이어진 선 하나.
 struct Contour {
@@ -182,6 +190,104 @@ fn stroke_outline(contours: &[Contour], width: f32, scale: f32) -> Vec<Vec<(f32,
 }
 
 impl PathData {
+    /// 모든 점을 옮긴다: `x' = a·x + c·y + e`, `y' = b·x + d·y + f` (`m`은 a, b, c, d, e, f).
+    fn transform(&mut self, m: [f32; 6]) {
+        let map = |(x, y): (f32, f32)| (m[0] * x + m[2] * y + m[4], m[1] * x + m[3] * y + m[5]);
+        // 돌리거나 기울이면 타원은 타원으로 남지 않으므로(축이 기운다) 선들로 바꿔 둔다.
+        let straight = m[1] == 0.0 && m[2] == 0.0;
+        let mut verbs = Vec::with_capacity(self.verbs.len());
+        for verb in std::mem::take(&mut self.verbs) {
+            match verb {
+                Verb::Move(x, y) => {
+                    let (x, y) = map((x, y));
+                    verbs.push(Verb::Move(x, y));
+                }
+                Verb::Line(x, y) => {
+                    let (x, y) = map((x, y));
+                    verbs.push(Verb::Line(x, y));
+                }
+                Verb::Quad(x1, y1, x2, y2) => {
+                    let ((x1, y1), (x2, y2)) = (map((x1, y1)), map((x2, y2)));
+                    verbs.push(Verb::Quad(x1, y1, x2, y2));
+                }
+                Verb::Cubic(x1, y1, x2, y2, x3, y3) => {
+                    let ((x1, y1), (x2, y2), (x3, y3)) =
+                        (map((x1, y1)), map((x2, y2)), map((x3, y3)));
+                    verbs.push(Verb::Cubic(x1, y1, x2, y2, x3, y3));
+                }
+                Verb::Close => verbs.push(Verb::Close),
+                Verb::Oval {
+                    cx,
+                    cy,
+                    rx,
+                    ry,
+                    clockwise,
+                } if straight => {
+                    let (cx, cy) = map((cx, cy));
+                    // 뒤집으면(음수로 늘이면) 도는 방향이 바뀐다.
+                    let flipped = (m[0] < 0.0) != (m[3] < 0.0);
+                    verbs.push(Verb::Oval {
+                        cx,
+                        cy,
+                        rx: rx * m[0].abs(),
+                        ry: ry * m[3].abs(),
+                        clockwise: clockwise != flipped,
+                    });
+                }
+                Verb::Oval {
+                    cx,
+                    cy,
+                    rx,
+                    ry,
+                    clockwise,
+                } => {
+                    let points = oval_points((cx, cy), (rx, ry), 96, clockwise);
+                    for (index, &point) in points.iter().enumerate() {
+                        let (x, y) = map(point);
+                        verbs.push(if index == 0 {
+                            Verb::Move(x, y)
+                        } else {
+                            Verb::Line(x, y)
+                        });
+                    }
+                    verbs.push(Verb::Close);
+                }
+            }
+        }
+        self.verbs = verbs;
+        self.last = map(self.last);
+        self.start = map(self.start);
+    }
+
+    /// 점들을 에워싸는 네모 (왼쪽, 위, 오른쪽, 아래). 굽은 선은 조절점까지 넣는다. 비었으면 0.
+    fn bounds(&self) -> [f32; 4] {
+        let mut points: Vec<(f32, f32)> = Vec::new();
+        for verb in &self.verbs {
+            match *verb {
+                Verb::Move(x, y) | Verb::Line(x, y) => points.push((x, y)),
+                Verb::Quad(x1, y1, x2, y2) => points.extend([(x1, y1), (x2, y2)]),
+                Verb::Cubic(x1, y1, x2, y2, x3, y3) => {
+                    points.extend([(x1, y1), (x2, y2), (x3, y3)])
+                }
+                Verb::Close => {}
+                Verb::Oval { cx, cy, rx, ry, .. } => {
+                    points.extend([(cx - rx, cy - ry), (cx + rx, cy + ry)])
+                }
+            }
+        }
+        let finite = points
+            .iter()
+            .filter(|(x, y)| x.is_finite() && y.is_finite());
+        let mut bounds: Option<[f32; 4]> = None;
+        for &(x, y) in finite {
+            bounds = Some(match bounds {
+                None => [x, y, x, y],
+                Some([l, t, r, b]) => [l.min(x), t.min(y), r.max(x), b.max(y)],
+            });
+        }
+        bounds.unwrap_or([0.0; 4])
+    }
+
     /// 굽은 선을 직선들로 바꿔, 이어진 선들의 목록으로 만든다.
     fn flatten(&self, scale: f32) -> Vec<Contour> {
         let mut contours = Vec::new();
@@ -346,14 +452,19 @@ impl CanvasState {
         !self.clip.is_empty()
     }
 
-    fn fill(&self, shapes: Vec<Vec<(f32, f32)>>, even_odd: bool, color: u32, smooth: bool) {
+    fn fill(&self, shapes: Vec<Vec<(f32, f32)>>, even_odd: bool, paint: &PaintInfo) {
         let mapped: Vec<Vec<(f32, f32)>> = shapes
             .into_iter()
             .map(|shape| shape.into_iter().map(|point| self.map(point)).collect())
             .collect();
-        self.target
-            .borrow_mut()
-            .fill_polygons(&mapped, even_odd, color, smooth, self.clip);
+        self.target.borrow_mut().fill_polygons_with(
+            &mapped,
+            even_odd,
+            paint.color,
+            paint.smooth,
+            self.clip,
+            paint.blend,
+        );
     }
 
     /// 선의 굵기(앱 좌표). 0이면 화면의 점 하나 굵기다.
@@ -372,12 +483,12 @@ impl CanvasState {
             let outline = stroke_outline(&contours, self.stroke_width(paint), self.scale());
             if paint.style != STYLE_STROKE {
                 let shapes = contours.into_iter().map(|c| c.points).collect();
-                self.fill(shapes, even_odd, paint.color, paint.smooth);
+                self.fill(shapes, even_odd, paint);
             }
-            self.fill(outline, false, paint.color, paint.smooth);
+            self.fill(outline, false, paint);
         } else {
             let shapes = contours.into_iter().map(|c| c.points).collect();
-            self.fill(shapes, even_odd, paint.color, paint.smooth);
+            self.fill(shapes, even_odd, paint);
         }
     }
 
@@ -450,7 +561,7 @@ impl CanvasState {
             closed: false,
         };
         let outline = stroke_outline(&[contour], self.stroke_width(paint), self.scale());
-        self.fill(outline, false, paint.color, paint.smooth);
+        self.fill(outline, false, paint);
     }
 
     fn draw_text(&self, text: String, x: f32, y: f32, paint: &PaintInfo) {
@@ -540,6 +651,13 @@ fn paint_info(runtime: &mut Runtime, paint: Option<ObjRef>) -> Result<PaintInfo>
             1 => TextAlign::Center,
             2 => TextAlign::Right,
             _ => TextAlign::Left,
+        },
+        blend: match int("xferCode:I")? {
+            0 => Blend::SrcOver,
+            code => PORTER_DUFF_MODES
+                .get(code as usize - 1)
+                .and_then(|name| Blend::named(name))
+                .unwrap_or(Blend::SrcOver),
         },
     })
 }
@@ -691,22 +809,22 @@ fn register_canvas(runtime: &mut Runtime) {
             let mode = reference(args, 2)
                 .and_then(|name| runtime.string_value(name))
                 .unwrap_or_default();
-            let blend = match mode.as_str() {
-                "SRC_OVER" => Blend::SrcOver,
-                "SRC" => Blend::Src,
-                "CLEAR" => Blend::Clear,
-                other => {
-                    return Err(ErrorKind::Unsupported(format!(
-                        "Canvas.drawColor의 섞는 방식 PorterDuff.Mode.{other}"
-                    ))
-                    .into())
+            let blend = match Blend::named(&mode) {
+                Some(blend) => blend,
+                // 모르는 방식(OVERLAY)은 덧칠로 그리고 알린다.
+                None => {
+                    runtime.notice(format!(
+                        "Canvas.drawColor의 섞는 방식 PorterDuff.Mode.{mode} (덧칠로 그린다)"
+                    ));
+                    Blend::SrcOver
                 }
             };
             let color = int(args, 1) as u32;
             with_canvas(runtime, this(args), |state| {
                 let mut target = state.target.borrow_mut();
                 // 그림 전체를 덮으면 그 위에 적어 둔 글자도 사라진다.
-                let covers = blend != Blend::SrcOver || color >> 24 == 255;
+                let covers = matches!(blend, Blend::Src | Blend::Clear)
+                    || (blend == Blend::SrcOver && color >> 24 == 255);
                 if covers && state.clip == target.bounds() {
                     target.texts.clear();
                 }
@@ -1049,6 +1167,24 @@ fn register_path(runtime: &mut Runtime) {
     );
     runtime.register_intrinsic(
         PATH,
+        "nTransform",
+        "(FFFFFF)V",
+        path_op(|path, args| {
+            let m: [f32; 6] = std::array::from_fn(|i| float(args, i + 1));
+            path.transform(m);
+        }),
+    );
+    runtime.register_intrinsic(PATH, "nBounds", "([F)V", |runtime, args| {
+        let bounds = with_path(runtime, this(args), |path| path.bounds())?;
+        if let Some(ArrayData::Float(out)) = reference(args, 1).and_then(|a| runtime.array_mut(a)) {
+            for (slot, value) in out.iter_mut().zip(bounds) {
+                *slot = value;
+            }
+        }
+        Ok(None)
+    });
+    runtime.register_intrinsic(
+        PATH,
         "close",
         "()V",
         path_op(|path, _| {
@@ -1279,6 +1415,7 @@ mod tests {
             stroke: 0.0,
             text_size: 12.0,
             align: TextAlign::Left,
+            blend: Blend::SrcOver,
         }
     }
 
@@ -1475,5 +1612,41 @@ mod tests {
                 align: TextAlign::Center,
             }]
         );
+    }
+
+    #[test]
+    fn moving_a_path_moves_its_bounds() {
+        let mut path = PathData::default();
+        path.verbs.push(Verb::Move(10.0, 20.0));
+        path.verbs.push(Verb::Line(30.0, 20.0));
+        path.verbs.push(Verb::Quad(40.0, 50.0, 30.0, 60.0));
+        path.verbs.push(Verb::Oval {
+            cx: 0.0,
+            cy: 0.0,
+            rx: 5.0,
+            ry: 3.0,
+            clockwise: true,
+        });
+        assert_eq!(path.bounds(), [-5.0, -3.0, 40.0, 60.0]);
+        // 두 배로 늘이고 (100, 0)만큼 옮긴다.
+        path.transform([2.0, 0.0, 0.0, 2.0, 100.0, 0.0]);
+        assert_eq!(path.bounds(), [90.0, -6.0, 180.0, 120.0]);
+        assert!(matches!(path.verbs[3], Verb::Oval { rx, ry, .. } if rx == 10.0 && ry == 6.0));
+        // 90도 돌리면 타원은 선들로 바뀌고, 가로세로가 바뀐다.
+        path.transform([0.0, 1.0, -1.0, 0.0, 0.0, 0.0]);
+        assert!(!path
+            .verbs
+            .iter()
+            .any(|verb| matches!(verb, Verb::Oval { .. })));
+        let [left, top, right, bottom] = path.bounds();
+        assert!(
+            (left + 120.0).abs() < 0.01 && (right - 6.1).abs() < 0.2,
+            "{left} {right}"
+        );
+        assert!(
+            (top - 90.0).abs() < 0.2 && (bottom - 180.0).abs() < 0.01,
+            "{top} {bottom}"
+        );
+        assert_eq!(PathData::default().bounds(), [0.0; 4]);
     }
 }

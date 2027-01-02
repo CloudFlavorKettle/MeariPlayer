@@ -80,6 +80,113 @@ pub enum Blend {
     Src,
     /// 완전히 비운다 (투명하게).
     Clear,
+    /// 있던 것을 그대로 둔다.
+    Dst,
+    /// 있던 것의 뒤에 칠한다.
+    DstOver,
+    /// 있던 것이 있는 곳에만 새 색을 남긴다.
+    SrcIn,
+    /// 새 색이 있는 곳에만 있던 것을 남긴다.
+    DstIn,
+    /// 있던 것이 없는 곳에만 새 색을 남긴다.
+    SrcOut,
+    /// 새 색이 없는 곳에만 있던 것을 남긴다.
+    DstOut,
+    /// 있던 것이 있는 곳에만 덧칠한다 (있던 것의 모양은 그대로).
+    SrcAtop,
+    /// 새 색이 있는 곳에만, 있던 것을 위에 둔다.
+    DstAtop,
+    /// 둘 가운데 하나만 있는 곳을 남긴다.
+    Xor,
+    /// 두 색을 곱한다 (어두워진다).
+    Multiply,
+    /// 두 색을 밝은 쪽으로 곱한다 (밝아진다).
+    Screen,
+    /// 두 색을 더한다.
+    Add,
+    /// 둘 가운데 어두운 쪽.
+    Darken,
+    /// 둘 가운데 밝은 쪽.
+    Lighten,
+}
+
+impl Blend {
+    /// 안드로이드의 이름(`PorterDuff.Mode`)으로 찾는다. `OVERLAY`는 없다.
+    pub fn named(name: &str) -> Option<Blend> {
+        Some(match name {
+            "SRC_OVER" => Blend::SrcOver,
+            "SRC" => Blend::Src,
+            "CLEAR" => Blend::Clear,
+            "DST" => Blend::Dst,
+            "DST_OVER" => Blend::DstOver,
+            "SRC_IN" => Blend::SrcIn,
+            "DST_IN" => Blend::DstIn,
+            "SRC_OUT" => Blend::SrcOut,
+            "DST_OUT" => Blend::DstOut,
+            "SRC_ATOP" => Blend::SrcAtop,
+            "DST_ATOP" => Blend::DstAtop,
+            "XOR" => Blend::Xor,
+            "MULTIPLY" => Blend::Multiply,
+            "SCREEN" => Blend::Screen,
+            "ADD" => Blend::Add,
+            "DARKEN" => Blend::Darken,
+            "LIGHTEN" => Blend::Lighten,
+            _ => return None,
+        })
+    }
+
+    /// 새 색과 있던 것에 곱할 몫 (0~255): 결과 = 새 색 × 첫째 + 있던 것 × 둘째.
+    /// `sa`와 `da`는 새 색과 있던 것의 비치지 않는 정도.
+    fn factors(self, sa: u32, da: u32) -> (u32, u32) {
+        match self {
+            Blend::SrcOver => (255, 255 - sa),
+            Blend::Src => (255, 0),
+            Blend::Clear => (0, 0),
+            Blend::Dst => (0, 255),
+            Blend::DstOver => (255 - da, 255),
+            Blend::SrcIn => (da, 0),
+            Blend::DstIn => (0, sa),
+            Blend::SrcOut => (255 - da, 0),
+            Blend::DstOut => (0, 255 - sa),
+            Blend::SrcAtop => (da, 255 - sa),
+            Blend::DstAtop => (255 - da, sa),
+            Blend::Xor => (255 - da, 255 - sa),
+            // 색끼리 셈하는 방식은 [`compose_pixel`]이 따로 셈한다.
+            Blend::Multiply | Blend::Screen | Blend::Add | Blend::Darken | Blend::Lighten => {
+                (255, 255 - sa)
+            }
+        }
+    }
+}
+
+/// 점 하나에 새 색(미리 곱한 것)을 `blend` 방식으로 섞는다. `coverage`(0~255)는 이 점이
+/// 덮인 정도: 덮이지 않은 만큼은 있던 것이 남는다.
+fn compose_pixel(target: &mut u32, source: u32, coverage: u32, blend: Blend) {
+    let old = *target;
+    let (fa, fb) = blend.factors(source >> 24, old >> 24);
+    let keep = 255 - coverage;
+    let (sa, da) = (source >> 24, old >> 24);
+    let mix = |shift: u32| {
+        let (s, d) = ((source >> shift) & 0xFF, (old >> shift) & 0xFF);
+        // 색 값은 비치는 정도가 미리 곱해져 있다.
+        let full = match blend {
+            Blend::Multiply => mul255(s, d) + mul255(s, 255 - da) + mul255(d, 255 - sa),
+            Blend::Screen => s + d - mul255(s, d),
+            Blend::Add => s + d,
+            Blend::Darken if shift != 24 => {
+                mul255(s, 255 - da) + mul255(d, 255 - sa) + mul255(s, da).min(mul255(d, sa))
+            }
+            Blend::Lighten if shift != 24 => {
+                mul255(s, 255 - da) + mul255(d, 255 - sa) + mul255(s, da).max(mul255(d, sa))
+            }
+            // 어둡게·밝게의 비치는 정도는 덧칠과 같다.
+            Blend::Darken | Blend::Lighten => s + mul255(d, 255 - s),
+            _ => mul255(s, fa) + mul255(d, fb),
+        }
+        .min(255);
+        (mul255(full, coverage) + mul255(d, keep)).min(255)
+    };
+    *target = (mix(24) << 24) | (mix(16) << 16) | (mix(8) << 8) | mix(0);
 }
 
 /// 점으로 된 그림. 점은 `0xAARRGGBB`이고, 색 값에 비치는 정도가 미리 곱해져 있다.
@@ -242,7 +349,8 @@ impl Pixmap {
             Blend::Clear => 0,
             _ => premultiply(argb),
         };
-        let replace = blend != Blend::SrcOver || source >> 24 == 255;
+        let replace = matches!(blend, Blend::Src | Blend::Clear)
+            || (blend == Blend::SrcOver && source >> 24 == 255);
         if blend == Blend::SrcOver && source >> 24 == 0 {
             return;
         }
@@ -251,9 +359,13 @@ impl Pixmap {
             let row = &mut self.pixels[start..start + (area.right - area.left) as usize];
             if replace {
                 row.fill(source);
-            } else {
+            } else if blend == Blend::SrcOver {
                 for pixel in row {
                     blend_pixel(pixel, source, 255);
+                }
+            } else {
+                for pixel in row {
+                    compose_pixel(pixel, source, 255, blend);
                 }
             }
         }
@@ -293,9 +405,26 @@ impl Pixmap {
         smooth: bool,
         clip: Clip,
     ) {
+        self.fill_polygons_with(polygons, even_odd, argb, smooth, clip, Blend::SrcOver);
+    }
+
+    /// [`fill_polygons`](Self::fill_polygons)와 같되 섞는 방법을 고른다: 지우기(`Clear`)는
+    /// 덮인 만큼 있던 것을 비우고, 바꿔 칠하기(`Src`)는 덮인 만큼 새 색으로 바꾼다.
+    pub fn fill_polygons_with(
+        &mut self,
+        polygons: &[Vec<(f32, f32)>],
+        even_odd: bool,
+        argb: u32,
+        smooth: bool,
+        clip: Clip,
+        blend: Blend,
+    ) {
         let clip = clip.intersect(self.bounds());
-        let source = premultiply(argb);
-        if clip.is_empty() || source >> 24 == 0 {
+        let source = match blend {
+            Blend::Clear => 0,
+            _ => premultiply(argb),
+        };
+        if clip.is_empty() || (blend == Blend::SrcOver && source >> 24 == 0) {
             return;
         }
         let mut edges = Vec::new();
@@ -412,7 +541,11 @@ impl Pixmap {
                 cover[index] = 0.0;
                 if amount > 0.0 {
                     let coverage = (amount.min(1.0) * 255.0).round() as u32;
-                    blend_pixel(&mut self.pixels[start + index], source, coverage);
+                    let target = &mut self.pixels[start + index];
+                    match blend {
+                        Blend::SrcOver => blend_pixel(target, source, coverage),
+                        _ => compose_pixel(target, source, coverage, blend),
+                    }
                 }
             }
         }
@@ -650,5 +783,47 @@ mod tests {
         let hollow = blank(2, 1);
         faint.draw_pixmap(&hollow, hollow.bounds(), (0.0, 0.0, 2.0, 1.0), 255, clip);
         assert_eq!(faint.pixel(0, 0), Some(0xFF800000));
+    }
+
+    #[test]
+    fn porter_duff_modes_keep_or_cut_what_was_there() {
+        // 왼쪽 절반만 파랗게 칠해 둔 그림에 빨강을 여러 방식으로 덮는다.
+        let after = |blend: Blend| {
+            let mut map = Pixmap::new(4, 1, 0).unwrap();
+            map.fill_area(Clip::new(0, 0, 2, 1), 0xFF0000FF, Blend::Src);
+            map.fill_area(map.bounds(), 0xFFFF0000, blend);
+            (map.pixel(0, 0).unwrap(), map.pixel(3, 0).unwrap())
+        };
+        assert_eq!(after(Blend::SrcAtop), (0xFFFF0000, 0), "있던 곳에만 덧칠");
+        assert_eq!(after(Blend::SrcIn), (0xFFFF0000, 0));
+        assert_eq!(after(Blend::SrcOut), (0, 0xFFFF0000), "없던 곳에만");
+        assert_eq!(
+            after(Blend::DstOver),
+            (0xFF0000FF, 0xFFFF0000),
+            "뒤에 칠하기"
+        );
+        assert_eq!(after(Blend::DstIn), (0xFF0000FF, 0));
+        assert_eq!(after(Blend::DstOut), (0, 0), "새 색이 있는 곳을 지운다");
+        assert_eq!(after(Blend::Xor), (0, 0xFFFF0000));
+        assert_eq!(after(Blend::Dst), (0xFF0000FF, 0));
+        assert_eq!(
+            after(Blend::Multiply),
+            (0xFF000000, 0xFFFF0000),
+            "곱하면 검정"
+        );
+        assert_eq!(after(Blend::Screen), (0xFFFF00FF, 0xFFFF0000));
+        assert_eq!(after(Blend::Add), (0xFFFF00FF, 0xFFFF0000));
+        assert_eq!(after(Blend::Darken), (0xFF000000, 0xFFFF0000));
+        assert_eq!(after(Blend::Lighten), (0xFFFF00FF, 0xFFFF0000));
+    }
+
+    #[test]
+    fn erasing_a_polygon_leaves_a_hole() {
+        let mut map = Pixmap::new(8, 8, 0xFF00FF00).unwrap();
+        let square = vec![(2.0, 2.0), (6.0, 2.0), (6.0, 6.0), (2.0, 6.0)];
+        let all = map.bounds();
+        map.fill_polygons_with(&[square], false, 0xFFFFFFFF, true, all, Blend::Clear);
+        assert_eq!(map.pixel(4, 4), Some(0), "안쪽은 비었다");
+        assert_eq!(map.pixel(0, 0), Some(0xFF00FF00), "바깥은 그대로");
     }
 }

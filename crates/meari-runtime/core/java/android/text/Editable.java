@@ -6,10 +6,10 @@ package android.text;
 
 /**
  * 고칠 수 있는 글. 입력창(EditText)의 getText()가 돌려준다. 고치면 입력창의 글자가
- * 바로 바뀐다. 꾸밈(span)과 글자 거르개(InputFilter)는 없다. 폰의 것과 달리 Appendable은
- * 아니다 (append는 있다).
+ * 바로 바뀐다. 입력창의 글에는 꾸밈(span)이 붙지 않고(받기만 한다) 글자 거르개
+ * (InputFilter)는 부르지 않는다. 폰의 것과 달리 Appendable은 아니다 (append는 있다).
  */
-public interface Editable extends CharSequence {
+public interface Editable extends CharSequence, Spannable {
     Editable replace(int st, int en, CharSequence source, int start, int end);
 
     Editable replace(int st, int en, CharSequence text);
@@ -27,4 +27,10 @@ public interface Editable extends CharSequence {
     Editable append(char text);
 
     void clear();
+
+    void clearSpans();
+
+    void setFilters(InputFilter[] filters);
+
+    InputFilter[] getFilters();
 }

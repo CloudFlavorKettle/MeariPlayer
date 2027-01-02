@@ -1234,6 +1234,8 @@ pub(crate) fn register(runtime: &mut Runtime) -> Result<()> {
                 ("setHintTextColor", "(I)V"),
                 ("setAllCaps", "(Z)V"),
                 ("setLetterSpacing", "(F)V"),
+                ("setTextScaleX", "(F)V"),
+                ("setLinksClickable", "(Z)V"),
                 ("setLineSpacing", "(FF)V"),
                 ("setIncludeFontPadding", "(Z)V"),
             ],
@@ -1248,11 +1250,57 @@ pub(crate) fn register(runtime: &mut Runtime) -> Result<()> {
             "(I)V",
             change(|data, args| data.min_size.1 = int(args, 1).max(0)),
         )
-        .method("setText", "(Ljava/lang/CharSequence;)V", |runtime, args| {
-            let new_text = char_sequence(runtime, args, 1)?;
-            set_text(runtime, this(args), new_text)?;
-            Ok(None)
+        // 글자를 그리는 Paint: 글자 크기를 담은 새 것을 준다. 앱이 이것을 고쳐도 뷰의 글자는
+        // 바뀌지 않는다 (글의 너비를 재는 데 쓰는 앱을 위한 것이다).
+        .method("getPaint", "()Landroid/text/TextPaint;", |runtime, args| {
+            let size = match &view(runtime, this(args))?.widget {
+                Widget::Text { size, .. } => size.unwrap_or(super::ui::FONT_PX),
+                _ => super::ui::FONT_PX,
+            };
+            let class = runtime.find_class("Landroid/text/TextPaint;")?;
+            let paint = runtime.new_object(class)?;
+            runtime.call("Landroid/text/TextPaint;", "<init>()V", &[paint.into()])?;
+            runtime.call_virtual(paint, "setTextSize(F)V", &[Value::Float(size as f32)])?;
+            Ok(Some(paint.into()))
         })
+        .method("setText", "(Ljava/lang/CharSequence;)V", set_styled_text)
+        .method(
+            "setText",
+            "(Ljava/lang/CharSequence;Landroid/widget/TextView$BufferType;)V",
+            set_styled_text,
+        )
+        .method(
+            "setFilters",
+            "([Landroid/text/InputFilter;)V",
+            |runtime, args| {
+                // 글자 수 한도만 입력창의 한도로 옮긴다. 다른 거르개는 부르지 않는다.
+                let filters: Vec<ObjRef> = match reference(args, 1).and_then(|a| runtime.array(a)) {
+                    Some(crate::ArrayData::Ref(slots)) => slots.iter().flatten().copied().collect(),
+                    _ => Vec::new(),
+                };
+                let length_filter =
+                    runtime.find_class("Landroid/text/InputFilter$LengthFilter;")?;
+                let mut max = None;
+                for filter in filters {
+                    if runtime.is_subclass(runtime.class_of(filter), length_filter) {
+                        if let Some(Value::Int(limit)) =
+                            runtime.call_virtual(filter, "getMax()I", &[])?
+                        {
+                            max = Some(limit.max(0) as usize);
+                        }
+                    } else {
+                        runtime.notice("TextView.setFilters (글자 수 한도가 아닌 거르개)");
+                    }
+                }
+                if let Widget::Text {
+                    edit: Some(edit), ..
+                } = &mut view_mut(runtime, this(args))?.widget
+                {
+                    edit.max_length = max;
+                }
+                Ok(None)
+            },
+        )
         .method("setText", "(I)V", |runtime, args| {
             let id = int(args, 1);
             let new_text = match super::resource(runtime, id)? {
@@ -1268,8 +1316,29 @@ pub(crate) fn register(runtime: &mut Runtime) -> Result<()> {
             if edit::is_edit(runtime, object) {
                 let end = edit::length(runtime, object)?;
                 edit::replace(runtime, object, end, end, &added, false)?;
-            } else if let Widget::Text { text, .. } = &mut view_mut(runtime, object)?.widget {
-                text.push_str(&added);
+            } else {
+                let sequence = reference(args, 1);
+                let before = match &view(runtime, object)?.widget {
+                    Widget::Text { text, .. } => text.chars().count(),
+                    _ => 0,
+                };
+                // 덧붙인 글의 꾸밈은 덧붙인 자리만큼 밀어서 더한다.
+                let mut added_spans = text_spans(runtime, sequence, &added)?;
+                for span in &mut added_spans {
+                    span.start += before;
+                    span.end += before;
+                }
+                if let Widget::Text {
+                    text,
+                    spans,
+                    source,
+                    ..
+                } = &mut view_mut(runtime, object)?.widget
+                {
+                    text.push_str(&added);
+                    spans.extend(added_spans);
+                    *source = None;
+                }
                 runtime.request_redraw();
             }
             Ok(None)
@@ -1394,6 +1463,11 @@ pub(crate) fn register(runtime: &mut Runtime) -> Result<()> {
         .method("getSelectionEnd", "()I", selection)
         .method("getText", "()Ljava/lang/CharSequence;", |runtime, args| {
             let text = match &view(runtime, this(args))?.widget {
+                // 앱이 꾸밈 붙은 글을 주었으면 그 글을 그대로 돌려준다.
+                Widget::Text {
+                    source: Some(source),
+                    ..
+                } => return Ok(Some((*source).into())),
                 Widget::Text { text, .. } => text.clone(),
                 _ => String::new(),
             };
@@ -1537,11 +1611,88 @@ fn set_text(runtime: &mut Runtime, object: ObjRef, new_text: String) -> Result<(
         let end = edit::length(runtime, object)?;
         return edit::replace(runtime, object, 0, end, &new_text, true);
     }
-    if let Widget::Text { text, .. } = &mut view_mut(runtime, object)?.widget {
+    if let Widget::Text {
+        text,
+        spans,
+        source,
+        ..
+    } = &mut view_mut(runtime, object)?.widget
+    {
         *text = new_text;
+        spans.clear();
+        *source = None;
     }
     runtime.request_redraw();
     Ok(())
+}
+
+/// `setText(CharSequence)`: 글자를 바꾸고, 꾸밈 붙은 글이면 꾸밈도 옮겨 둔다.
+fn set_styled_text(runtime: &mut Runtime, args: &[Value]) -> Result<Option<Value>> {
+    let (object, sequence) = (this(args), reference(args, 1));
+    let new_text = char_sequence(runtime, args, 1)?;
+    let new_spans = text_spans(runtime, sequence, &new_text)?;
+    set_text(runtime, object, new_text)?;
+    if edit::is_edit(runtime, object) {
+        return Ok(None);
+    }
+    let styled = runtime.find_class("Landroid/text/Spanned;")?;
+    let keep = sequence.filter(|&s| runtime.is_subclass(runtime.class_of(s), styled));
+    if let Widget::Text { spans, source, .. } = &mut view_mut(runtime, object)?.widget {
+        *spans = new_spans;
+        *source = keep;
+    }
+    Ok(None)
+}
+
+/// 글 객체에 붙은 꾸밈 가운데 그릴 줄 아는 것들. 꾸밈 붙은 글이 아니면 비어 있다.
+/// 자바가 세는 자리(UTF-16 단위)를 글자 수로 바꾼다.
+fn text_spans(
+    runtime: &mut Runtime,
+    sequence: Option<ObjRef>,
+    text: &str,
+) -> Result<Vec<super::TextSpan>> {
+    use super::SpanStyle;
+    let Some(sequence) = sequence else {
+        return Ok(Vec::new());
+    };
+    // 보통의 글(String)이 대부분이다: 자바까지 가지 않는다.
+    if runtime.string_value(sequence).is_some() {
+        return Ok(Vec::new());
+    }
+    let described = runtime.call(
+        "Ldev/meari/android/Spans;",
+        "describe(Ljava/lang/CharSequence;)[I",
+        &[sequence.into()],
+    )?;
+    let numbers: Vec<i32> = match described {
+        Some(Value::Ref(Some(array))) => match runtime.array(array) {
+            Some(crate::ArrayData::Int(numbers)) => numbers.clone(),
+            _ => Vec::new(),
+        },
+        _ => Vec::new(),
+    };
+    let mut spans = Vec::new();
+    for quad in numbers.as_chunks::<4>().0 {
+        let (Some(start), Some(end)) = (
+            edit::char_index(text, quad[0]),
+            edit::char_index(text, quad[1]),
+        ) else {
+            continue;
+        };
+        let style = match quad[2] {
+            1 => SpanStyle::Color(quad[3] as u32),
+            2 => SpanStyle::Background(quad[3] as u32),
+            3 => SpanStyle::RelativeSize(quad[3] as f32 / 1000.0),
+            4 => SpanStyle::AbsoluteSize(quad[3]),
+            5 => SpanStyle::Underline,
+            6 => SpanStyle::Strike,
+            _ => continue,
+        };
+        if start < end {
+            spans.push(super::TextSpan { start, end, style });
+        }
+    }
+    Ok(spans)
 }
 
 /// 입력창의 상태를 바꾼다. 입력창이 아닌 뷰에서는 하는 일이 없어서 이름을 적어 둔다.

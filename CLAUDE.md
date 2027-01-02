@@ -70,7 +70,7 @@ crates/
                      Enum, System, ThreadLocal, java.lang.reflect.Array)
     threads.rs       스레드(차례대로 조금씩 돌리기), 잠금(synchronized)·wait·notify, 시계,
                      메인 스레드의 할 일 줄(Handler가 맡긴 것)
-    reflect.rs       이름으로 메서드 찾아 부르기 (Class.getMethod, Method.invoke)
+    reflect.rs       이름으로 메서드 찾아 부르기 (Class.getMethod, Method.invoke), 필드 읽고 쓰기의 밑
     strings.rs       String·StringBuilder·StringBuffer의 메서드, 글자 인코딩, System.arraycopy
     format.rs        서식 문자열 해석 (String.format, printf)
     files.rs         앱이 보는 경로를 이 컴퓨터의 폴더로 잇기, 파일 읽고 쓰기
@@ -485,6 +485,78 @@ ARM 번역, .so 로딩, OpenGL ES, 구글 플레이 서비스, 게임 호환, �
   Box Breathing 0/75 (실제로 동작한다), Sleep Timer(`fr.smarquis.sleeptimer`) 3/47 (화면이 없는
   앱이다: 폰의 빠른 설정 단추로만 쓴다. 메아리에서는 열 것이 없다), Keeply 10/93, Clock 31 12/50
   (홈 화면 위젯), 알람 시계·microtimer 26개씩 (`Parcelable`, `ContentProvider`, 글자 꾸미기 등).
+
+- 그 뒤 글자 꾸미기와 그리기·리플렉션의 빈 곳을 메우고 나서 (아래 "글자 일부만 꾸미기, 그리기의
+  빈 곳"): AdNihilation(0/42)과 Giant Stopwatch(0/95)가 실제로 동작한다. 받아 둔 44개 가운데
+  없는 클래스가 0개인 앱이 21개다. 그다음은 Numeric riddle generator 2/31 (`java.util.zip`),
+  Unix Clock 2/8 (홈 화면 위젯), Sleep Timer 3/47 (빠른 설정 단추), Bouncy 6/43 (`RuntimeShader`),
+  Geological Time Scale 8/62 (`ContentProvider`, XML 읽기), Keeply 10/93, Clock 31 12/50.
+
+### 글자 일부만 꾸미기, 그리기의 빈 곳 (완료)
+- 이때부터 부품마다 테스트 앱을 새로 만들지 않는다 (사용자의 결정: 부품을 먼저 만들고 앱은
+  나중에. 실제 앱이 중요하다). 확인은 실제 앱을 돌려 보는 것과 값싼 검사(진짜 자바와 비교하는
+  검사, Rust 단위 테스트)로 한다.
+- 이것으로 새로 되는 앱 (F-Droid의 오픈소스 앱. 저장소에 넣지 않는다. 폰 모양 창의 Wine에서
+  눌러 봤다):
+  - Giant Stopwatch(`omegacentauri.mobi.simplestopwatch`. 처음 조사 때 51/101로 가장 멀던 앱):
+    화면 가득한 숫자가 뜨고 "Start"를 누르면 흐르고 "Stop"으로 멈춘다. 설정·메뉴·시계 방식,
+    소리, 말하기(없다)는 보지 않았다. 톱니·줄 모양 단추의 그림에 색이 입혀지지 않는다.
+  - AdNihilation(`com.trianguloy.adnihilation`): 설명 글과 아래쪽의 가짜 광고가 뜨고, "Load
+    random ad"로 광고가 바뀌고, 광고를 끌면 점수가 오른다. 긁힌 자국이 제대로 보이는지는
+    확인하지 못했다.
+- 글자 일부만 꾸미기 (`android.text`의 `Spannable`·`SpannableString`·`SpannableStringBuilder`·
+  `SpannedString`, `android.text.style`의 꾸밈들; 자바로 썼다): 글의 어느 자리부터 어느 자리까지에
+  무엇이 붙었는지를 담는다. `TextView.setText`·`append`가 꾸밈 붙은 글을 받으면 런타임이 그릴 줄
+  아는 꾸밈을 옮겨 두고(`Widget::Text`의 `spans`), 그릴 때 꾸밈이 바뀌는 자리마다 글을 토막 내
+  그린다 (`ui.rs`의 `styled_pieces`). `getText()`는 앱이 준 그 글 객체를 돌려준다.
+  - 그리는 꾸밈: 글자색(`ForegroundColorSpan`), 바탕색(`BackgroundColorSpan`), 크기
+    (`RelativeSizeSpan`·`AbsoluteSizeSpan`), 밑줄(`UnderlineSpan`), 가운데 줄
+    (`StrikethroughSpan`). 링크(`ClickableSpan`·`URLSpan`)는 파란 글자에 밑줄로 보인다.
+  - 기억만 하는 꾸밈: 굵게·기울임(`StyleSpan`), 글꼴(`TypefaceSpan`), 위·아래 첨자, 글 사이의
+    그림(`ImageSpan`), 탭 자리, 들여 쓰기. 처음 만나면 알림을 남긴다.
+  - 폰과 다른 점: 링크를 눌러도 `onClick`이 불리지 않는다 (어느 글자가 눌렸는지 찾는 일이 없다).
+    크기가 다른 글자가 섞이면 줄을 접는 자리는 기본 크기로 어림하고, 모든 줄의 높이가 가장 큰
+    글자에 맞춰진다. 입력창(`EditText`)의 글에는 꾸밈이 붙지 않는다 (받기만 한다).
+    `SpannableStringBuilder`에서 넣는 자리에 닿은 꾸밈은 넣은 글을 품지 않고, 글이 바뀌는 것을
+    지켜보는 꾸밈(`TextWatcher`·`SpanWatcher`)은 부르지 않는다. `Html.fromHtml`은 여전히 꾸밈을
+    버린다.
+  - `InputFilter`(와 `LengthFilter`·`AllCaps`): `TextView.setFilters`는 글자 수 한도만 입력창의
+    한도로 옮기고 다른 거르개는 부르지 않는다. `TextView.BufferType`은 가리지 않는다.
+- 그리기:
+  - 섞는 방식 (`Paint.setXfermode(PorterDuffXfermode)`, `Canvas.drawColor(색, 방식)`): 있는 곳·
+    없는 곳을 가리는 열두 가지(`CLEAR`, `SRC`, `SRC_ATOP`, `DST_OUT` 등)와 색끼리 셈하는 다섯
+    가지(`MULTIPLY`, `SCREEN`, `ADD`, `DARKEN`, `LIGHTEN`). `OVERLAY`는 덧칠이 된다. 도형을
+    그릴 때 따르고, 그림(`drawBitmap`)과 글자를 그릴 때는 따르지 않는다.
+  - 호 (`Canvas.drawArc`, `Path.arcTo`·`addArc`): 90도 이하의 토막마다 굽은 선 하나로 그린다.
+  - `Matrix`(자바로 썼다): 옮기기·늘이기·돌리기·기울이기와 그 앞뒤 곱하기, 거꾸로, 점·네모
+    옮기기. 원근은 없다. 쓰이는 곳은 `Path.transform`뿐이다: `Canvas`에 행렬을 통째로 거는 것
+    (`concat`·`setMatrix`)과 그림을 행렬로 그리는 것은 아직 없다.
+  - `Path`의 `transform`·`offset`·`computeBounds`(굽은 선은 조절점까지 넣어 넉넉하게 센다).
+  - `Paint`의 `setTextScaleX`·`setUnderlineText`·`setStrikeThruText`(기억만 한다),
+    `TextView.getPaint()`(글자 크기를 담은 새 `TextPaint`를 준다. 고쳐도 뷰는 바뀌지 않는다).
+- 몸짓 (`GestureDetector`와 `SimpleOnGestureListener`; 자바로 썼다): 톡 치기, 두 번 치기, 길게
+  누르기, 밀기, 튕기기. 튕기는 빠르기는 마지막 두 터치 사이의 빠르기로 어림한다.
+- 화면의 `dispatchTouchEvent`: 앱의 화면이 재정의했으면 폰에서처럼 터치가 먼저 거기로 가고,
+  앱이 `super`를 부르면 뷰들에게 간다 (대화 상자가 떠 있는 동안은 대화 상자가 바로 받는다).
+- 화면을 담는 틀 (`findViewById(android.R.id.content)`): 폰에서는 화면마다 언제나 있는
+  `FrameLayout`이다. 메아리는 앱이 찾을 때 처음 만들어 지금의 화면을 그 안으로 옮긴다 (찾지 않는
+  앱의 화면은 틀 없이 그대로다). 그 뒤의 `setContentView`는 틀 안의 것만 바꾼다.
+- 필드 리플렉션 (`java.lang.reflect.Field`; 자바로 썼고 밑은 `reflect.rs`):
+  `Class.getDeclaredFields`·`getDeclaredField`·`getFields`·`getField`, `Field`의 `get`·`set`과
+  타입별 읽고 쓰기, `getName`·`getType`·`getDeclaringClass`. 접근 제한(private 등)을 가리지 않고
+  (`getFields`도 public이 아닌 것까지 준다), `getModifiers`는 static인지만 맞고, 필드에 붙은
+  주석과 제네릭 타입은 모른다. 런타임이 Rust로 구현한 클래스의 필드는 static만 보인다.
+- 그 밖: `PreferenceManager.setDefaultValues`(설정 화면 XML의 기본값을 저장소에 적는다),
+  `StringBuilder.replace`, `Activity.startLockTask`(받기만 한다), `PackageManager.
+  getInstallerPackageName`(null), `KeyEvent.getScanCode`(0).
+- 확인: 실제 앱 둘(위), `ui.rs`의 단위 테스트(꾸밈이 바뀌는 자리에서 토막 나는지, 둘째 줄이 제
+  자리의 꾸밈을 읽는지), `graphics.rs`(경로를 옮기고 돌린 뒤의 에워싸는 네모), `pixmap.rs`
+  (섞는 방식 열일곱 가지의 결과, 다각형으로 지우기), 진짜 자바와 비교하는 검사에
+  `StringBuilder.replace`를 더했다.
+- 테스트 앱이 없어 확인하지 못한 것: `SpannableStringBuilder`에 글을 넣고 지울 때 꾸밈 자리가
+  맞게 따라가는지, `Matrix`의 셈, `GestureDetector`의 두 번 치기·튕기기, 필드에 값 쓰기
+  (`Field.set`), 호가 제 모양으로 그려지는지. 이것들은 실제 앱이 쓰는 길에서만 돌아 봤거나
+  (AdNihilation의 꾸민 글·호·필드 읽기, Giant Stopwatch의 경로 옮기기·몸짓) 아예 돌지 않았다.
 
 ### 알림, 알람, 서비스, 방송 받기 (완료)
 - 이것으로 Box Breathing(`dev.cosmoslab.boxbreathing`. F-Droid의 오픈소스 앱. 저장소에 넣지
@@ -1217,7 +1289,7 @@ ARM 번역, .so 로딩, OpenGL ES, 구글 플레이 서비스, 게임 호환, �
 - 런타임에서 미뤄 둔 것: 메서드 핸들 명령어 넷(`invoke-polymorphic`, `invoke-custom`,
   `const-method-handle`, `const-method-type`; 만나면 이름을 담은 오류로 멈춘다),
   예외의 `getStackTrace`(`printStackTrace`는 설명과 아는 만큼의 자리를 표준 오류에
-  적는다), 리플렉션의 대부분(`Class.getMethod`·`forName`과 `Method.invoke`만 있다),
+  적는다), 리플렉션의 대부분(`Class.getMethod`·`forName`, `Method.invoke`, 필드 읽고 쓰기만 있다),
   런타임이 속을 따로 쥔 객체(뷰, 그림 등)의 `clone()`.
 - 자바 기본 부품에서 아직 없는 것: `RandomAccessFile`, 파일 채널, `Locale`의 언어별 동작(이름만 담는다), `Charset` 객체,
   `java.util.concurrent`, `java.text`의 나머지(`MessageFormat` 등), `java.nio`, `Character`의 유니코드

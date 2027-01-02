@@ -51,7 +51,8 @@ public class Html {
 
         @SuppressWarnings("unchecked")
         public <T> T[] getSpans(int start, int end, Class<T> type) {
-            return (T[]) new Object[0];
+            Class<?> element = type == null ? Object.class : type;
+            return (T[]) java.lang.reflect.Array.newInstance(element, 0);
         }
 
         public int getSpanStart(Object tag) {
