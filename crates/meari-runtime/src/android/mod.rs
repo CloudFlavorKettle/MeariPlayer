@@ -966,6 +966,9 @@ pub fn register(runtime: &mut Runtime) -> Result<()> {
                         "Landroid/content/ClipboardManager;" => "clipboard",
                         "Landroid/media/AudioManager;" => "audio",
                         "Landroid/os/Vibrator;" => "vibrator",
+                        "Landroid/app/NotificationManager;" => "notification",
+                        "Landroid/app/AlarmManager;" => "alarm",
+                        "Landroid/os/PowerManager;" => "power",
                         "Landroid/hardware/SensorManager;" => "sensor",
                         "Landroid/view/inputmethod/InputMethodManager;" => "input_method",
                         _ => {
@@ -1061,6 +1064,23 @@ pub fn register(runtime: &mut Runtime) -> Result<()> {
                 };
                 runtime.call_virtual(dir, "list()[Ljava/lang/String;", &[])
             }),
+    )?;
+
+    // 다른 Context를 감싼 Context (서비스의 부모). 메아리의 Context는 어느 것이나 같은 일을
+    // 하므로 감싼 것을 따로 두지 않는다.
+    runtime.define_class(
+        NativeClass::new("Landroid/content/ContextWrapper;", Some(CONTEXT))
+            .method("<init>", "(Landroid/content/Context;)V", |_, _| Ok(None))
+            .method(
+                "attachBaseContext",
+                "(Landroid/content/Context;)V",
+                |_, _| Ok(None),
+            )
+            .method(
+                "getBaseContext",
+                "()Landroid/content/Context;",
+                |runtime, _| Ok(Some(parts::application(runtime)?.into())),
+            ),
     )?;
 
     // 앱 전체에 하나 있는 객체. 앱이 물려받아 onCreate에서 준비할 것을 준비한다.

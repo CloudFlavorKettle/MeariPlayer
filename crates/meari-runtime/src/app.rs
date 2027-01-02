@@ -360,9 +360,35 @@ impl App {
         screens::top(&self.runtime).is_none()
     }
 
-    /// 앱을 닫는다: 폰에서처럼 `onPause` → `onStop` → `onDestroy`를 부른다.
+    /// 앱을 닫는다: 폰에서처럼 `onPause` → `onStop` → `onDestroy`를 부르고, 떠 있는 서비스도
+    /// 끝낸다.
     pub fn close(&mut self) -> Result<()> {
-        screens::shut_down(&mut self.runtime)
+        screens::shut_down(&mut self.runtime)?;
+        self.runtime
+            .call("Ldev/meari/android/Components;", "shutdown()V", &[])?;
+        Ok(())
+    }
+
+    /// 앱이 지금 띄워 둔 알림들 (띄운 순서대로).
+    pub fn notifications(&self) -> &[crate::AppNotification] {
+        &self.runtime.notifications
+    }
+
+    /// 알림이 뜨고 거둬진 일들. 지난번에 꺼낸 뒤로 생긴 것만 돌려준다.
+    pub fn take_notification_events(&mut self) -> Vec<crate::NotificationEvent> {
+        std::mem::take(&mut self.runtime.notification_events)
+    }
+
+    /// 사용자가 알림을 눌렀다: 알림에 적어 둔 일(화면 열기 등)을 한다.
+    pub fn notification_clicked(&mut self, key: &str) -> Result<()> {
+        let key = self.runtime.new_string(key)?;
+        self.runtime.call(
+            "Landroid/app/NotificationManager;",
+            "clicked(Ljava/lang/String;)V",
+            &[key.into()],
+        )?;
+        self.runtime.run_pending()?;
+        Ok(())
     }
 
     /// 앱이 부른 것 가운데 받아 주기만 하고 아직 하는 일이 없는 기능들의 이름.

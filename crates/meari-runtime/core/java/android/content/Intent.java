@@ -48,6 +48,9 @@ public class Intent {
         target = other.target;
         flags = other.flags;
         extras = other.extras == null ? null : new Bundle(other.extras);
+        targetPackage = other.targetPackage;
+        categories = other.categories == null ? null
+                : new java.util.HashSet<String>(other.categories);
     }
 
     public Intent(String action) {
@@ -125,6 +128,10 @@ public class Intent {
     }
 
     public Intent addCategory(String category) {
+        if (categories == null) {
+            categories = new java.util.HashSet<String>();
+        }
+        categories.add(category);
         return this;
     }
 
@@ -168,6 +175,71 @@ public class Intent {
     }
 
     private String targetPackage;
+    private java.util.HashSet<String> categories;
+
+    /** 가리키는 부품(꾸러미와 클래스 이름). 이 앱의 클래스면 그 클래스로 이어 둔다. */
+    public Intent setComponent(ComponentName component) {
+        target = null;
+        if (component != null) {
+            setClassName(component.getPackageName(), component.getClassName());
+        }
+        return this;
+    }
+
+    public ComponentName getComponent() {
+        return target == null ? null
+                : new ComponentName(dev.meari.android.Host.packageName(), target.getName());
+    }
+
+    public Intent setClassName(String packageName, String className) {
+        try {
+            target = Class.forName(className);
+        } catch (ClassNotFoundException e) {
+            target = null;
+            dev.meari.android.Host.notice("Intent.setClassName (이 앱에 없는 클래스: " + className + ")");
+        }
+        return this;
+    }
+
+    public Intent setClassName(Context packageContext, String className) {
+        return setClassName((String) null, className);
+    }
+
+    public java.util.Set<String> getCategories() {
+        return categories;
+    }
+
+    public boolean hasCategory(String category) {
+        return categories != null && categories.contains(category);
+    }
+
+    public void removeCategory(String category) {
+        if (categories != null) {
+            categories.remove(category);
+        }
+    }
+
+    private static boolean same(Object a, Object b) {
+        return a == null ? b == null : a.equals(b);
+    }
+
+    /** 덧붙인 값(extras)을 빼고 같은 부탁인가. */
+    public boolean filterEquals(Intent other) {
+        return other != null && same(action, other.action)
+                && same(data == null ? null : data.toString(),
+                        other.data == null ? null : other.data.toString())
+                && same(type, other.type) && target == other.target
+                && same(targetPackage, other.targetPackage)
+                && same(categories, other.categories);
+    }
+
+    public int filterHashCode() {
+        int code = action == null ? 0 : action.hashCode();
+        if (target != null) {
+            code += target.getName().hashCode();
+        }
+        return code;
+    }
 
     public Intent putExtra(String name, String value) {
         extras().putString(name, value);

@@ -12,6 +12,24 @@ public class View {
         boolean onLongClick(View v);
     }
 
+    /** 도움 기능(화면 읽어 주기 등)에 뷰를 설명하는 일을 대신 맡는 것. 메아리는 부르지 않는다. */
+    public static class AccessibilityDelegate {
+        public AccessibilityDelegate() {
+        }
+
+        public void onInitializeAccessibilityNodeInfo(View host,
+                android.view.accessibility.AccessibilityNodeInfo info) {
+        }
+
+        public void sendAccessibilityEvent(View host, int eventType) {
+        }
+
+        public boolean performAccessibilityAction(View host, int action,
+                android.os.Bundle args) {
+            return false;
+        }
+    }
+
     public interface OnApplyWindowInsetsListener {
         WindowInsets onApplyWindowInsets(View v, WindowInsets insets);
     }

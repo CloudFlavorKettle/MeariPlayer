@@ -54,6 +54,18 @@ public class Paint {
         return color;
     }
 
+    /** 글꼴: 메아리는 글꼴을 바꾸지 못해서 기억만 한다. */
+    public Typeface setTypeface(Typeface typeface) {
+        this.typeface = typeface;
+        return typeface;
+    }
+
+    public Typeface getTypeface() {
+        return typeface;
+    }
+
+    private Typeface typeface;
+
     public void setColor(int color) {
         this.color = color;
     }

@@ -16,6 +16,8 @@ pub mod shortcut;
 #[cfg(windows)]
 pub mod speaker;
 #[cfg(windows)]
+pub mod tray;
+#[cfg(windows)]
 pub mod win32;
 
 /// 창 안쪽(그리는 영역)의 처음 크기. 창 없이 실행할 때의 화면 크기이기도 하다.

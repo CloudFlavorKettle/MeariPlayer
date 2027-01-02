@@ -30,6 +30,8 @@ const USAGE: &str = "\
   meari run <apk> --keydown 키 / --keyup 키
                          키를 누르거나 뗌 (left, right, up, down, back, enter, space, menu, a~z, 0~9,
                          backspace, delete, home, end)
+  meari run <apk> --notification
+                         앱이 띄운 알림 가운데 가장 나중 것을 누름
   meari run <apk> --type 글자
                          키보드로 글자를 침 (입력창에 들어감)
   meari run <apk> --drag X1,Y1,X2,Y2 / --wheel X,Y,칸
@@ -412,6 +414,8 @@ enum Step {
     Drag((i32, i32), (i32, i32)),
     /// 키보드로 글자를 친다.
     Type(String),
+    /// 가장 나중에 뜬 알림을 누른다.
+    Notification,
     /// `(x, y)`에서 마우스 휠을 굴린다. 셋째 값은 칸 수 (양수면 아래로).
     Wheel(i32, i32, i32),
     /// 앱의 시간을 이만큼(밀리초) 흘려보낸다. 진짜로 기다리지 않고 앱의 시계를 돌린다.
@@ -472,6 +476,7 @@ fn parse_run_options(args: &[&str]) -> Option<RunOptions> {
                 options.steps.push(Step::Wheel(x, y, notches));
             }
             "--type" => options.steps.push(Step::Type(args.next()?.to_string())),
+            "--notification" => options.steps.push(Step::Notification),
             "--keydown" => {
                 options
                     .steps
@@ -551,6 +556,28 @@ impl Screen {
             #[cfg(windows)]
             Screen::Window(window) => Ok(window.wheel(x, y, notches)?),
         }
+    }
+
+    /// 앱이 지금 띄워 둔 알림들.
+    fn notifications(&self) -> Vec<meari_runtime::AppNotification> {
+        match self {
+            Screen::Headless(app, _) => app.notifications().to_vec(),
+            #[cfg(windows)]
+            Screen::Window(window) => window.notifications(),
+        }
+    }
+
+    /// 가장 나중에 뜬 알림을 누른다. 떠 있는 알림이 없으면 `false`.
+    fn click_notification(&mut self) -> Result<bool, Box<dyn std::error::Error>> {
+        let Some(last) = self.notifications().pop() else {
+            return Ok(false);
+        };
+        match self {
+            Screen::Headless(app, _) => app.notification_clicked(&last.key)?,
+            #[cfg(windows)]
+            Screen::Window(window) => window.click_notification()?,
+        }
+        Ok(true)
     }
 
     /// 키보드로 글자를 친다. 입력창이 받았으면 `true`.
@@ -652,6 +679,13 @@ fn cmd_run(path: &str, options: RunOptions) -> Result<(), Box<dyn std::error::Er
                     println!("({x}, {y})에서 휠 {notches}칸 → 밀 것이 없습니다.");
                 }
             }
+            Step::Notification => {
+                if screen.click_notification()? {
+                    println!("알림 누름 → 앱에 알렸습니다.");
+                } else {
+                    println!("알림 누름 → 떠 있는 알림이 없습니다.");
+                }
+            }
             Step::Type(ref typed) => {
                 if screen.type_text(typed)? {
                     println!("{typed:?} 침 → 입력창이 받았습니다.");
@@ -740,6 +774,19 @@ fn print_screen(screen: &mut Screen) -> Result<(), Box<dyn std::error::Error>> {
             DrawCommand::Clip { rect: None } => println!("  다시 어디에나 그림"),
             DrawCommand::Text { text, x, y, .. } => println!("  글자 ({x}, {y}) {text:?}"),
         }
+    }
+    // 앱이 띄워 둔 알림 (창에서는 윈도우의 알림으로 보인다).
+    for notification in screen.notifications() {
+        println!(
+            "  앱 알림 {:?} — {:?}{}",
+            notification.title,
+            notification.text,
+            if notification.ongoing {
+                " (계속 떠 있음)"
+            } else {
+                ""
+            }
+        );
     }
     Ok(())
 }

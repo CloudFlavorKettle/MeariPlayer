@@ -1297,18 +1297,101 @@ pub(crate) fn context_methods(class: NativeClass) -> NativeClass {
         "Context",
         &[
             ("setTheme", "(I)V"),
-            ("sendBroadcast", "(Landroid/content/Intent;)V"),
-            (
-                "registerReceiver",
-                "(Landroid/content/BroadcastReceiver;Landroid/content/IntentFilter;)Landroid/content/Intent;",
-            ),
-            ("unregisterReceiver", "(Landroid/content/BroadcastReceiver;)V"),
-            (
-                "startService",
-                "(Landroid/content/Intent;)Landroid/content/ComponentName;",
-            ),
-            ("stopService", "(Landroid/content/Intent;)Z"),
         ],
+    )
+    // 서비스와 방송 받기: 자바 쪽(`Components`)이 맡는다. 이 Context와 받은 값들을 그대로 넘긴다.
+    .method(
+        "startService",
+        "(Landroid/content/Intent;)Landroid/content/ComponentName;",
+        |runtime, args| {
+            components(
+                runtime,
+                "startService(Landroid/content/Context;Landroid/content/Intent;)Landroid/content/ComponentName;",
+                &args[..2],
+            )
+        },
+    )
+    .method(
+        "startForegroundService",
+        "(Landroid/content/Intent;)Landroid/content/ComponentName;",
+        |runtime, args| {
+            components(
+                runtime,
+                "startService(Landroid/content/Context;Landroid/content/Intent;)Landroid/content/ComponentName;",
+                &args[..2],
+            )
+        },
+    )
+    .method("stopService", "(Landroid/content/Intent;)Z", |runtime, args| {
+        components(
+            runtime,
+            "stopService(Landroid/content/Context;Landroid/content/Intent;)Z",
+            &args[..2],
+        )
+    })
+    .method(
+        "bindService",
+        "(Landroid/content/Intent;Landroid/content/ServiceConnection;I)Z",
+        |runtime, args| {
+            components(
+                runtime,
+                "bindService(Landroid/content/Context;Landroid/content/Intent;Landroid/content/ServiceConnection;I)Z",
+                &args[..4],
+            )
+        },
+    )
+    .method(
+        "unbindService",
+        "(Landroid/content/ServiceConnection;)V",
+        |runtime, args| {
+            components(
+                runtime,
+                "unbindService(Landroid/content/Context;Landroid/content/ServiceConnection;)V",
+                &args[..2],
+            )
+        },
+    )
+    .method(
+        "registerReceiver",
+        "(Landroid/content/BroadcastReceiver;Landroid/content/IntentFilter;)Landroid/content/Intent;",
+        |runtime, args| components(runtime, REGISTER_RECEIVER, &args[..3]),
+    )
+    // 누가 보낸 것을 받을지 정하는 꼴(안드로이드 13): 앱 밖에서 오는 방송이 없으니 같다.
+    .method(
+        "registerReceiver",
+        "(Landroid/content/BroadcastReceiver;Landroid/content/IntentFilter;I)Landroid/content/Intent;",
+        |runtime, args| components(runtime, REGISTER_RECEIVER, &args[..3]),
+    )
+    .method(
+        "registerReceiver",
+        "(Landroid/content/BroadcastReceiver;Landroid/content/IntentFilter;Ljava/lang/String;Landroid/os/Handler;)Landroid/content/Intent;",
+        |runtime, args| components(runtime, REGISTER_RECEIVER, &args[..3]),
+    )
+    .method(
+        "unregisterReceiver",
+        "(Landroid/content/BroadcastReceiver;)V",
+        |runtime, args| {
+            components(
+                runtime,
+                "unregisterReceiver(Landroid/content/Context;Landroid/content/BroadcastReceiver;)V",
+                &args[..2],
+            )
+        },
+    )
+    .method(
+        "sendBroadcast",
+        "(Landroid/content/Intent;)V",
+        |runtime, args| components(runtime, SEND_BROADCAST, &args[..2]),
+    )
+    .method(
+        "sendBroadcast",
+        "(Landroid/content/Intent;Ljava/lang/String;)V",
+        |runtime, args| components(runtime, SEND_BROADCAST, &args[..2]),
+    )
+    .method(
+        "sendOrderedBroadcast",
+        "(Landroid/content/Intent;Ljava/lang/String;)V",
+        |runtime, args| components(runtime, SEND_BROADCAST, &args[..2]),
     )
     // 다른 앱의 자료를 읽는 곳과 테마: 물으면 "없다"고 답하는 것들을 내준다.
     .method(
@@ -1544,6 +1627,50 @@ pub(crate) fn register_app_info(runtime: &mut Runtime) {
             string_or_null(runtime, name)
         },
     );
+    // 알림: 띄운 것을 적어 두고 창에 알린다. 같은 이름이면 내용을 바꾼다.
+    runtime.register_intrinsic(
+        HOST,
+        "notifyPost",
+        "(Ljava/lang/String;Ljava/lang/String;Ljava/lang/String;Z)V",
+        |runtime, args| {
+            let made = crate::AppNotification {
+                key: text_argument(runtime, args, 0).unwrap_or_default(),
+                title: text_argument(runtime, args, 1).unwrap_or_default(),
+                text: text_argument(runtime, args, 2).unwrap_or_default(),
+                ongoing: int(args, 3) != 0,
+            };
+            match runtime
+                .notifications
+                .iter_mut()
+                .find(|existing| existing.key == made.key)
+            {
+                // 내용이 그대로면(진행 알림을 같은 글로 다시 띄우는 앱) 다시 알리지 않는다.
+                Some(existing) if *existing == made => return Ok(None),
+                Some(existing) => *existing = made.clone(),
+                None => runtime.notifications.push(made.clone()),
+            }
+            runtime
+                .notification_events
+                .push(crate::NotificationEvent::Posted(made));
+            Ok(None)
+        },
+    );
+    runtime.register_intrinsic(
+        HOST,
+        "notifyCancel",
+        "(Ljava/lang/String;)V",
+        |runtime, args| {
+            let key = text_argument(runtime, args, 0).unwrap_or_default();
+            let before = runtime.notifications.len();
+            runtime.notifications.retain(|existing| existing.key != key);
+            if runtime.notifications.len() != before {
+                runtime
+                    .notification_events
+                    .push(crate::NotificationEvent::Cancelled(key));
+            }
+            Ok(None)
+        },
+    );
     // 공유 저장소의 뿌리. 이어져 있으면 폴더를 만들어 두고 그 File을, 아니면 null을 준다.
     runtime.register_intrinsic(HOST, "sharedStorage", "()Ljava/io/File;", |runtime, _| {
         super::shared_dir(runtime, "", "Environment.getExternalStorageDirectory")
@@ -1745,6 +1872,14 @@ pub(crate) fn register_host(runtime: &mut Runtime) {
             Ok(Some(Value::Ref(made)))
         },
     );
+}
+
+const REGISTER_RECEIVER: &str = "registerReceiver(Landroid/content/Context;Landroid/content/BroadcastReceiver;Landroid/content/IntentFilter;)Landroid/content/Intent;";
+const SEND_BROADCAST: &str = "sendBroadcast(Landroid/content/Context;Landroid/content/Intent;)V";
+
+/// 자바로 쓴 서비스·방송 관리(`dev.meari.android.Components`)의 메서드를 부른다.
+fn components(runtime: &mut Runtime, key: &str, args: &[Value]) -> Result<Option<Value>> {
+    runtime.call("Ldev/meari/android/Components;", key, args)
 }
 
 #[cfg(test)]

@@ -316,6 +316,37 @@ fn an_app_that_makes_sound_runs() {
     }
 }
 
+/// 알림을 띄우는 앱: 띄운 알림이 화면 내용 끝에 나오고, 누르면 알림에 적어 둔 화면이 열린다.
+/// 윈도우에서는 진짜 창이 알림 영역에 아이콘을 놓아 보는 길과, 알림을 눌렀다는 메시지를 받는
+/// 길을 거친다 (알림 영역이 없어도 앱은 그대로 돈다).
+#[test]
+fn notifications_are_shown_and_can_be_clicked() {
+    let apk = concat!(
+        env!("CARGO_MANIFEST_DIR"),
+        "/../../tests/fixtures/alarm.apk"
+    );
+    let output = stdout(&[
+        "run",
+        apk,
+        "--notification",
+        "--click",
+        "240,120",
+        "--notification",
+    ]);
+    assert!(
+        output.contains("알림 누름 → 떠 있는 알림이 없습니다."),
+        "{output}"
+    );
+    assert!(
+        output.contains("앱 알림 \"메아리 알람\" — \"눌러서 열기\""),
+        "{output}"
+    );
+    assert!(output.contains("알림 누름 → 앱에 알렸습니다."), "{output}");
+    let screens = screens(&output);
+    let last = screens.last().unwrap();
+    assert_eq!(last, &["자세히: 알림에서 옴"], "{output}");
+}
+
 /// `--memory`는 끝낼 때 앱의 객체 수와 쓰레기 수집 횟수를 알려 준다.
 #[test]
 fn memory_report_is_printed_on_request() {

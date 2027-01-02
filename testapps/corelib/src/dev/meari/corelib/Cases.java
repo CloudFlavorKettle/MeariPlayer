@@ -1306,6 +1306,90 @@ public class Cases {
         return out.toString();
     }
 
+    // 요즘 자바에 덧붙은 것들: 내림 나눗셈, 넘침을 알리는 셈, 값의 해시, 바이트 버퍼, 람다용 인터페이스.
+    public static String newerAdditions() {
+        StringBuilder out = new StringBuilder();
+        int[][] pairs = {{7, 2}, {-7, 2}, {7, -2}, {-7, -2}, {6, 3}, {-6, 3}, {0, 5},
+                {Integer.MIN_VALUE, -1}};
+        for (int[] pair : pairs) {
+            out.append(Math.floorDiv(pair[0], pair[1])).append('/')
+                    .append(Math.floorMod(pair[0], pair[1])).append(' ');
+        }
+        out.append(Math.floorDiv(-7000000000L, 3L)).append('/')
+                .append(Math.floorMod(-7000000000L, 3L)).append(' ')
+                .append(Math.floorDiv(Long.MIN_VALUE, -1L));
+        try {
+            Math.floorDiv(1, 0);
+            out.append(" 나눔");
+        } catch (ArithmeticException e) {
+            out.append(" 0으로");
+        }
+        out.append(' ').append(Math.addExact(2, 3)).append(Math.multiplyExact(4L, 5L))
+                .append(Math.subtractExact(1, 2)).append(Math.toIntExact(99L));
+        try {
+            Math.addExact(Integer.MAX_VALUE, 1);
+            out.append(" 더함");
+        } catch (ArithmeticException e) {
+            out.append(" 넘침");
+        }
+        try {
+            Math.multiplyExact(Long.MAX_VALUE, 2L);
+            out.append(" 곱함");
+        } catch (ArithmeticException e) {
+            out.append(" 넘침");
+        }
+        out.append(' ').append(Integer.hashCode(-5)).append(Long.hashCode(1L << 40))
+                .append(Boolean.hashCode(true)).append(Boolean.hashCode(false))
+                .append(Character.hashCode('A'));
+        out.append(' ').append(Integer.sum(2, 3)).append(Integer.max(2, 3)).append(Integer.min(2, 3))
+                .append(Long.sum(2L, 3L)).append(Long.max(-2L, -3L)).append(Long.min(-2L, -3L));
+
+        java.nio.ByteBuffer buffer = java.nio.ByteBuffer.allocate(20);
+        buffer.putInt(0x01020304).putShort((short) 0x0506).put((byte) 7);
+        buffer.order(java.nio.ByteOrder.LITTLE_ENDIAN).putInt(0x01020304).putLong(-2L);
+        out.append('|').append(buffer.position()).append(buffer.remaining())
+                .append(Arrays.toString(Arrays.copyOf(buffer.array(), 12)));
+        buffer.flip();
+        out.append(buffer.limit()).append(buffer.order(java.nio.ByteOrder.BIG_ENDIAN).getInt())
+                .append(' ').append(buffer.getShort()).append(buffer.get());
+        buffer.order(java.nio.ByteOrder.LITTLE_ENDIAN);
+        out.append(' ').append(Integer.toHexString(buffer.getInt())).append(buffer.getLong())
+                .append(buffer.hasRemaining()).append(buffer.getShort(4));
+        try {
+            buffer.get();
+            out.append(" 읽힘");
+        } catch (java.nio.BufferUnderflowException e) {
+            out.append(" 모자람");
+        }
+        try {
+            java.nio.ByteBuffer.allocate(1).putShort((short) 1);
+            out.append(" 써짐");
+        } catch (java.nio.BufferOverflowException e) {
+            out.append(" 넘침");
+        }
+        java.nio.ByteBuffer wrapped = java.nio.ByteBuffer.wrap(new byte[] {1, 2, 3, 4, 5}, 1, 3);
+        out.append(' ').append(wrapped.remaining()).append(wrapped.get()).append(wrapped.get(0))
+                .append(wrapped.putShort(1, (short) 0x0a0b).getShort(1));
+        try {
+            wrapped.putDouble(0, 1.5);
+            out.append(" 써짐");
+        } catch (IndexOutOfBoundsException e) {
+            out.append(" 자리없음");
+        }
+        java.nio.ByteBuffer part = wrapped.slice();
+        out.append(' ').append(part.capacity()).append(part.position()).append(part.get(0))
+                .append(part.put(0, (byte) 9).get(0)).append(wrapped.get(2));
+
+        java.util.function.IntFunction<String> stars = n -> "*" + n;
+        java.util.function.Function<String, Integer> length = String::length;
+        java.util.function.Supplier<String> word = () -> "낱말";
+        java.util.function.Predicate<String> empty = String::isEmpty;
+        java.util.function.BiFunction<Integer, Integer, Integer> add = Integer::sum;
+        out.append('|').append(stars.apply(3)).append(length.apply("넷글자임")).append(word.get())
+                .append(empty.test("")).append(add.apply(4, 5));
+        return out.toString();
+    }
+
     // org.json은 진짜 자바에 없어서, 기대 결과를 만들 때는 메아리가 가져온 것과 같은 소스를 함께
     // 컴파일해 돌린다 (build.sh). 같은 코드가 메아리에서도 같은 답을 내는지 보는 검사다.
 

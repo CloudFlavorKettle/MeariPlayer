@@ -55,6 +55,8 @@ pub struct Runtime {
     /// DEX 클래스의 메서드 가운데 런타임이 Rust로 대신 구현하는 것들.
     /// 키는 `Lcls;->name(sig)ret`. 클래스를 준비할 때 본문으로 끼워 넣는다.
     intrinsics: HashMap<String, NativeFn>,
+    /// DEX의 클래스에 런타임이 덧붙이는 static 메서드들 (클래스, 이름, 모양, 구현).
+    added_statics: Vec<(String, String, String, NativeFn)>,
     pub(crate) heap: Heap,
     /// 검사용: 기회가 있을 때마다 쓰레기 수집을 한다 (환경 변수 `MEARI_GC_STRESS`가
     /// 있으면 켜진다).
@@ -104,6 +106,10 @@ pub struct Runtime {
     pub(crate) launcher_activity: Option<String>,
     /// `View.generateViewId`가 마지막으로 내준 번호.
     pub(crate) next_view_id: i32,
+    /// 앱이 띄워 둔 알림들 (띄운 순서대로).
+    pub(crate) notifications: Vec<AppNotification>,
+    /// 알림이 뜨고 거둬진 일들 가운데 창이 아직 가져가지 않은 것.
+    pub(crate) notification_events: Vec<NotificationEvent>,
     /// 앱의 테마가 어두운 바탕인가.
     dark_theme: bool,
     /// 앱 창 안쪽의 크기. 앱이 화면 크기를 물으면 이것으로 대답한다.
@@ -196,6 +202,26 @@ pub(crate) fn binary_name(descriptor: &str) -> String {
     }
 }
 
+/// 앱이 띄운 알림 하나. 창은 이것을 윈도우의 알림으로 보여 준다.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct AppNotification {
+    /// 앱 안에서 이 알림을 가리키는 이름 (꼬리표|번호). 눌렸다고 알릴 때 쓴다.
+    pub key: String,
+    pub title: String,
+    pub text: String,
+    /// 앱이 거둘 때까지 떠 있는 알림인가 (서비스가 일하는 동안의 알림 등).
+    pub ongoing: bool,
+}
+
+/// 알림에 생긴 일.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum NotificationEvent {
+    /// 새로 떴거나, 같은 이름의 알림이 새 내용으로 바뀌었다.
+    Posted(AppNotification),
+    /// 거둬졌다 (이름).
+    Cancelled(String),
+}
+
 impl Runtime {
     /// 해석기를 실행기로 쓰는 런타임을 만든다.
     pub fn new() -> Result<Runtime> {
@@ -209,6 +235,7 @@ impl Runtime {
             by_descriptor: HashMap::new(),
             pending: HashMap::new(),
             intrinsics: HashMap::new(),
+            added_statics: Vec::new(),
             heap: Heap::default(),
             gc_stress: std::env::var_os("MEARI_GC_STRESS").is_some(),
             interned: HashMap::new(),
@@ -233,6 +260,8 @@ impl Runtime {
             activity_meta: Vec::new(),
             launcher_activity: None,
             next_view_id: 0,
+            notifications: Vec::new(),
+            notification_events: Vec::new(),
             dark_theme: false,
             window_size: (480, 360),
             notices: Vec::new(),
@@ -540,6 +569,27 @@ impl Runtime {
             });
         }
 
+        // 이 클래스에 덧붙이기로 한 static 메서드 (DEX에 같은 것이 있으면 DEX의 것이 이긴다).
+        let own = type_of(definition.class);
+        for (class, name, descriptor, native) in &self.added_statics {
+            let exists = new_methods
+                .iter()
+                .any(|method| method.name == *name && method.descriptor == *descriptor);
+            if class != own || exists {
+                continue;
+            }
+            let (params, ret) = parse_method_descriptor(descriptor)?;
+            new_methods.push(Method {
+                class: class_id,
+                name: name.clone(),
+                descriptor: descriptor.clone(),
+                access_flags: access::PUBLIC | access::STATIC,
+                params,
+                ret,
+                body: Body::Native(native.clone()),
+            });
+        }
+
         let mut methods = HashMap::new();
         let mut clinit = None;
         for method in new_methods {
@@ -745,6 +795,23 @@ impl Runtime {
     ) {
         self.intrinsics
             .insert(format!("{class}->{name}{descriptor}"), Rc::new(body));
+    }
+
+    /// DEX에 있는 클래스에 그 클래스에는 없는 static 메서드를 덧붙인다 (가져온 옛 자바 부품에
+    /// 요즘 자바의 메서드를 더할 때 쓴다). 그 클래스가 준비되기 전에 불러야 한다.
+    pub(crate) fn add_static_method(
+        &mut self,
+        class: &str,
+        name: &str,
+        descriptor: &str,
+        body: impl Fn(&mut Runtime, &[Value]) -> Result<Option<Value>> + 'static,
+    ) {
+        self.added_statics.push((
+            class.to_string(),
+            name.to_string(),
+            descriptor.to_string(),
+            Rc::new(body),
+        ));
     }
 
     /// 런타임이 직접 구현하는 클래스에 static 필드를 더한다. `key`는 `name:type`.

@@ -126,6 +126,7 @@ crates/
     assoc.rs         .apk 파일 연결 등록·해제 (현재 사용자의 레지스트리)
     clipboard.rs     윈도우의 클립보드를 앱에 잇기
     speaker.rs       앱의 소리를 윈도우의 스피커로 내보내기 (waveOut)
+    tray.rs          앱의 알림을 윈도우의 알림으로 띄우기 (작업 표시줄 알림 영역의 아이콘과 말풍선)
     journal.rs       앱 실행 기록 (앱 창이 적고 관리 창이 읽는다)
     shortcut.rs      앱을 윈도우의 시작 메뉴에 넣고 빼기, 아이콘 파일(.ico) 만들기
     manager/         관리 창
@@ -164,11 +165,13 @@ testapps/edges/    창 가장자리·그리기 직전 알림 테스트 앱 (창 
                    알림, 글꼴 치수, 진동. stubs/는 컴파일할 때만 쓰는 새 API의 껍데기)
 testapps/extras/   자잘한 부품 테스트 앱 (권한 묻기, 거꾸로 세는 타이머, 숫자 고르기, 안드로이드 자체의
                    색, Base64, 어댑터를 쓰는 대화 상자, `<view class>`)
+testapps/alarm/    알림·알람 테스트 앱 (알림 띄우고 거두기, 알람 한 번·되풀이, 서비스 켜고 잇기,
+                   방송 보내고 받기. stubs/는 컴파일할 때만 쓰는 새 API의 껍데기)
 testapps/interp/   해석기 검사용 자바 프로그램(Cases.java)과 build.sh
 testapps/corelib/  자바 기본 부품 검사용 자바 프로그램(Cases.java)과 build.sh
 third_party/aosp-libcore/  AOSP 6.0.1에서 가져온 자바 소스(src/, 원본 그대로), NOTICE,
                    add.sh(파일 가져오기), build.sh(core.dex 만들기), README.md
-tests/fixtures/    빌드된 hello.apk, counter.apk, memo.apk, label.apk, menu.apk, draw.apk, motion.apk, settings.apk, widgets.apk, sound.apk, stack.apk, ledger.apk, diary.apk, pages.apk, edges.apk, extras.apk, web.apk, camera.apk, interp*.dex, corelib.dex, *.expected.txt (커밋됨)
+tests/fixtures/    빌드된 hello.apk, counter.apk, memo.apk, label.apk, menu.apk, draw.apk, motion.apk, settings.apk, widgets.apk, sound.apk, stack.apk, ledger.apk, diary.apk, pages.apk, edges.apk, extras.apk, alarm.apk, web.apk, camera.apk, interp*.dex, corelib.dex, *.expected.txt (커밋됨)
 docs/THIRD-PARTY.md  외부 코드·도구 라이선스 기록
 ```
 
@@ -195,6 +198,8 @@ cargo run -- run tests/fixtures/settings.apk --headless --click 240,335 --wheel 
                                                            # 휠을 굴리고(칸 수, 양수면 아래로), 누른 채 끌고 가서 뗀다
 cargo run -- run tests/fixtures/memo.apk --headless --type "안녕" --keydown backspace --keydown enter
                                                            # 글자를 치고, 지우고, Enter를 누른다
+cargo run -- run tests/fixtures/alarm.apk --headless --click 240,120 --notification
+                                                           # 앱이 띄운 알림을 누른다 (알림은 화면 내용 뒤에 출력된다)
 cargo run -- run tests/fixtures/stack.apk --headless --size 360x640
                                                            # 화면 크기를 정한다 (기본 480x360)
 MEARI_GC_STRESS=1 cargo test                 # 쓰레기 수집을 기회마다 돌리며 테스트 (=reuse도 있다)
@@ -282,7 +287,7 @@ ARM 번역, .so 로딩, OpenGL ES, 구글 플레이 서비스, 게임 호환, �
   (`HKCU\Software\Classes`)을 `HKEY_CLASSES_ROOT`에 합쳐 보여 주지 않기 때문이다.
   `meariw.exe 파일.apk`를 직접 실행하는 것은 Wine에서도 된다.
 - 윈도우 CI가 릴리스 실행 파일을 `meari-windows-x64` 아티팩트로 올린다.
-- 통합에서 남은 것: 알림, 설치 프로그램. (복사·붙여넣기는 아래 "일반 앱을 위한 부품"에서,
+- 통합에서 남은 것: 설치 프로그램. (알림은 아래 "알림, 알람, 서비스, 방송 받기"에서, 복사·붙여넣기는 아래 "일반 앱을 위한 부품"에서,
   앱 아이콘과 시작 메뉴는 아래 "앱 아이콘과 시작 메뉴"에서 이었다.)
 
 ### 통합: 앱 아이콘과 시작 메뉴 (완료)
@@ -361,7 +366,7 @@ ARM 번역, .so 로딩, OpenGL ES, 구글 플레이 서비스, 게임 호환, �
   `Runtime::capture_console`로 모아서 본다. `String.split`은 구분자가 평범한 글자이면 AOSP의
   빠른 경로로, 아니면 정규식으로 나눈다. 서식(`String.format`, `printf`)은 언어 설정과 무관하게 영어식
   숫자 표기이고, 반올림은 요즘 자바(OpenJDK)와 같게 맞췄다.
-- 확인 방법: `testapps/corelib/Cases.java`의 검사 63개를 진짜 자바에서 돌린 결과와
+- 확인 방법: `testapps/corelib/Cases.java`의 검사 64개를 진짜 자바에서 돌린 결과와
   비교한다 (`crates/meari-runtime/tests/corelib.rs`). 구현마다 달라도 되는 동작
   (`HashMap`의 순서, `skip`이 건너뛰는 양)에는 검사가 기대지 않게 썼다.
 - 파일을 더하는 방법은 `third_party/aosp-libcore/README.md`.
@@ -475,6 +480,81 @@ ARM 번역, .so 로딩, OpenGL ES, 구글 플레이 서비스, 게임 호환, �
   0개인 앱이 5 (Hayago, Balance the Ball, FS Assistant, VitoshaPokerOdds, Block'Buster),
   Numeric riddle generator 2/31 (`java.util.zip`), AdNihilation 4/42 (글자 꾸미기,
   `PorterDuffXfermode`, `reflect.Field`), Unix Clock 4/8 (홈 화면 위젯), 나머지는 14개 이상.
+
+- 그 뒤 알림·알람·서비스·방송 받기를 만들고 나서 (아래 "알림, 알람, 서비스, 방송 받기"):
+  Box Breathing 0/75 (실제로 동작한다), Sleep Timer(`fr.smarquis.sleeptimer`) 3/47 (화면이 없는
+  앱이다: 폰의 빠른 설정 단추로만 쓴다. 메아리에서는 열 것이 없다), Keeply 10/93, Clock 31 12/50
+  (홈 화면 위젯), 알람 시계·microtimer 26개씩 (`Parcelable`, `ContentProvider`, 글자 꾸미기 등).
+
+### 알림, 알람, 서비스, 방송 받기 (완료)
+- 이것으로 Box Breathing(`dev.cosmoslab.boxbreathing`. F-Droid의 오픈소스 앱. 저장소에 넣지
+  않는다)이 된다: 안내 대화 상자를 받아들이면 숨쉬기 화면이 나오고, "Start"를 누르면 네모를 따라
+  점이 돌며 "In·Hold·Out"과 숫자가 바뀐다. 폰 모양 창의 Wine에서 눌러 확인했다. 설정 화면, 소리,
+  도는 동안의 알림은 보지 않았다.
+- 큰 원칙: **앱 창이 열려 있는 동안만** 돈다. 폰에서는 앱이 꺼져 있어도 안드로이드가 알람을
+  울리고 서비스를 살려 두지만, 메아리에는 앱 창 말고 따로 도는 것이 없다. 창을 닫으면 서비스는
+  끝나고(`onDestroy`를 부른다), 맞춰 둔 알람은 사라지고, 알림도 거둔다.
+- 알림 (`Notification`과 `Builder`, `NotificationManager`, `NotificationChannel`): 앱이 알림을
+  띄우면 런타임이 제목과 글을 적어 두고(`Runtime`의 `notifications`), 창이 그것을 윈도우의 알림으로
+  띄운다 (`tray.rs`: 작업 표시줄 알림 영역에 앱 아이콘을 두고 말풍선을 띄운다. 윈도우 10·11은
+  이것을 알림 센터의 알림으로 보여 준다). 알림을 누르면 앱 창이 앞으로 오고 알림에 달린 일
+  (`contentIntent`)이 일어난다. 앱이 알림을 다 거두면 아이콘도 사라진다.
+  - 보이는 것은 제목과 글뿐이다: 알림의 단추(action), 그림, 진행 막대, 묶음, 직접 꾸민 모양
+    (`RemoteViews`), 소리·진동, 채널의 중요도는 받기만 한다.
+  - 알림 영역의 아이콘은 하나라서, 알림이 여럿이면 가장 나중 것이 보이고 누르면 그것이 눌린다.
+  - `areNotificationsEnabled()`는 true. 창 없이 돌린 앱(`--headless`)의 알림은 화면 내용 뒤에
+    글로 나온다. 기록에는 "앱 알림: 제목 — 글"로 남는다.
+- 나중에 할 일 (`PendingIntent`): 화면 열기·방송 보내기·서비스 켜기를 담아 두었다가 알림이
+  눌리거나 알람이 울릴 때 한다. 같은 일을 다시 달라고 하면 같은 것을 준다 (`FLAG_UPDATE_CURRENT`,
+  `FLAG_CANCEL_CURRENT`, `FLAG_NO_CREATE`, `FLAG_ONE_SHOT`).
+- 알람 (`AlarmManager`): `set`·`setExact`·`setWindow`·`setRepeating`·`setAlarmClock` 등이 모두
+  "그 시각에 메인 스레드에서 그 일을 한다"가 된다 (Handler의 예약이다. 손으로 돌리는 시계도
+  따른다). 같은 일로 다시 맞추면 앞의 것을 대신하고, `cancel`은 거둔다. 창을 닫으면 사라진다는
+  알림을 처음 한 번 남긴다. 컴퓨터를 깨우는 일(`RTC_WAKEUP`의 "깨우기")은 없다.
+- 서비스 (`Service`, `IntentService`, `Binder`, `ServiceConnection`): 같은 앱의 서비스를 클래스로
+  가리켜 켜고(`startService` → `onCreate` → `onStartCommand`), 끄고(`stopService`, `stopSelf`),
+  잇는다(`bindService` → `onBind` → `onServiceConnected`. 이은 것이 다 풀리고 켜 둔 것도 아니면
+  끝난다). 서비스는 따로 도는 프로그램이 아니라 메인 스레드에서 불리는 객체다 (폰에서도 같은
+  프로세스의 서비스는 그렇다). `startForeground`는 그 알림을 "계속 떠 있는" 알림으로 띄운다.
+  `IntentService`는 일을 스레드에서 하나씩 한다. 돌려준 값(`START_STICKY` 등)은 보지 않는다:
+  되살릴 일이 없다.
+- 방송 (`BroadcastReceiver`, `IntentFilter`): 앱이 자기에게 보내는 방송만 있다. `sendBroadcast`는
+  메인 스레드의 다음 차례에, 클래스를 가리킨 것이면 그 받는 이를 새로 만들어, 아니면 코드로
+  걸어 둔(`registerReceiver`) 것들 가운데 이름(action)이 맞는 것에 전한다. 받을 이가 없으면
+  알림을 남긴다.
+  - 안드로이드가 보내는 방송(전지, 화면 켜짐, 시각 바뀜, 부팅 끝 등)은 없다: 그런 것을 걸어
+    두어도 오지 않고, `registerReceiver(null, …)`로 "지금 값"을 물으면 null이다.
+  - 매니페스트에 적어 둔 받는 이(`<receiver>`의 `<intent-filter>`)는 읽지 않는다: 클래스를
+    가리켜 보낸 것만 받는다. 차례대로 보내기(`sendOrderedBroadcast`)는 보통 방송처럼 보낸다.
+    다른 앱과는 주고받지 못한다.
+- `PowerManager`: 화면은 언제나 켜져 있다고 답하고, 깨워 두기(`WakeLock`)는 받기만 한다.
+  `Icon`은 어디서 온 그림인지만 기억한다.
+- 함께 메운 것 (Box Breathing이 찾던 것):
+  - `java.nio.ByteBuffer`와 `Buffer`(직접 썼다): 자바 배열 위에 놓인 것만 (`allocate`, `wrap`,
+    `allocateDirect`도 같은 것), 바이트 순서 둘, 자리로 읽고 쓰기, `slice`·`duplicate`·`compact`.
+    다른 모양으로 보기(`asIntBuffer` 등)와 `IntBuffer`·`FloatBuffer` 등은 없다.
+  - `java.util.function`의 인터페이스 24개(`Function`, `Consumer`, `Supplier`, `Predicate`,
+    `IntFunction` 등. 직접 썼다): 람다가 구현할 메서드 하나씩만 있고 덧붙은 메서드(`andThen` 등)는
+    없다. 스트림(`java.util.stream`)과 `Optional`은 여전히 없다.
+  - 요즘 자바에 덧붙은 셈: `Math.floorDiv`·`floorMod`·`addExact`·`subtractExact`·`multiplyExact`·
+    `toIntExact`, `Integer`·`Long`의 `hashCode(값)`·`sum`·`max`·`min`, `Boolean.hashCode(값)`,
+    `Character.hashCode(값)`. 가져온 AOSP 클래스(안드로이드 6.0)에는 없는 것이라, 소스를 고치지
+    않고 런타임이 그 클래스에 덧붙인다 (`Runtime::add_static_method`, `intrinsics.rs`).
+  - 도움 기능(`View.AccessibilityDelegate`, `AccessibilityNodeInfo`): 받기만 한다.
+    `Paint.setTypeface`(기억만 한다).
+- 명령줄: `--notification`(가장 나중 알림을 누른다).
+- 확인: `testapps/alarm`과 `crates/meari-runtime/tests/alarm.rs`(7개: 알림이 뜨고 누르면 화면이
+  열리는지, 모두 거두기, 알람이 제때 한 번 울리고 거둬지는지, 되풀이 알람, 서비스가 방송을
+  보내고 스스로 끝나는지, 이어 둔 동안만 사는 서비스, 앱을 닫으면 모두 끝나는지), 진짜 자바와
+  비교하는 검사 1개(`testapps/corelib`의 `newerAdditions`: 내림 나눗셈, 넘침, 바이트 버퍼,
+  람다용 인터페이스. 검사는 64개가 됐다), 진짜 창이 알림을 받아 알림 영역에 올리고 누름을 앱에
+  전하는 길은 `tests/cli.rs`(윈도우 CI와 Wine. 누름은 창에 메시지를 직접 보내서 확인한다).
+  Wine의 화면에 말풍선이 뜨는 것은 봤다.
+- 확인하지 못한 것: 진짜 윈도우에서 알림이 어떻게 보이는지, 그 알림을 마우스로 눌렀을 때 앱에
+  전해지는지 (Wine에는 작업 표시줄이 없어 말풍선을 눌러도 신호가 오지 않는다).
+- 아직 없는 것: 앱 창이 닫힌 뒤의 알람·서비스, 알림의 단추와 그림, 알림이 여럿일 때 따로
+  보이기, 안드로이드가 보내는 방송, 매니페스트의 받는 이 조건, 다른 앱과 주고받기, 홈 화면
+  위젯(`AppWidgetProvider`), 빠른 설정 단추(`TileService`), `JobScheduler`·`WorkManager`.
 
 ### 자잘한 부품 한 묶음 (완료)
 - 이것으로 화면이 뜨게 된 앱 (F-Droid의 오픈소스 앱. 저장소에 넣지 않는다. 폰 모양 창의
@@ -965,7 +1045,7 @@ ARM 번역, .so 로딩, OpenGL ES, 구글 플레이 서비스, 게임 호환, �
   다시 쓰지 않아, 쓰이는 객체를 잘못 지웠을 때 그 객체를 읽는 자리에서 바로 멈춘다
   ("쓸어 낸 객체를 읽으려 했습니다"). `reuse`면 평소처럼 자리를 다시 쓴다. CI가 전체
   테스트를 두 가지로 한 번씩 더 돌린다.
-- 확인 (`crates/meari-runtime/tests/gc.rs`): 자바 기본 부품 검사 63개를 런타임 하나에서
+- 확인 (`crates/meari-runtime/tests/gc.rs`): 자바 기본 부품 검사 64개를 런타임 하나에서
   사이사이 수집하며 세 바퀴 돌려도 결과가 진짜 자바와 같고 남는 객체 수가 같다. 스레드가
   객체 90만 개를 만들고 버리는 동안 수집이 스스로 돌고 스레드의 지역 변수만 쥔 객체는
   살아남는다. 스레드 3000개를 차례로 만들고 끝낸다. 움직임 앱을 10분 돌려도 객체 수가

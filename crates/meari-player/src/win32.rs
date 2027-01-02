@@ -39,11 +39,11 @@ use windows_sys::Win32::UI::WindowsAndMessaging::{
     AdjustWindowRectEx, CreateIconIndirect, CreateWindowExW, DefWindowProcW, DestroyWindow,
     DispatchMessageW, GetClientRect, GetWindowLongPtrW, IsWindow, LoadCursorW, MessageBoxW,
     MsgWaitForMultipleObjects, PeekMessageW, PostQuitMessage, RegisterClassW, SendMessageW,
-    SetWindowLongPtrW, ShowWindow, TranslateMessage, CREATESTRUCTW, CS_HREDRAW, CS_VREDRAW,
-    CW_USEDEFAULT, GWLP_USERDATA, ICONINFO, IDC_ARROW, MB_ICONERROR, MB_OK, MSG, PM_REMOVE,
-    QS_ALLINPUT, SW_SHOW, WHEEL_DELTA, WM_CHAR, WM_DESTROY, WM_ERASEBKGND, WM_KEYDOWN, WM_KEYUP,
-    WM_LBUTTONDOWN, WM_LBUTTONUP, WM_MOUSEMOVE, WM_MOUSEWHEEL, WM_NCCREATE, WM_PAINT, WM_QUIT,
-    WM_RBUTTONUP, WM_SETICON, WNDCLASSW, WS_OVERLAPPEDWINDOW,
+    SetForegroundWindow, SetWindowLongPtrW, ShowWindow, TranslateMessage, CREATESTRUCTW,
+    CS_HREDRAW, CS_VREDRAW, CW_USEDEFAULT, GWLP_USERDATA, ICONINFO, IDC_ARROW, MB_ICONERROR, MB_OK,
+    MSG, PM_REMOVE, QS_ALLINPUT, SW_SHOW, WHEEL_DELTA, WM_CHAR, WM_DESTROY, WM_ERASEBKGND,
+    WM_KEYDOWN, WM_KEYUP, WM_LBUTTONDOWN, WM_LBUTTONUP, WM_MOUSEMOVE, WM_MOUSEWHEEL, WM_NCCREATE,
+    WM_PAINT, WM_QUIT, WM_RBUTTONUP, WM_SETICON, WNDCLASSW, WS_OVERLAPPEDWINDOW,
 };
 
 /// 한글이 들어 있는 윈도우 기본 글꼴. 없으면 윈도우가 다른 글꼴로 대신한다.
@@ -149,6 +149,8 @@ struct State {
     speaker: Option<crate::speaker::Speaker>,
     /// 소리 장치를 열어 봤는가 (못 열었으면 다시 해 보지 않는다).
     speaker_tried: bool,
+    /// 앱의 알림을 보여 주는 알림 영역 아이콘.
+    tray: crate::tray::Tray,
 }
 
 /// 앱 하나를 보여 주는 창.
@@ -182,6 +184,7 @@ impl Window {
             journal,
             speaker: None,
             speaker_tried: false,
+            tray: crate::tray::Tray::default(),
         }));
         let class_name = wide("MeariPlayerWindow");
 
@@ -311,6 +314,34 @@ impl Window {
     }
 
     /// 마지막으로 그릴 때 앱이 내린 그리기 명령.
+    /// 앱이 지금 띄워 둔 알림들.
+    pub fn notifications(&self) -> Vec<meari_runtime::AppNotification> {
+        self.state.borrow().app.notifications().to_vec()
+    }
+
+    /// 알림 영역에 이 앱의 아이콘이 놓여 있는가 (알림을 윈도우에 보여 주고 있는가).
+    pub fn tray_shown(&self) -> bool {
+        self.state.borrow().tray.is_shown()
+    }
+
+    /// 사용자가 윈도우의 알림을 누른 것처럼 창에 알린다.
+    pub fn click_notification(&mut self) -> Result<(), String> {
+        // SAFETY: hwnd는 살아 있는 창이다.
+        unsafe {
+            SendMessageW(
+                self.hwnd,
+                crate::tray::TRAY_MESSAGE,
+                0,
+                crate::tray::BALLOON_CLICKED as LPARAM,
+            );
+        }
+        let error = self.state.borrow().error.clone();
+        match error {
+            Some(error) => Err(error),
+            None => self.paint_now(),
+        }
+    }
+
     /// [`App::take_notices`]와 같다.
     pub fn take_notices(&mut self) -> Vec<String> {
         self.state.borrow_mut().app.take_notices()
@@ -431,7 +462,7 @@ impl Window {
             if let Err(error) = &result {
                 state.journal.failure(error);
             }
-            note_unfinished(&mut state.journal, &mut state.app);
+            after_turn(self.hwnd, state);
             result
         };
         result.map_err(|error| error.to_string())?;
@@ -536,7 +567,7 @@ unsafe fn give_turn(hwnd: HWND, state: &RefCell<State>) -> bool {
         }
     }
     play_sound(state);
-    note_unfinished(&mut state.journal, &mut state.app);
+    after_turn(hwnd, state);
     if state.app.needs_redraw() {
         InvalidateRect(hwnd, null(), 0);
     }
@@ -547,6 +578,28 @@ unsafe fn give_turn(hwnd: HWND, state: &RefCell<State>) -> bool {
     true
 }
 
+/// 앱에게 차례를 준 뒤의 정리: 하는 일이 없는 기능을 기록에 적고, 앱이 띄우거나 거둔 알림을
+/// 윈도우의 알림으로 옮긴다.
+fn after_turn(hwnd: HWND, state: &mut State) {
+    note_unfinished(&mut state.journal, &mut state.app);
+    let events = state.app.take_notification_events();
+    if events.is_empty() {
+        return;
+    }
+    for event in &events {
+        match event {
+            meari_runtime::NotificationEvent::Posted(notification) => state.journal.info(&format!(
+                "앱 알림: {} — {}",
+                notification.title, notification.text
+            )),
+            meari_runtime::NotificationEvent::Cancelled(_) => state.journal.info("앱 알림 거둠"),
+        }
+    }
+    let title = state.app.title().to_string();
+    let left = state.app.notifications().len();
+    state.tray.update(hwnd, &title, &events, left);
+}
+
 /// 입력을 앱에 전한 결과를 정리한다. 창을 닫아야 하면(오류) `false`.
 unsafe fn after_input(
     hwnd: HWND,
@@ -555,7 +608,7 @@ unsafe fn after_input(
 ) -> Option<bool> {
     match result {
         Ok(handled) => {
-            note_unfinished(&mut state.journal, &mut state.app);
+            after_turn(hwnd, state);
             if state.app.needs_redraw() {
                 InvalidateRect(hwnd, null(), 0);
             }
@@ -730,9 +783,32 @@ unsafe extern "system" fn window_proc(
             }
             0
         }
+        // 알림 영역의 아이콘: 사용자가 알림(말풍선)이나 아이콘을 누르면 창을 앞으로 가져오고,
+        // 마지막으로 보여 준 알림을 눌렀다고 앱에 알린다.
+        crate::tray::TRAY_MESSAGE => {
+            let what = lparam as u32 & 0xFFFF;
+            if what == crate::tray::BALLOON_CLICKED || what == WM_LBUTTONUP {
+                let mut failed = false;
+                if let Ok(mut state) = state.try_borrow_mut() {
+                    let state = &mut *state;
+                    ShowWindow(hwnd, SW_SHOW);
+                    SetForegroundWindow(hwnd);
+                    if let Some(key) = state.tray.last().map(str::to_string) {
+                        state.journal.info("앱 알림 누름");
+                        let result = state.app.notification_clicked(&key).map(|()| true);
+                        failed = after_input(hwnd, state, result).is_none();
+                    }
+                }
+                if failed {
+                    DestroyWindow(hwnd);
+                }
+            }
+            0
+        }
         WM_DESTROY => {
             if let Ok(mut state) = state.try_borrow_mut() {
                 let state = &mut *state;
+                state.tray.remove(hwnd);
                 if state.error.is_none() {
                     // 폰에서 앱을 닫을 때처럼 앱에게 알린다 (onPause → onStop → onDestroy).
                     if let Err(error) = state.app.close() {

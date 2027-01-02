@@ -133,6 +133,10 @@ AOSP의 해당 코드가 기계어 라이브러리(ICU 등)나 런타임 안쪽�
   내용은 영어와 한국어의 흔한 표기를 직접 적었다),
   `java.util.UUID`(AOSP 것은 보안용 난수와 MD5에 기대어 쓸 수 없다), `java.util.Base64`(안드로이드
   6.0 뒤에 생긴 것이라 원본이 GPL 계열이다),
+  `java.nio`의 `Buffer`·`ByteBuffer`와 그 예외 셋(AOSP 것은 운영체제의 메모리를 직접 만지는
+  부품에 기대어 쓸 수 없다. 자바 배열 위에 놓인 것만 새로 썼다), `java.util.function`의
+  인터페이스 24개(안드로이드 6.0 뒤에 생긴 것이라 원본이 GPL 계열이다. 공개된 API 설명의
+  이름과 메서드 모양만 맞췄고 덧붙은 메서드는 없다),
   `java.nio.charset`의 `Charset`·`StandardCharsets`·`UnsupportedCharsetException`(AOSP 것은
   ICU의 변환기에 기대어 쓸 수 없다. 이름만 담고, 글자를 바꾸는 일은 Rust의 `strings.rs`가 한다),
   `dev.meari.runtime.HostFiles`(파일 읽고 쓰기의 밑바닥), `java.lang.Thread`(AOSP 것은

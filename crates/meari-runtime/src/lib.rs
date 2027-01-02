@@ -41,6 +41,6 @@ pub use app::{default_data_root, keys, App};
 pub use class::{Body, Class, ClassId, Element, Kind, Method, MethodId, NativeClass, NativeFn};
 pub use error::{Error, ErrorKind, Result};
 pub use heap::{ArrayData, Memory, Native, Object};
-pub use runtime::{AppFiles, Runtime};
+pub use runtime::{AppFiles, AppNotification, NotificationEvent, Runtime};
 pub use survey::Survey;
 pub use value::{ObjRef, Value};

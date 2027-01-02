@@ -329,6 +329,10 @@ pub(crate) fn register(runtime: &mut Runtime) -> Result<()> {
             &[
                 ("setSystemUiVisibility", "(I)V"),
                 ("setTooltipText", "(Ljava/lang/CharSequence;)V"),
+                (
+                    "setAccessibilityDelegate",
+                    "(Landroid/view/View$AccessibilityDelegate;)V",
+                ),
                 ("setElevation", "(F)V"),
                 ("setImportantForAccessibility", "(I)V"),
                 ("setAccessibilityLiveRegion", "(I)V"),

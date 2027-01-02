@@ -185,6 +185,11 @@ public final class Host {
     /** 앱을 켤 때 여는 화면의 클래스 이름. */
     public static native String launcherActivity();
 
+    /** 알림을 띄우거나(같은 이름이면 바꾼다) 거둔다. 창이 윈도우의 알림으로 보여 준다. */
+    public static native void notifyPost(String key, String title, String text, boolean ongoing);
+
+    public static native void notifyCancel(String key);
+
     /** 공유 저장소의 뿌리 폴더. 이 컴퓨터에 이어져 있지 않으면 null. */
     public static native java.io.File sharedStorage();
 
@@ -235,6 +240,15 @@ public final class Host {
         }
         if ("vibrator".equals(name)) {
             return new android.os.Vibrator();
+        }
+        if ("notification".equals(name)) {
+            return new android.app.NotificationManager();
+        }
+        if ("alarm".equals(name)) {
+            return new android.app.AlarmManager();
+        }
+        if ("power".equals(name)) {
+            return new android.os.PowerManager();
         }
         return null;
     }

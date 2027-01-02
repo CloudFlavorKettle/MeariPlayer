@@ -79,6 +79,7 @@ jobs:
             tests/fixtures/diary.apk
             tests/fixtures/edges.apk
             tests/fixtures/extras.apk
+            tests/fixtures/alarm.apk
             tests/fixtures/pages.apk
             tests/fixtures/web.apk
             tests/fixtures/camera.apk

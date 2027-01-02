@@ -101,6 +101,7 @@ pub(crate) fn register(runtime: &mut Runtime) -> Result<()> {
         },
     );
 
+    register_newer_statics(runtime);
     runtime.register_intrinsic("Ljava/nio/ByteOrder;", "isLittleEndian", "()Z", |_, _| {
         Ok(Some(Value::Int(cfg!(target_endian = "little") as i32)))
     });
@@ -305,5 +306,161 @@ fn next_after(x: f64, y: f64) -> f64 {
         x.next_up()
     } else {
         x.next_down()
+    }
+}
+
+/// 가져온 부품(안드로이드 6.0)에는 없고 요즘 자바에는 있는 static 메서드들. 셈 몇 가지뿐이라
+/// Rust로 덧붙인다.
+fn register_newer_statics(runtime: &mut Runtime) {
+    const MATH: &str = "Ljava/lang/Math;";
+    const INTEGER: &str = "Ljava/lang/Integer;";
+    const LONG: &str = "Ljava/lang/Long;";
+
+    fn ints(args: &[Value]) -> (i32, i32) {
+        (int(args, 0), int(args, 1))
+    }
+    fn longs(args: &[Value]) -> (i64, i64) {
+        (long(args, 0), long(args, 1))
+    }
+    fn zero(runtime: &mut Runtime) -> crate::Error {
+        runtime.throw("Ljava/lang/ArithmeticException;", "divide by zero")
+    }
+    fn overflow(runtime: &mut Runtime, what: &str) -> crate::Error {
+        runtime.throw("Ljava/lang/ArithmeticException;", what)
+    }
+
+    // 내림 나눗셈과 그 나머지 (나머지의 부호가 나누는 수를 따른다).
+    runtime.add_static_method(MATH, "floorDiv", "(II)I", |runtime, args| {
+        let (a, b) = ints(args);
+        if b == 0 {
+            return Err(zero(runtime));
+        }
+        Ok(Some(Value::Int(floor_div(a as i64, b as i64) as i32)))
+    });
+    runtime.add_static_method(MATH, "floorMod", "(II)I", |runtime, args| {
+        let (a, b) = ints(args);
+        if b == 0 {
+            return Err(zero(runtime));
+        }
+        Ok(Some(Value::Int(floor_mod(a as i64, b as i64) as i32)))
+    });
+    runtime.add_static_method(MATH, "floorDiv", "(JJ)J", |runtime, args| {
+        let (a, b) = longs(args);
+        if b == 0 {
+            return Err(zero(runtime));
+        }
+        Ok(Some(Value::Long(floor_div(a, b))))
+    });
+    runtime.add_static_method(MATH, "floorMod", "(JJ)J", |runtime, args| {
+        let (a, b) = longs(args);
+        if b == 0 {
+            return Err(zero(runtime));
+        }
+        Ok(Some(Value::Long(floor_mod(a, b))))
+    });
+    // 넘치면 예외를 던지는 셈.
+    runtime.add_static_method(MATH, "addExact", "(II)I", |runtime, args| {
+        let (a, b) = ints(args);
+        a.checked_add(b)
+            .map(|sum| Some(Value::Int(sum)))
+            .ok_or_else(|| overflow(runtime, "integer overflow"))
+    });
+    runtime.add_static_method(MATH, "subtractExact", "(II)I", |runtime, args| {
+        let (a, b) = ints(args);
+        a.checked_sub(b)
+            .map(|sum| Some(Value::Int(sum)))
+            .ok_or_else(|| overflow(runtime, "integer overflow"))
+    });
+    runtime.add_static_method(MATH, "multiplyExact", "(II)I", |runtime, args| {
+        let (a, b) = ints(args);
+        a.checked_mul(b)
+            .map(|sum| Some(Value::Int(sum)))
+            .ok_or_else(|| overflow(runtime, "integer overflow"))
+    });
+    runtime.add_static_method(MATH, "addExact", "(JJ)J", |runtime, args| {
+        let (a, b) = longs(args);
+        a.checked_add(b)
+            .map(|sum| Some(Value::Long(sum)))
+            .ok_or_else(|| overflow(runtime, "long overflow"))
+    });
+    runtime.add_static_method(MATH, "subtractExact", "(JJ)J", |runtime, args| {
+        let (a, b) = longs(args);
+        a.checked_sub(b)
+            .map(|sum| Some(Value::Long(sum)))
+            .ok_or_else(|| overflow(runtime, "long overflow"))
+    });
+    runtime.add_static_method(MATH, "multiplyExact", "(JJ)J", |runtime, args| {
+        let (a, b) = longs(args);
+        a.checked_mul(b)
+            .map(|sum| Some(Value::Long(sum)))
+            .ok_or_else(|| overflow(runtime, "long overflow"))
+    });
+    runtime.add_static_method(MATH, "toIntExact", "(J)I", |runtime, args| {
+        i32::try_from(long(args, 0))
+            .map(|value| Some(Value::Int(value)))
+            .map_err(|_| overflow(runtime, "integer overflow"))
+    });
+
+    // 값의 해시와 둘 사이의 셈 (메서드 참조로 쓰려고 생긴 것들).
+    runtime.add_static_method(INTEGER, "hashCode", "(I)I", |_, args| Ok(Some(args[0])));
+    runtime.add_static_method(INTEGER, "sum", "(II)I", |_, args| {
+        let (a, b) = ints(args);
+        Ok(Some(Value::Int(a.wrapping_add(b))))
+    });
+    runtime.add_static_method(INTEGER, "max", "(II)I", |_, args| {
+        let (a, b) = ints(args);
+        Ok(Some(Value::Int(a.max(b))))
+    });
+    runtime.add_static_method(INTEGER, "min", "(II)I", |_, args| {
+        let (a, b) = ints(args);
+        Ok(Some(Value::Int(a.min(b))))
+    });
+    runtime.add_static_method(LONG, "hashCode", "(J)I", |_, args| {
+        let value = long(args, 0);
+        Ok(Some(Value::Int(
+            (value ^ (value as u64 >> 32) as i64) as i32,
+        )))
+    });
+    runtime.add_static_method(LONG, "sum", "(JJ)J", |_, args| {
+        let (a, b) = longs(args);
+        Ok(Some(Value::Long(a.wrapping_add(b))))
+    });
+    runtime.add_static_method(LONG, "max", "(JJ)J", |_, args| {
+        let (a, b) = longs(args);
+        Ok(Some(Value::Long(a.max(b))))
+    });
+    runtime.add_static_method(LONG, "min", "(JJ)J", |_, args| {
+        let (a, b) = longs(args);
+        Ok(Some(Value::Long(a.min(b))))
+    });
+    runtime.add_static_method("Ljava/lang/Boolean;", "hashCode", "(Z)I", |_, args| {
+        Ok(Some(Value::Int(if int(args, 0) != 0 {
+            1231
+        } else {
+            1237
+        })))
+    });
+    runtime.add_static_method("Ljava/lang/Character;", "hashCode", "(C)I", |_, args| {
+        Ok(Some(args[0]))
+    });
+}
+
+/// 내림 나눗셈 (몫을 음의 무한대 쪽으로 내린다).
+fn floor_div(a: i64, b: i64) -> i64 {
+    let quotient = a.wrapping_div(b);
+    if a.wrapping_rem(b) != 0 && ((a < 0) != (b < 0)) {
+        quotient - 1
+    } else {
+        quotient
+    }
+}
+
+/// 내림 나눗셈의 나머지 (부호가 나누는 수를 따른다).
+fn floor_mod(a: i64, b: i64) -> i64 {
+    let remainder = a.wrapping_rem(b);
+    if remainder != 0 && ((remainder < 0) != (b < 0)) {
+        remainder + b
+    } else {
+        remainder
     }
 }

@@ -77,6 +77,10 @@ public class TextToSpeech {
         return ERROR;
     }
 
+    public int setAudioAttributes(android.media.AudioAttributes audioAttributes) {
+        return ERROR;
+    }
+
     public int setLanguage(Locale loc) {
         return LANG_NOT_SUPPORTED;
     }
