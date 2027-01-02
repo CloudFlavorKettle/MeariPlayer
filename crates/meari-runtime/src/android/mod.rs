@@ -141,6 +141,10 @@ pub struct ViewData {
     pub on_key: Option<ObjRef>,
     /// 앱이 코드로 준 `LayoutParams` 객체. 있으면 `layout` 대신 이 객체의 값을 본다.
     pub layout_object: Option<ObjRef>,
+    /// 이 뷰의 `ViewTreeObserver` (앱이 달라고 했을 때 만든다). 화면을 그릴 때마다 부른다.
+    pub observer: Option<ObjRef>,
+    /// 창 가장자리를 알려 달라고 맡긴 것 (`setOnApplyWindowInsetsListener`).
+    pub on_insets: Option<ObjRef>,
 }
 
 /// `View.VISIBLE`(0), `INVISIBLE`(4), `GONE`(8).
@@ -379,6 +383,8 @@ impl ViewData {
             on_long_click: None,
             on_key: None,
             layout_object: None,
+            observer: None,
+            on_insets: None,
         })
     }
 }
@@ -1133,7 +1139,7 @@ pub(crate) fn string_array(runtime: &mut Runtime, texts: &[String]) -> Result<Ob
 }
 
 /// 인자 없는 생성자로 객체를 만든다.
-fn new_plain(runtime: &mut Runtime, class: &str) -> Result<Option<Value>> {
+pub(crate) fn new_plain(runtime: &mut Runtime, class: &str) -> Result<Option<Value>> {
     let id = runtime.find_class(class)?;
     let object = runtime.new_object(id)?;
     runtime.call(class, "<init>()V", &[object.into()])?;

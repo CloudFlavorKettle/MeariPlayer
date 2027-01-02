@@ -60,6 +60,23 @@ public class ViewGroup extends View {
             super(context, attrs);
         }
 
+        // 메아리는 글을 왼쪽에서 오른쪽으로만 놓으므로 시작이 왼쪽, 끝이 오른쪽이다.
+        public void setMarginStart(int start) {
+            leftMargin = start;
+        }
+
+        public int getMarginStart() {
+            return leftMargin;
+        }
+
+        public void setMarginEnd(int end) {
+            rightMargin = end;
+        }
+
+        public int getMarginEnd() {
+            return rightMargin;
+        }
+
         public void setMargins(int left, int top, int right, int bottom) {
             leftMargin = left;
             topMargin = top;

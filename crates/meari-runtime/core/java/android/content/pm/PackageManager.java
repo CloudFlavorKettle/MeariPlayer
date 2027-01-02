@@ -66,6 +66,22 @@ public class PackageManager {
         return info;
     }
 
+    /** 앱을 켜는 Intent. 이 앱의 것만 있다 (다른 앱은 없어서 null). */
+    public android.content.Intent getLaunchIntentForPackage(String packageName) {
+        String launcher = Host.packageName().equals(packageName) ? Host.launcherActivity() : null;
+        if (launcher == null) {
+            return null;
+        }
+        try {
+            android.content.Intent intent =
+                    new android.content.Intent(android.content.Intent.ACTION_MAIN);
+            intent.setClass(null, Class.forName(launcher));
+            return intent;
+        } catch (ClassNotFoundException e) {
+            return null;
+        }
+    }
+
     /** 다른 앱은 없다: 어떤 기능도 갖추지 않았다고 대답한다. */
     public boolean hasSystemFeature(String name) {
         return false;

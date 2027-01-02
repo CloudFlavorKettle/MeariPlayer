@@ -310,6 +310,23 @@ pub(crate) fn string_methods(class: NativeClass) -> NativeClass {
             let changed = change_case(&mine(runtime, args)?, false);
             new_string(runtime, changed)
         })
+        // 언어를 받는 꼴: 메아리는 언어별 규칙(터키어의 i 등)을 모르므로 언어를 보지 않는다.
+        .method(
+            "toUpperCase",
+            "(Ljava/util/Locale;)Ljava/lang/String;",
+            |runtime, args| {
+                let changed = change_case(&mine(runtime, args)?, true);
+                new_string(runtime, changed)
+            },
+        )
+        .method(
+            "toLowerCase",
+            "(Ljava/util/Locale;)Ljava/lang/String;",
+            |runtime, args| {
+                let changed = change_case(&mine(runtime, args)?, false);
+                new_string(runtime, changed)
+            },
+        )
         .method("toCharArray", "()[C", |runtime, args| {
             let units = mine(runtime, args)?;
             Ok(Some(char_array(runtime, units)?.into()))
@@ -415,6 +432,39 @@ pub(crate) fn string_methods(class: NativeClass) -> NativeClass {
             let bytes = encode(runtime, &units, &charset)?;
             Ok(Some(byte_array(runtime, bytes)?.into()))
         })
+        .method(
+            "getBytes",
+            "(Ljava/nio/charset/Charset;)[B",
+            |runtime, args| {
+                let charset = charset_object(runtime, args, 1)?;
+                let units = mine(runtime, args)?;
+                let bytes = encode(runtime, &units, &charset)?;
+                Ok(Some(byte_array(runtime, bytes)?.into()))
+            },
+        )
+        .method(
+            "<init>",
+            "([BLjava/nio/charset/Charset;)V",
+            |runtime, args| {
+                let bytes = bytes_arg(runtime, args, 1)?;
+                let charset = charset_object(runtime, args, 2)?;
+                let units = decode(runtime, &bytes, &charset)?;
+                set_string(runtime, args, units)
+            },
+        )
+        .method(
+            "<init>",
+            "([BIILjava/nio/charset/Charset;)V",
+            |runtime, args| {
+                let bytes = bytes_arg(runtime, args, 1)?;
+                let charset = charset_object(runtime, args, 4)?;
+                let (offset, count) = (int(args, 2), int(args, 3));
+                let (start, end) =
+                    range(runtime, offset, offset.saturating_add(count), bytes.len())?;
+                let units = decode(runtime, &bytes[start..end], &charset)?;
+                set_string(runtime, args, units)
+            },
+        )
         .method("<init>", "([B)V", |runtime, args| {
             let bytes = bytes_arg(runtime, args, 1)?;
             let units = decode(runtime, &bytes, "UTF-8")?;
@@ -487,6 +537,12 @@ pub(crate) fn string_methods(class: NativeClass) -> NativeClass {
             "format",
             "(Ljava/lang/String;[Ljava/lang/Object;)Ljava/lang/String;",
             crate::format::string_format,
+        )
+        // 서식은 언어와 무관하게 영어식이라, 언어를 받는 꼴도 같은 일을 한다.
+        .static_method(
+            "format",
+            "(Ljava/util/Locale;Ljava/lang/String;[Ljava/lang/Object;)Ljava/lang/String;",
+            |runtime, args| crate::format::string_format(runtime, &args[1..]),
         )
         .static_method("valueOf", "([CII)Ljava/lang/String;", |runtime, args| {
             let chars = chars_arg(runtime, args, 0)?;
@@ -569,6 +625,18 @@ fn bytes_arg(runtime: &mut Runtime, args: &[Value], index: usize) -> Result<Vec<
 /// `index`번째 인자인 인코딩 이름.
 fn charset_arg(runtime: &mut Runtime, args: &[Value], index: usize) -> Result<String> {
     Ok(String::from_utf16_lossy(&text_arg(runtime, args, index)?))
+}
+
+/// `Charset` 객체로 받은 인코딩의 이름.
+fn charset_object(runtime: &mut Runtime, args: &[Value], index: usize) -> Result<String> {
+    let Some(charset) = reference(args, index) else {
+        return Err(runtime.throw("Ljava/lang/NullPointerException;", "charset == null"));
+    };
+    let name = runtime.call_virtual(charset, "name()Ljava/lang/String;", &[])?;
+    match name {
+        Some(Value::Ref(Some(name))) => Ok(runtime.string_value(name).unwrap_or_default()),
+        _ => Ok("UTF-8".to_string()),
+    }
 }
 
 /// 주어진 바이트들로 새 byte 배열을 만든다.

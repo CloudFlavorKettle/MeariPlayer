@@ -100,6 +100,8 @@ pub struct Runtime {
     /// 매니페스트에서 화면(Activity)마다 적어 둔 값들: (클래스 이름, [(이름, 종류, 값)]).
     /// 종류는 "s"(글), "i"(정수), "b"(참·거짓).
     pub(crate) activity_meta: Vec<(String, ActivityMeta)>,
+    /// 앱을 켤 때 여는 화면의 클래스 이름.
+    pub(crate) launcher_activity: Option<String>,
     /// 앱의 테마가 어두운 바탕인가.
     dark_theme: bool,
     /// 앱 창 안쪽의 크기. 앱이 화면 크기를 물으면 이것으로 대답한다.
@@ -227,6 +229,7 @@ impl Runtime {
             application: None,
             app_version: (0, None),
             activity_meta: Vec::new(),
+            launcher_activity: None,
             dark_theme: false,
             window_size: (480, 360),
             notices: Vec::new(),
@@ -791,6 +794,11 @@ impl Runtime {
     /// 앱 안의 파일을 꺼낼 곳을 정한다.
     pub fn set_app_files(&mut self, files: Box<dyn AppFiles>) {
         self.app_files = Some(files);
+    }
+
+    /// 앱을 켤 때 여는 화면의 클래스 이름을 알려 준다.
+    pub fn set_launcher_activity(&mut self, class_name: &str) {
+        self.launcher_activity = Some(class_name.to_string());
     }
 
     /// 매니페스트에 적힌 화면 하나와 그 화면에 적어 둔 값들을 알려 준다.

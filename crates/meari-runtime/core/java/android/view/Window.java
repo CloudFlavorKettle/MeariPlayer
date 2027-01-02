@@ -47,4 +47,42 @@ public class Window {
     public boolean requestFeature(int featureId) {
         return true;
     }
+
+    private WindowManager.LayoutParams attributes = new WindowManager.LayoutParams();
+
+    /** 창에 바라는 것들. 값은 기억만 한다. */
+    public WindowManager.LayoutParams getAttributes() {
+        return attributes;
+    }
+
+    public void setAttributes(WindowManager.LayoutParams attributes) {
+        Host.notice("Window.setAttributes (창의 꾸밈은 윈도우의 것이라 바뀌지 않음)");
+        if (attributes != null) {
+            this.attributes = attributes;
+        }
+    }
+
+    public void setBackgroundDrawable(android.graphics.drawable.Drawable drawable) {
+        Host.notice("Window.setBackgroundDrawable");
+    }
+
+    public void setBackgroundDrawableResource(int resId) {
+        Host.notice("Window.setBackgroundDrawableResource");
+    }
+
+    /** 메아리의 앱 창에는 시스템의 띠가 없어서 어느 쪽이든 같다. */
+    public void setDecorFitsSystemWindows(boolean decorFitsSystemWindows) {
+    }
+
+    public void setSoftInputMode(int mode) {
+        attributes.softInputMode = mode;
+    }
+
+    public void setLayout(int width, int height) {
+        Host.notice("Window.setLayout");
+    }
+
+    public void setGravity(int gravity) {
+        attributes.gravity = gravity;
+    }
 }

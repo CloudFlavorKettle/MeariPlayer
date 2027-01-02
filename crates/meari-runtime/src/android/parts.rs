@@ -1298,9 +1298,32 @@ pub(crate) fn context_methods(class: NativeClass) -> NativeClass {
                 "(Landroid/content/Intent;)Landroid/content/ComponentName;",
             ),
             ("stopService", "(Landroid/content/Intent;)Z"),
-            ("getContentResolver", "()Landroid/content/ContentResolver;"),
-            ("getTheme", "()Landroid/content/res/Resources$Theme;"),
         ],
+    )
+    // 다른 앱의 자료를 읽는 곳과 테마: 물으면 "없다"고 답하는 것들을 내준다.
+    .method(
+        "getContentResolver",
+        "()Landroid/content/ContentResolver;",
+        |runtime, _| super::new_plain(runtime, "Landroid/content/ContentResolver;"),
+    )
+    .method(
+        "getTheme",
+        "()Landroid/content/res/Resources$Theme;",
+        |runtime, args| {
+            // 테마는 폰에서처럼 Resources 안에 든 클래스라, 만들 때 그 Resources를 받는다.
+            const THEME: &str = "Landroid/content/res/Resources$Theme;";
+            let this = crate::native::this(args);
+            let resources =
+                runtime.call_virtual(this, "getResources()Landroid/content/res/Resources;", &[])?;
+            let class = runtime.find_class(THEME)?;
+            let theme = runtime.new_object(class)?;
+            runtime.call(
+                THEME,
+                "<init>(Landroid/content/res/Resources;)V",
+                &[theme.into(), resources.unwrap_or(Value::NULL)],
+            )?;
+            Ok(Some(theme.into()))
+        },
     )
 }
 
@@ -1500,6 +1523,15 @@ pub(crate) fn register_app_info(runtime: &mut Runtime) {
                 .flat_map(|(name, kind, text)| [name, kind.to_string(), text])
                 .collect();
             Ok(Some(super::string_array(runtime, &texts)?.into()))
+        },
+    );
+    runtime.register_intrinsic(
+        HOST,
+        "launcherActivity",
+        "()Ljava/lang/String;",
+        |runtime, _| {
+            let name = runtime.launcher_activity.clone();
+            string_or_null(runtime, name)
         },
     );
     runtime.register_intrinsic(HOST, "versionCode", "()I", |runtime, _| {

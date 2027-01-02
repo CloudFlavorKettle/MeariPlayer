@@ -81,6 +81,18 @@ public abstract class Drawable {
         return 255;
     }
 
+    /** 그림에 색 입히기는 아직 없다. */
+    public void setTint(int tintColor) {
+        dev.meari.android.Host.notice("Drawable.setTint");
+    }
+
+    public void setTintList(android.content.res.ColorStateList tint) {
+        dev.meari.android.Host.notice("Drawable.setTintList");
+    }
+
+    public void setTintMode(PorterDuff.Mode tintMode) {
+    }
+
     public void setColorFilter(ColorFilter filter) {
     }
 

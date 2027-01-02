@@ -138,6 +138,7 @@ impl App {
             manifest.version_name.clone(),
         );
         runtime.set_resources(resources);
+        runtime.set_launcher_activity(&launcher.class_name);
         for activity in &manifest.activities {
             let values = activity
                 .meta_data

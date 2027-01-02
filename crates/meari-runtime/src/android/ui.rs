@@ -195,9 +195,38 @@ pub fn render(
     if super::screens::settle_window_focus(runtime)? {
         layout(runtime, root, canvas, window)?;
     }
+    // 자리를 잡았고 이제 그린다고, 알려 달라고 한 곳들(`ViewTreeObserver`)에 알린다. 앱이
+    // 그 알림에서 화면을 고쳤을 수 있으니 다시 배치한다.
+    if notify_observers(runtime, root)? {
+        layout(runtime, root, canvas, window)?;
+    }
     super::graphics::prepare(runtime, root, 0)?;
     settle_taps(runtime, canvas, root)?;
     draw(runtime, canvas, root, None, 0)
+}
+
+/// 이 뷰 아래의 뷰들이 가진 `ViewTreeObserver`를 모두 부른다 (자리 잡음·그리기 직전 알림).
+/// 알림을 받은 것이 하나라도 있으면 `true`.
+fn notify_observers(runtime: &mut Runtime, root: ObjRef) -> Result<bool> {
+    // 알림을 받은 앱이 뷰를 넣고 뺄 수 있으므로, 부를 것을 먼저 모두 모은다.
+    let mut observers = Vec::new();
+    let mut pending = vec![(root, 0usize)];
+    while let Some((object, depth)) = pending.pop() {
+        if depth > MAX_DEPTH {
+            return Err(too_deep());
+        }
+        let data = view(runtime, object)?;
+        observers.extend(data.observer);
+        if let Widget::Group { children, .. } = &data.widget {
+            pending.extend(children.iter().map(|&child| (child, depth + 1)));
+        }
+    }
+    let mut told = false;
+    for observer in observers {
+        let result = runtime.call_virtual(observer, "dispatch()Z", &[])?;
+        told |= matches!(result, Some(Value::Int(flag)) if flag != 0);
+    }
+    Ok(told)
 }
 
 /// 뿌리 뷰부터 크기를 재고 자리를 정한다.
@@ -281,6 +310,7 @@ pub fn render_overlays(
             size.height,
         );
         place(runtime, root, frame, 0)?;
+        notify_observers(runtime, root)?;
         super::graphics::prepare(runtime, root, 0)?;
         settle_taps(runtime, canvas, root)?;
         draw(runtime, canvas, root, None, 0)?;

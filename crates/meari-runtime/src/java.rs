@@ -448,6 +448,26 @@ pub(crate) fn register(runtime: &mut Runtime) -> Result<()> {
             .method("getCause", "()Ljava/lang/Throwable;", |runtime, args| {
                 Ok(Some(Value::Ref(throwable(runtime, this(args)).1)))
             })
+            // 예외가 난 자리들: 메아리는 자리를 자바 객체로 담아 두지 않아서 언제나 비어 있다.
+            .method(
+                "getStackTrace",
+                "()[Ljava/lang/StackTraceElement;",
+                |runtime, _| {
+                    let class = runtime.find_class("[Ljava/lang/StackTraceElement;")?;
+                    Ok(Some(runtime.new_array(class, 0)?.into()))
+                },
+            )
+            .method(
+                "setStackTrace",
+                "([Ljava/lang/StackTraceElement;)V",
+                |_, _| Ok(None),
+            )
+            // 함께 난 다른 예외(try-with-resources가 덧붙이는 것)는 담아 두지 않는다.
+            .method("addSuppressed", "(Ljava/lang/Throwable;)V", |_, _| Ok(None))
+            .method("getSuppressed", "()[Ljava/lang/Throwable;", |runtime, _| {
+                let class = runtime.find_class("[Ljava/lang/Throwable;")?;
+                Ok(Some(runtime.new_array(class, 0)?.into()))
+            })
             // 예외의 설명과, 방금 잡힌 예외라면 그것이 난 자리들을 표준 오류에 적는다.
             // (자바의 것과 모양이 다르다: 자리는 메아리가 아는 만큼만 나온다.)
             .method("printStackTrace", "()V", |runtime, args| {

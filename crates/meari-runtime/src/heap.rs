@@ -206,7 +206,11 @@ impl Native {
                     on_key,
                     layout_object,
                     click_hook: _,
+                    observer,
+                    on_insets,
                 } = &**view;
+                maybe(observer);
+                maybe(on_insets);
                 maybe(tag);
                 maybe(backdrop);
                 maybe(on_long_click);

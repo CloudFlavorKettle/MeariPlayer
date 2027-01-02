@@ -158,11 +158,13 @@ testapps/diary/    날짜·JSON·격자 목록 테스트 앱 (일지: JSON으로
                    돈을 서식에 맞춰 쓰고, 바뀐 것을 JSON 파일로 저장한다)
 testapps/pages/    화면 조각 테스트 앱 (XML에 적은 조각, 넣고 바꾸고 되돌리기, 대화 상자 조각,
                    조각의 메뉴와 결과 받기, 화면 XML의 include·merge)
+testapps/edges/    창 가장자리·그리기 직전 알림 테스트 앱 (창 가장자리 알림, 자리 잡음·그리기 직전
+                   알림, 글꼴 치수, 진동. stubs/는 컴파일할 때만 쓰는 새 API의 껍데기)
 testapps/interp/   해석기 검사용 자바 프로그램(Cases.java)과 build.sh
 testapps/corelib/  자바 기본 부품 검사용 자바 프로그램(Cases.java)과 build.sh
 third_party/aosp-libcore/  AOSP 6.0.1에서 가져온 자바 소스(src/, 원본 그대로), NOTICE,
                    add.sh(파일 가져오기), build.sh(core.dex 만들기), README.md
-tests/fixtures/    빌드된 hello.apk, counter.apk, memo.apk, label.apk, menu.apk, draw.apk, motion.apk, settings.apk, widgets.apk, sound.apk, stack.apk, ledger.apk, diary.apk, pages.apk, web.apk, camera.apk, interp*.dex, corelib.dex, *.expected.txt (커밋됨)
+tests/fixtures/    빌드된 hello.apk, counter.apk, memo.apk, label.apk, menu.apk, draw.apk, motion.apk, settings.apk, widgets.apk, sound.apk, stack.apk, ledger.apk, diary.apk, pages.apk, edges.apk, web.apk, camera.apk, interp*.dex, corelib.dex, *.expected.txt (커밋됨)
 docs/THIRD-PARTY.md  외부 코드·도구 라이선스 기록
 ```
 
@@ -437,6 +439,56 @@ ARM 번역, .so 로딩, OpenGL ES, 구글 플레이 서비스, 게임 호환, �
   `StandardCharsets`), Signboard 9/62 (`ViewTreeObserver`, `TextPaint`·글꼴 치수), Geological
   Time Scale 11/63 (`ContentProvider`, XML 읽기). 이제 여럿이 함께 찾는 것은 창 가장자리 알림
   (`OnApplyWindowInsetsListener`), `ViewTreeObserver`, 진동, `java.util.concurrent`·`java.nio`다.
+- 그 뒤 창 가장자리 알림·`ViewTreeObserver`·글꼴 치수·진동을 만들고 나서: Ethic Notes(0/74)와
+  Signboard(0/60)가 실제로 동작한다 (아래 "창 가장자리, 그리기 직전 알림, 글꼴 치수, 진동").
+  Noir Gym 0/10 (켜지지만 여전히 내용이 나오지 않는다), Geological Time Scale 8/62, Box
+  Breathing 12/75 (알림·서비스, `PowerManager`, `ByteBuffer`), Cat Hunt 23/125, Minos 24/97.
+
+### 창 가장자리, 그리기 직전 알림, 글꼴 치수, 진동 (완료)
+- 목표였던 두 앱이 된다 (둘 다 F-Droid의 오픈소스 앱. 저장소에 넣지 않는다). 폰 모양 창
+  (360×640)의 Wine에서 눌러 확인했다:
+  - Ethic Notes(`org.jpi59.ethicnotes`): 메모장. "+"로 새 메모를 쓰고 저장하면 목록에 날짜와
+    함께 나오고, 다시 켜도 남는다. 어두운 모양 바꾸기, 내보내기·가져오기, 잠금은 눌러 보지 않았다.
+  - Signboard(`com.veszelovszki.signboard`): 글자를 화면 가득 보여 주는 앱. 길게 누르면(마우스
+    오른쪽 단추) 글을 고치는 대화 상자가 뜬다.
+- 창 가장자리 (`View.OnApplyWindowInsetsListener`, `WindowInsets`와 `Type`, `Insets`,
+  `DisplayCutout`): 폰에서는 상태 막대·아래 단추·카메라 구멍이 차지하는 자리를 앱에 알려
+  준다. 메아리의 앱 창에는 그런 것이 없으므로, 알려 달라고 한 뷰에 메인 스레드의 다음 차례에
+  "모두 0"을 알린다 (앱이 이 알림에서 여백을 정하기 때문에 알리기는 해야 한다).
+  `requestApplyInsets`는 다시 알린다. 파인 곳(`getDisplayCutout`)은 없다고 답한다.
+  `WindowManager.LayoutParams`(`Window.getAttributes`·`setAttributes`)는 적은 값을 기억만 한다.
+- 자리 잡음·그리기 직전 알림 (`ViewTreeObserver`; 자바로 썼다): 폰에서는 화면 전체에 하나지만
+  메아리에서는 뷰마다 하나다 (`ViewData.observer`). 화면을 그릴 때마다 배치를 끝낸 뒤 화면에
+  붙어 있는 뷰들의 것을 부른다 (`ui::notify_observers`): 그 뷰의 자리나 크기가 바뀌었으면(또는
+  새로 맡겼으면) `OnGlobalLayoutListener`, 그리고 매번 `OnPreDrawListener`·`OnDrawListener`.
+  알림을 받은 앱이 화면을 고쳤을 수 있어 그 뒤에 한 번 더 배치한다. 폰과 다른 점: 자리 잡음
+  알림은 "그 뷰"의 자리가 바뀔 때만 온다 (폰은 화면 어디가 바뀌어도 온다).
+  `onPreDraw`가 false를 돌려줘도 그리기를 건너뛰지 않는다. 화면에서 떼어 낸 뷰의 것은 부르지
+  않는다. 초점·터치 방식·밀기 알림은 받기만 한다.
+- 글꼴 치수 (`Paint.FontMetrics`·`FontMetricsInt`, `getFontMetrics`, `getFontSpacing`,
+  `TextPaint`): 런타임에는 글꼴이 없어 어림값이다 (위로 글자 크기의 0.8배, 아래로 0.2배).
+  `measureText`처럼 진짜 글꼴의 값과 조금 다르다.
+- 진동 (`Vibrator`, `VibrationEffect`, `VibrationAttributes`): 컴퓨터에는 진동 장치가 없어서
+  `hasVibrator()`는 false이고, 진동하라는 말은 알림만 남긴다. 잘못된 값(길이 0 등)은 폰에서처럼
+  `IllegalArgumentException`이다.
+- 그 밖:
+  - `java.nio.charset`의 `Charset`·`StandardCharsets`(직접 썼다. 이름만 담는다)와
+    `String.getBytes(Charset)`·`new String(bytes, Charset)`. 아는 인코딩은 지금까지와 같다.
+  - `String.toUpperCase(Locale)`·`toLowerCase(Locale)`·`format(Locale, …)`: 언어를 보지 않는다.
+  - `Throwable.getStackTrace`(언제나 빈 배열)·`setStackTrace`·`addSuppressed`·`getSuppressed`
+    (받기만 하고 담아 두지 않는다).
+  - `Context.getTheme()`: 테마 객체를 주지만 `resolveAttribute`는 언제나 "없다"고 답한다.
+  - `Context.getContentResolver()`: 객체를 주지만 열라고 하면 `FileNotFoundException`이다.
+  - `PackageManager.getLaunchIntentForPackage`(자기 앱만), `Drawable.setTint`(받기만 한다),
+    `MarginLayoutParams.setMarginStart`·`End`, `View.postOnAnimation`, `TextView`의
+    `setMinWidth`·`setMinHeight`, 그리고 받기만 하는 `setEllipsize`·`setMaxLines`·`setAllCaps`·
+    `setLetterSpacing`·`setHintTextColor` 등.
+- 확인: `testapps/edges`와 `crates/meari-runtime/tests/edges.rs`(6개: 가장자리 알림이 다음 차례에
+  0으로 오는지, 자리가 바뀔 때만 자리 잡음 알림이 오는지, 그리기 직전 알림과 빼기, 글꼴 치수와
+  인코딩과 자잘한 것들, 진동, 수집 뒤). 이 테스트 앱은 빌드에 쓰는 android.jar(API 23)에 없는
+  새 API를 쓰므로, 그 모양만 적은 껍데기(`testapps/edges/stubs`)를 컴파일할 때만 쓴다.
+- 아직 없는 것: 글이 넘칠 때 줄임표(`setEllipsize`)와 줄 수 한도(`setMaxLines`), 대문자로
+  보이기(`setAllCaps`), 테마 속성 값, 진짜 글꼴 치수, 화면 전체에 하나인 `ViewTreeObserver`.
 
 ### 날짜, JSON, 격자 목록 (완료)
 - 목표였던 Scribe4(`eu.veldsoft.scribe4`, GPL-3.0. 저장소에 넣지 않는다)가 된다: 시작 화면이

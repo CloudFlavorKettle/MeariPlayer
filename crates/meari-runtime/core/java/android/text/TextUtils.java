@@ -6,6 +6,11 @@ package android.text;
 
 /** 글자를 다루는 잔일들. 앱들이 자주 쓰는 것만 있다. */
 public class TextUtils {
+    /** 자리에 다 들어가지 않는 글을 어디서 줄일지. 메아리는 글을 줄여 쓰지 않는다. */
+    public enum TruncateAt {
+        START, MIDDLE, END, MARQUEE
+    }
+
     /** HTML에서 뜻이 있는 글자(<, >, &, 따옴표)를 글자 그대로 보이게 바꾼다. */
     public static String htmlEncode(String s) {
         StringBuilder out = new StringBuilder();

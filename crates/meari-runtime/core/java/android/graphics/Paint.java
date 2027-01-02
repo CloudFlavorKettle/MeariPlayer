@@ -177,6 +177,78 @@ public class Paint {
         return width;
     }
 
+    /** 글꼴의 치수: 글자의 밑줄 자리에서 위(음수)·아래(양수)로 얼마나 나가는지. */
+    public static class FontMetrics {
+        public float top;
+        public float ascent;
+        public float descent;
+        public float bottom;
+        public float leading;
+    }
+
+    public static class FontMetricsInt {
+        public int top;
+        public int ascent;
+        public int descent;
+        public int bottom;
+        public int leading;
+
+        @Override
+        public String toString() {
+            return "FontMetricsInt: top=" + top + " ascent=" + ascent + " descent=" + descent
+                    + " bottom=" + bottom + " leading=" + leading;
+        }
+    }
+
+    /** 런타임에는 글꼴이 없어서 치수는 글자 크기에서 어림한 값이다. */
+    public FontMetrics getFontMetrics() {
+        FontMetrics metrics = new FontMetrics();
+        getFontMetrics(metrics);
+        return metrics;
+    }
+
+    /** 치수를 채우고 줄 사이의 거리를 돌려준다. */
+    public float getFontMetrics(FontMetrics metrics) {
+        if (metrics != null) {
+            metrics.top = -0.9f * textSize;
+            metrics.ascent = ascent();
+            metrics.descent = descent();
+            metrics.bottom = 0.25f * textSize;
+            metrics.leading = 0;
+        }
+        return getFontSpacing();
+    }
+
+    public FontMetricsInt getFontMetricsInt() {
+        FontMetricsInt metrics = new FontMetricsInt();
+        getFontMetricsInt(metrics);
+        return metrics;
+    }
+
+    public int getFontMetricsInt(FontMetricsInt metrics) {
+        if (metrics != null) {
+            metrics.top = Math.round(-0.9f * textSize);
+            metrics.ascent = Math.round(ascent());
+            metrics.descent = Math.round(descent());
+            metrics.bottom = Math.round(0.25f * textSize);
+            metrics.leading = 0;
+        }
+        return Math.round(getFontSpacing());
+    }
+
+    /** 한 줄의 높이 (어림값). */
+    public float getFontSpacing() {
+        return descent() - ascent();
+    }
+
+    public float measureText(CharSequence text, int start, int end) {
+        return measureText(text.toString().substring(start, end));
+    }
+
+    public float measureText(String text, int start, int end) {
+        return measureText(text.substring(start, end));
+    }
+
     /** 글자의 밑줄 자리에서 위쪽 끝까지 (음수). */
     public float ascent() {
         return -0.8f * textSize;

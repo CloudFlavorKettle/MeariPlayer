@@ -131,6 +131,8 @@ AOSP의 해당 코드가 기계어 라이브러리(ICU 등)나 런타임 안쪽�
   `libcore.icu`의 `LocaleData`·`ICU`·`TimeZoneNames`(AOSP 것은 모두 ICU에 기대어 쓸 수 없다.
   가져온 날짜·숫자 서식 클래스가 찾는 이름과 모양만 맞췄고, 달·요일 이름과 날짜 모양 같은
   내용은 영어와 한국어의 흔한 표기를 직접 적었다),
+  `java.nio.charset`의 `Charset`·`StandardCharsets`·`UnsupportedCharsetException`(AOSP 것은
+  ICU의 변환기에 기대어 쓸 수 없다. 이름만 담고, 글자를 바꾸는 일은 Rust의 `strings.rs`가 한다),
   `dev.meari.runtime.HostFiles`(파일 읽고 쓰기의 밑바닥), `java.lang.Thread`(AOSP 것은
   런타임 안쪽(VMThread)에 기대어 쓸 수 없다. 스레드를 실제로 돌리는 일은 Rust 쪽
   `threads.rs`가 한다).

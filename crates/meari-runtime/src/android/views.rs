@@ -328,6 +328,11 @@ pub(crate) fn register(runtime: &mut Runtime) -> Result<()> {
             "View",
             &[
                 ("setSystemUiVisibility", "(I)V"),
+                ("setTooltipText", "(Ljava/lang/CharSequence;)V"),
+                ("setElevation", "(F)V"),
+                ("setImportantForAccessibility", "(I)V"),
+                ("setAccessibilityLiveRegion", "(I)V"),
+                ("setKeepScreenOn", "(Z)V"),
                 ("getSystemUiVisibility", "()I"),
                 ("setAlpha", "(F)V"),
                 ("setWillNotDraw", "(Z)V"),
@@ -810,7 +815,79 @@ pub(crate) fn register(runtime: &mut Runtime) -> Result<()> {
         .method("onSizeChanged", "(IIII)V", |_, _| Ok(None))
         // 앱이 재정의하고 super를 부르는 것들. 뷰 자체는 할 일이 없다.
         .method("onLayout", "(ZIIII)V", |_, _| Ok(None))
-        .method("requestApplyInsets", "()V", |_, _| Ok(None))
+        // 창 가장자리: 메아리의 앱 창에는 시스템이 차지하는 자리가 없다. 알려 달라고 한 뷰에는
+        // 다음 차례에 "가장자리 없음"을 알린다 (앱이 이 알림에서 여백을 정한다).
+        .method(
+            "setOnApplyWindowInsetsListener",
+            "(Landroid/view/View$OnApplyWindowInsetsListener;)V",
+            |runtime, args| {
+                let this = this(args);
+                view_mut(runtime, this)?.on_insets = reference(args, 1);
+                send_insets(runtime, this)
+            },
+        )
+        .method("requestApplyInsets", "()V", |runtime, args| {
+            send_insets(runtime, this(args))
+        })
+        .method("requestFitSystemWindows", "()V", |runtime, args| {
+            send_insets(runtime, this(args))
+        })
+        .method(
+            "onApplyWindowInsets",
+            "(Landroid/view/WindowInsets;)Landroid/view/WindowInsets;",
+            |_, args| Ok(Some(args[1])),
+        )
+        .method(
+            "dispatchApplyWindowInsets",
+            "(Landroid/view/WindowInsets;)Landroid/view/WindowInsets;",
+            |_, args| Ok(Some(args[1])),
+        )
+        .method(
+            "getRootWindowInsets",
+            "()Landroid/view/WindowInsets;",
+            |runtime, _| super::new_plain(runtime, "Landroid/view/WindowInsets;"),
+        )
+        .method("setFitsSystemWindows", "(Z)V", |_, _| Ok(None))
+        .method("getFitsSystemWindows", "()Z", |_, _| {
+            Ok(Some(Value::Int(0)))
+        })
+        // 화면이 자리를 잡았을 때·그려지기 직전에 알려 달라고 맡기는 곳. 뷰마다 하나씩 두고,
+        // 화면을 그릴 때 부른다 (`ui::notify_observers`).
+        .method(
+            "getViewTreeObserver",
+            "()Landroid/view/ViewTreeObserver;",
+            |runtime, args| {
+                let this = this(args);
+                if let Some(observer) = view(runtime, this)?.observer {
+                    return Ok(Some(observer.into()));
+                }
+                let made = runtime.call(
+                    "Landroid/view/ViewTreeObserver;",
+                    "make(Landroid/view/View;)Landroid/view/ViewTreeObserver;",
+                    &[this.into()],
+                )?;
+                if let Some(Value::Ref(observer)) = made {
+                    view_mut(runtime, this)?.observer = observer;
+                }
+                Ok(made)
+            },
+        )
+        .method(
+            "postOnAnimation",
+            "(Ljava/lang/Runnable;)V",
+            |runtime, args| {
+                post_to_main(runtime, args[1], 0)?;
+                Ok(None)
+            },
+        )
+        .method(
+            "postOnAnimationDelayed",
+            "(Ljava/lang/Runnable;J)V",
+            |runtime, args| {
+                post_to_main(runtime, args[1], crate::native::long(args, 2))?;
+                Ok(None)
+            },
+        )
         // 앱이 재정의한 onMeasure가 부르는 것들: 조건이나 크기를 적어 두면 배치가 쓴다.
         .method(
             "onMeasure",
@@ -1108,9 +1185,32 @@ pub(crate) fn register(runtime: &mut Runtime) -> Result<()> {
         ),
     )?;
     runtime.define_class(
-        with_constructors(NativeClass::new(TEXT_VIEW, Some(VIEW)), || {
-            Widget::text(false)
-        })
+        ignored(
+            with_constructors(NativeClass::new(TEXT_VIEW, Some(VIEW)), || {
+                Widget::text(false)
+            }),
+            "TextView",
+            &[
+                ("setEllipsize", "(Landroid/text/TextUtils$TruncateAt;)V"),
+                ("setMaxLines", "(I)V"),
+                ("setMinLines", "(I)V"),
+                ("setHintTextColor", "(I)V"),
+                ("setAllCaps", "(Z)V"),
+                ("setLetterSpacing", "(F)V"),
+                ("setLineSpacing", "(FF)V"),
+                ("setIncludeFontPadding", "(Z)V"),
+            ],
+        )
+        .method(
+            "setMinWidth",
+            "(I)V",
+            change(|data, args| data.min_size.0 = int(args, 1).max(0)),
+        )
+        .method(
+            "setMinHeight",
+            "(I)V",
+            change(|data, args| data.min_size.1 = int(args, 1).max(0)),
+        )
         .method("setText", "(Ljava/lang/CharSequence;)V", |runtime, args| {
             let new_text = char_sequence(runtime, args, 1)?;
             set_text(runtime, this(args), new_text)?;
@@ -1484,4 +1584,17 @@ fn post_to_main(runtime: &mut Runtime, action: Value, delay: i64) -> Result<Opti
         "postToMain(Ljava/lang/Runnable;J)Z",
         &[action, Value::Long(delay)],
     )
+}
+
+/// 창 가장자리를 알려 달라고 한 뷰에 알린다 (자바 쪽이 다음 차례에 알리게 맡긴다).
+fn send_insets(runtime: &mut Runtime, object: ObjRef) -> Result<Option<Value>> {
+    let Some(listener) = view(runtime, object)?.on_insets else {
+        return Ok(None);
+    };
+    runtime.call(
+        "Ldev/meari/android/InsetsPost;",
+        "send(Landroid/view/View;Landroid/view/View$OnApplyWindowInsetsListener;)V",
+        &[object.into(), listener.into()],
+    )?;
+    Ok(None)
 }

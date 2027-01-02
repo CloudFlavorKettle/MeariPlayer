@@ -12,6 +12,10 @@ public class View {
         boolean onLongClick(View v);
     }
 
+    public interface OnApplyWindowInsetsListener {
+        WindowInsets onApplyWindowInsets(View v, WindowInsets insets);
+    }
+
     public interface OnKeyListener {
         boolean onKey(View v, int keyCode, KeyEvent event);
     }

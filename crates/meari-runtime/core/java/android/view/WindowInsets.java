@@ -4,11 +4,57 @@
  */
 package android.view;
 
+import android.graphics.Insets;
+
 /**
- * 창의 가장자리에서 시스템(상태 띠 등)이 차지하는 자리. 메아리의 앱 창에는 그런 것이 없어
- * 모두 0이다.
+ * 창의 가장자리에서 시스템(상태 띠, 화면 키보드 등)이 차지하는 자리. 메아리의 앱 창에는 그런
+ * 것이 없어 모두 0이다.
  */
 public final class WindowInsets {
+    public static final WindowInsets CONSUMED = new WindowInsets();
+
+    /** 가장자리를 차지하는 것들의 종류 (비트로 모은다). */
+    public static final class Type {
+        private Type() {
+        }
+
+        public static int statusBars() {
+            return 1;
+        }
+
+        public static int navigationBars() {
+            return 2;
+        }
+
+        public static int captionBar() {
+            return 4;
+        }
+
+        public static int ime() {
+            return 8;
+        }
+
+        public static int systemGestures() {
+            return 16;
+        }
+
+        public static int mandatorySystemGestures() {
+            return 32;
+        }
+
+        public static int tappableElement() {
+            return 64;
+        }
+
+        public static int displayCutout() {
+            return 128;
+        }
+
+        public static int systemBars() {
+            return 1 | 2 | 4;
+        }
+    }
+
     public int getSystemWindowInsetLeft() {
         return 0;
     }
@@ -25,7 +71,53 @@ public final class WindowInsets {
         return 0;
     }
 
+    public int getStableInsetLeft() {
+        return 0;
+    }
+
+    public int getStableInsetTop() {
+        return 0;
+    }
+
+    public int getStableInsetRight() {
+        return 0;
+    }
+
+    public int getStableInsetBottom() {
+        return 0;
+    }
+
     public boolean hasSystemWindowInsets() {
+        return false;
+    }
+
+    public boolean hasInsets() {
+        return false;
+    }
+
+    public Insets getSystemWindowInsets() {
+        return Insets.NONE;
+    }
+
+    public Insets getInsets(int typeMask) {
+        return Insets.NONE;
+    }
+
+    public Insets getInsetsIgnoringVisibility(int typeMask) {
+        return Insets.NONE;
+    }
+
+    /** 그 종류가 지금 보이는가. 화면 키보드와 시스템의 띠는 메아리에 없다. */
+    public boolean isVisible(int typeMask) {
+        return false;
+    }
+
+    /** 파먹은 자리가 없으면 폰에서도 null이다. */
+    public DisplayCutout getDisplayCutout() {
+        return null;
+    }
+
+    public boolean isRound() {
         return false;
     }
 
@@ -34,6 +126,18 @@ public final class WindowInsets {
     }
 
     public WindowInsets consumeSystemWindowInsets() {
+        return this;
+    }
+
+    public WindowInsets consumeStableInsets() {
+        return this;
+    }
+
+    public WindowInsets consumeDisplayCutout() {
+        return this;
+    }
+
+    public WindowInsets replaceSystemWindowInsets(int left, int top, int right, int bottom) {
         return this;
     }
 }
