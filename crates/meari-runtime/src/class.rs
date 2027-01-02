@@ -175,6 +175,8 @@ pub enum Body {
 /// 런타임에 올린 DEX와, 그 안의 이름표들을 미리 풀어 둔 것.
 pub struct LoadedDex {
     pub dex: Dex,
+    /// 이 프로그램 안에서 하나뿐인 번호. 해석기가 찾은 것을 기억해 둘 때 DEX를 가린다.
+    pub(crate) uid: usize,
     pub(crate) method_refs: Vec<MethodRef>,
     pub(crate) field_refs: Vec<FieldRef>,
 }
@@ -234,8 +236,10 @@ impl LoadedDex {
                 key: format!("{}:{}", text(f.name), type_of(f.type_)),
             })
             .collect();
+        static NEXT_UID: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);
         Ok(LoadedDex {
             dex,
+            uid: NEXT_UID.fetch_add(1, std::sync::atomic::Ordering::Relaxed),
             method_refs,
             field_refs,
         })

@@ -50,6 +50,8 @@ pub struct Runtime {
     pub(crate) classes: Vec<Class>,
     methods: Vec<Method>,
     by_descriptor: HashMap<String, ClassId>,
+    /// 해석기가 한 번 찾은 것들 (클래스·필드·메서드 번호, 풀어 둔 명령어).
+    pub(crate) exec_cache: crate::exec::cache::ExecCache,
     /// DEX에 있지만 아직 쓰인 적이 없어 준비하지 않은 클래스들.
     pending: HashMap<String, (Rc<LoadedDex>, usize)>,
     /// DEX 클래스의 메서드 가운데 런타임이 Rust로 대신 구현하는 것들.
@@ -259,6 +261,7 @@ impl Runtime {
             classes: Vec::new(),
             methods: Vec::new(),
             by_descriptor: HashMap::new(),
+            exec_cache: Default::default(),
             pending: HashMap::new(),
             intrinsics: HashMap::new(),
             added_statics: Vec::new(),
@@ -1004,6 +1007,7 @@ impl Runtime {
                 .methods
                 .insert(key, method_id);
         }
+        self.exec_cache.forget_methods();
         Ok(())
     }
 
@@ -1199,6 +1203,16 @@ impl Runtime {
         if class == of {
             return true;
         }
+        let key = (class.0, of.0);
+        if let Some(&known) = self.exec_cache.subclass.borrow().get(&key) {
+            return known;
+        }
+        let answer = self.is_subclass_uncached(class, of);
+        self.exec_cache.subclass.borrow_mut().insert(key, answer);
+        answer
+    }
+
+    fn is_subclass_uncached(&self, class: ClassId, of: ClassId) -> bool {
         let (info, target) = (self.class(class), self.class(of));
         if let (Some(Element::Ref(a)), Some(Element::Ref(b))) = (info.element, target.element) {
             return self.is_subclass(a, b);

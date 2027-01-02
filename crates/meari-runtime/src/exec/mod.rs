@@ -4,6 +4,7 @@
 //! 하나씩 읽어 실행하는 [`Interpreter`]뿐이지만, 같은 트레이트를 구현하면 JIT나
 //! AOT 실행기로 바꿔 끼울 수 있다.
 
+pub(crate) mod cache;
 mod interp;
 
 pub use interp::Interpreter;

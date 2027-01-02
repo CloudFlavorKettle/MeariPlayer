@@ -15,7 +15,9 @@ use std::rc::Rc;
 use meari_dex::insn::{array_data, switch_table, Instruction};
 use meari_dex::{access, Code};
 
+use super::cache::{peek, remember, Decoded, Quick};
 use super::{Executor, Progress, Task};
+use crate::class::InitState;
 use crate::class::LoadedDex;
 use crate::java::names;
 use crate::{
@@ -30,7 +32,7 @@ pub struct Interpreter;
 /// (`const/4 v0, 0`이 정수 0과 null 둘 다에 쓰이기 때문).
 /// long과 double은 이웃한 두 칸에 아래 32비트, 위 32비트 순서로 나눠 담는다.
 #[derive(Clone, Copy)]
-enum Slot {
+pub(crate) enum Slot {
     /// int, float의 비트, 또는 long·double의 절반.
     Int(i32),
     Ref(ObjRef),
@@ -43,6 +45,10 @@ struct Frame {
     ret: Option<Kind>,
     dex: Rc<LoadedDex>,
     code: Rc<Code>,
+    /// 이 메서드의 명령어들을 풀어 둔 것.
+    decoded: Rc<Decoded>,
+    /// 이 DEX의 기억 자리 번호 ([`crate::exec::cache`]).
+    cache: u32,
     registers: Vec<Slot>,
     /// 지금 실행할 명령어의 위치.
     pc: usize,
@@ -71,18 +77,27 @@ fn invalid(why: impl Into<String>) -> Error {
 
 impl Frame {
     /// 레지스터를 준비하고 인자를 맨 뒤쪽 칸들에 놓는다.
-    fn new(runtime: &Runtime, method: MethodId, args: &[Value]) -> Result<Frame> {
+    fn new(runtime: &mut Runtime, method: MethodId, args: &[Value]) -> Result<Frame> {
         let info = runtime.method(method);
         let Body::Bytecode { dex, code } = &info.body else {
             return Err(invalid("바이트코드가 없는 메서드를 해석기에 넘겼습니다"));
         };
+        let (class, ret, dex, code) = (info.class, info.ret, dex.clone(), code.clone());
+        let decoded = runtime.exec_cache.decoded(method, code.insns.len());
+        let cache = runtime.exec_cache.dex(dex.uid);
+        let (registers_size, ins_size) = (code.registers_size, code.ins_size);
+        let mut registers = runtime.exec_cache.spare_registers.pop().unwrap_or_default();
+        registers.clear();
+        registers.resize(registers_size as usize, Slot::Int(0));
         let mut frame = Frame {
             method,
-            class: info.class,
-            ret: info.ret,
-            dex: dex.clone(),
-            code: code.clone(),
-            registers: vec![Slot::Int(0); code.registers_size as usize],
+            class,
+            ret,
+            dex,
+            code,
+            decoded,
+            cache,
+            registers,
             pc: 0,
             result: None,
             exception: None,
@@ -93,10 +108,10 @@ impl Frame {
             Value::Long(_) | Value::Double(_) => 2,
             _ => 1,
         };
-        if args.iter().map(width).sum::<u32>() != code.ins_size as u32 {
+        if args.iter().map(width).sum::<u32>() != ins_size as u32 {
             return Err(invalid("인자 수가 메서드의 선언과 맞지 않습니다"));
         }
-        let mut register = (code.registers_size - code.ins_size) as u32;
+        let mut register = (registers_size - ins_size) as u32;
         for value in args {
             frame.set_value(register, *value)?;
             register += width(value);
@@ -289,6 +304,8 @@ impl Task for InterpreterTask {
                 ret: _,
                 dex: _,
                 code: _,
+                decoded: _,
+                cache: _,
                 registers,
                 pc: _,
                 result,
@@ -346,7 +363,9 @@ fn drive(
         };
         let mut error = match outcome {
             Ok(Exit::Return(value)) => {
-                frames.pop();
+                if let Some(done) = frames.pop() {
+                    recycle(runtime, done.registers);
+                }
                 let Some(caller) = frames.last_mut() else {
                     return Ok(Progress::Done(value));
                 };
@@ -361,6 +380,7 @@ fn drive(
                 let entered = runtime.enter_frame().and_then(|()| {
                     Frame::new(runtime, target, &args).inspect_err(|_| runtime.leave_frame())
                 });
+                recycle_args(runtime, args);
                 match entered {
                     Ok(frame) => {
                         frames.push(frame);
@@ -394,6 +414,21 @@ fn drive(
             }
             runtime.leave_frame();
         }
+    }
+}
+
+/// 끝난 호출의 레지스터 칸들을 다음 호출이 쓰게 모아 둔다.
+fn recycle(runtime: &mut Runtime, registers: Vec<Slot>) {
+    let spare = &mut runtime.exec_cache.spare_registers;
+    if spare.len() < 64 {
+        spare.push(registers);
+    }
+}
+
+fn recycle_args(runtime: &mut Runtime, args: Vec<Value>) {
+    let spare = &mut runtime.exec_cache.spare_args;
+    if spare.len() < 16 {
+        spare.push(args);
     }
 }
 
@@ -488,15 +523,34 @@ fn variant_fits(variant: u8, value: Value) -> bool {
 /// 겹쳐 쌓인다. 그래서 이 함수는 작게 두고, 명령어별 처리는 [`step`]에 맡긴다.
 /// 메서드 호출만은 여기서 한다: 호출하는 동안 `step`이 스택에 남지 않게 하려는 것이다.
 fn run(runtime: &mut Runtime, frame: &mut Frame, pausable: bool) -> Result<Exit> {
-    let (dex, code) = (frame.dex.clone(), frame.code.clone());
+    let (dex, code, decoded) = (frame.dex.clone(), frame.code.clone(), frame.decoded.clone());
     loop {
-        // 스레드 하나가 차례를 너무 오래 쥐지 않게 명령어를 센다.
+        // 흔하고 단순한 명령어들은 지름길로 잇달아 실행한다. 스레드 하나가 차례를 너무 오래
+        // 쥐지 않게 명령어를 센다.
+        let limit = runtime.instructions_left();
+        let done = quick_run(
+            &mut frame.registers,
+            &decoded,
+            &code.insns,
+            &mut frame.pc,
+            limit,
+        );
+        if done > 0 && runtime.count_instructions(done) && pausable {
+            runtime.end_turn();
+            return Ok(Exit::Pause);
+        }
         if runtime.count_instruction() && pausable {
             runtime.end_turn();
             return Ok(Exit::Pause);
         }
         let pc = frame.pc;
-        let insn = Instruction::decode(&code.insns, pc).map_err(|e| invalid(e.to_string()))?;
+        let q = decoded.quick(&code.insns, pc);
+        if q.kind == super::cache::quick::FIELD && quick_field(runtime, frame, q) {
+            continue;
+        }
+        let insn = decoded
+            .get(&code.insns, pc)
+            .map_err(|e| invalid(e.to_string()))?;
         let op = insn.opcode.0;
         // invoke-virtual, -super, -direct, -static, -interface (과 /range)
         if matches!(op, 0x6e..=0x72 | 0x74..=0x78) {
@@ -507,7 +561,9 @@ fn run(runtime: &mut Runtime, frame: &mut Frame, pausable: bool) -> Result<Exit>
                 return Ok(Exit::Call(target, args));
             }
             frame.call_pc = pc;
-            frame.result = runtime.invoke(target, &args)?;
+            let result = runtime.invoke(target, &args);
+            recycle_args(runtime, args);
+            frame.result = result?;
             frame.pc = pc + insn.size();
             // 방금 부른 것이 잠들기나 기다리기였으면 여기서 멈춘다.
             if pausable && runtime.pause_requested() {
@@ -545,6 +601,184 @@ fn run(runtime: &mut Runtime, frame: &mut Frame, pausable: bool) -> Result<Exit>
     }
 }
 
+/// 지름길: 흔하고 단순한 명령어(옮기기, 상수, 분기, 정수 셈)를 잇달아 실행한다. 레지스터만
+/// 건드리는 것들이라 런타임 없이 돌고, 그래서 위치와 레지스터를 손에 쥔 채 빠르게 돈다.
+///
+/// 지름길이 없는 명령어를 만나거나, 조금이라도 평범하지 않으면(없는 레지스터, 종류가 다른 값,
+/// 코드 밖으로 가는 분기) 그 명령어를 건드리지 않고 멈춘다. 그러면 [`run`]이 그 명령어를 보통
+/// 길([`step`])로 처음부터 실행하며 제대로 된 오류를 낸다. 그래서 여기의 결과는 `step`의 것과
+/// 언제나 같아야 한다. 실행한 명령어 수(`limit` 이하)를 돌려준다.
+fn quick_run(
+    registers: &mut [Slot],
+    decoded: &Decoded,
+    insns: &[u16],
+    position: &mut usize,
+    limit: u32,
+) -> u32 {
+    use super::cache::quick::*;
+    let mut pc = *position;
+    let mut count = 0;
+    while count < limit {
+        let q = decoded.quick(insns, pc);
+        let (a, b, c) = (q.a as usize, q.b as usize, q.c as usize);
+        let next = pc + q.size as usize;
+        let value = match q.kind {
+            MOVE => match registers.get(b) {
+                Some(&Slot::Int(value)) => Slot::Int(value),
+                _ => break,
+            },
+            MOVE_OBJECT => match registers.get(b) {
+                Some(&slot @ (Slot::Ref(_) | Slot::Int(0))) => slot,
+                _ => break,
+            },
+            CONST => Slot::Int(q.literal),
+            GOTO..=17 => {
+                let taken = match q.kind {
+                    GOTO => true,
+                    IF..=11 => match (registers.get(a), registers.get(b)) {
+                        (Some(&Slot::Int(x)), Some(&Slot::Int(y))) => match q.kind - IF {
+                            0 => x == y,
+                            1 => x != y,
+                            2 => x < y,
+                            3 => x >= y,
+                            4 => x > y,
+                            _ => x <= y,
+                        },
+                        (Some(&Slot::Ref(x)), Some(&Slot::Ref(y))) if q.kind <= IF + 1 => {
+                            (x == y) == (q.kind == IF)
+                        }
+                        _ => break,
+                    },
+                    _ => match registers.get(a) {
+                        Some(&Slot::Int(x)) => match q.kind - IFZ {
+                            0 => x == 0,
+                            1 => x != 0,
+                            2 => x < 0,
+                            3 => x >= 0,
+                            4 => x > 0,
+                            _ => x <= 0,
+                        },
+                        // 객체는 null(0)이 아니다.
+                        Some(&Slot::Ref(_)) if q.kind <= IFZ + 1 => q.kind == IFZ + 1,
+                        _ => break,
+                    },
+                };
+                if taken {
+                    match usize::try_from(pc as i64 + q.literal as i64) {
+                        Ok(to) => pc = to,
+                        Err(_) => break,
+                    }
+                } else {
+                    pc = next;
+                }
+                count += 1;
+                continue;
+            }
+            INT..=26 => match (registers.get(b), registers.get(c)) {
+                (Some(&Slot::Int(x)), Some(&Slot::Int(y))) => {
+                    Slot::Int(quick_int_op(q.kind - INT, x, y))
+                }
+                _ => break,
+            },
+            INT_LIT..=35 => match registers.get(b) {
+                Some(&Slot::Int(x)) => Slot::Int(quick_int_op(q.kind - INT_LIT, x, q.literal)),
+                _ => break,
+            },
+            RSUB => match registers.get(b) {
+                Some(&Slot::Int(x)) => Slot::Int(q.literal.wrapping_sub(x)),
+                _ => break,
+            },
+            _ => break,
+        };
+        match registers.get_mut(a) {
+            Some(place) => *place = value,
+            None => break,
+        }
+        pc = next;
+        count += 1;
+    }
+    *position = pc;
+    count
+}
+
+/// 나누기와 나머지를 뺀 정수 셈 ([`int_op`]과 결과가 같아야 한다).
+#[inline(always)]
+fn quick_int_op(which: u8, x: i32, y: i32) -> i32 {
+    match which {
+        0 => x.wrapping_add(y),
+        1 => x.wrapping_sub(y),
+        2 => x.wrapping_mul(y),
+        3 => x & y,
+        4 => x | y,
+        5 => x ^ y,
+        6 => x.wrapping_shl(y as u32),
+        7 => x.wrapping_shr(y as u32),
+        _ => (x as u32).wrapping_shr(y as u32) as i32,
+    }
+}
+
+/// 지름길: 전에 찾아 둔 인스턴스 필드를 읽고 쓴다 (long·double은 빼고). [`quick`]처럼
+/// 평범하지 않으면 아무것도 바꾸지 않고 `false`를 돌려준다.
+fn quick_field(runtime: &mut Runtime, frame: &mut Frame, q: Quick) -> bool {
+    let op = q.op;
+    let (a, b) = (q.a as usize, q.b as usize);
+    let Some(&Slot::Ref(object)) = frame.registers.get(b) else {
+        return false;
+    };
+    let known = peek(
+        &runtime.exec_cache.dexes[frame.cache as usize].fields,
+        q.c as u32,
+    );
+    let Some((class, slot)) = known else {
+        return false;
+    };
+    if !runtime.is_subclass(runtime.class_of(object), class) {
+        return false;
+    }
+    let Some(&current) = runtime.object(object).fields.get(slot as usize) else {
+        return false;
+    };
+    if op <= 0x58 {
+        let value = match (op, current) {
+            (0x52 | 0x55..=0x58, Value::Int(value)) => Slot::Int(value),
+            (0x52, Value::Float(value)) => Slot::Int(value.to_bits() as i32),
+            (0x54, Value::Ref(value)) => value.map_or(Slot::Int(0), Slot::Ref),
+            _ => return false,
+        };
+        let Some(place) = frame.registers.get_mut(a) else {
+            return false;
+        };
+        *place = value;
+    } else {
+        let value = match (op, current, frame.registers.get(a)) {
+            (0x59 | 0x5c..=0x5f, Value::Int(_), Some(&Slot::Int(value))) => Value::Int(value),
+            (0x59, Value::Float(_), Some(&Slot::Int(bits))) => {
+                Value::Float(f32::from_bits(bits as u32))
+            }
+            (0x5b, Value::Ref(_), Some(&Slot::Ref(value))) => Value::Ref(Some(value)),
+            (0x5b, Value::Ref(_), Some(&Slot::Int(0))) => Value::NULL,
+            _ => return false,
+        };
+        runtime.object_mut(object).fields[slot as usize] = value;
+    }
+    frame.pc += q.size as usize;
+    true
+}
+
+/// 타입 번호가 가리키는 클래스. 한 번 찾은 것은 기억해 둔다.
+fn class_at(runtime: &mut Runtime, cache: u32, dex: &LoadedDex, index: u32) -> Result<ClassId> {
+    if let Some(class) = peek(&runtime.exec_cache.dexes[cache as usize].types, index) {
+        return Ok(class);
+    }
+    let class = runtime.find_class(type_at(dex, index)?)?;
+    remember(
+        &mut runtime.exec_cache.dexes[cache as usize].types,
+        index,
+        class,
+    );
+    Ok(class)
+}
+
 fn type_at(dex: &LoadedDex, index: u32) -> Result<&str> {
     dex.dex
         .type_descriptor(index)
@@ -563,13 +797,13 @@ fn class_step(
     match op {
         // new-instance vA, type@B
         0x22 => {
-            let class = runtime.find_class(type_at(dex, b)?)?;
+            let class = class_at(runtime, frame.cache, dex, b)?;
             let object = runtime.new_object(class)?;
             frame.set_reference(a, Some(object))?;
         }
         // sget… vA, field@B
         0x60..=0x66 => {
-            let (class, slot) = static_field(runtime, dex, b)?;
+            let (class, slot) = static_field(runtime, frame.cache, dex, b)?;
             let value = runtime.static_field(class, slot);
             if !variant_fits(op - 0x60, value) {
                 return Err(invalid("필드의 타입이 명령어와 맞지 않습니다"));
@@ -578,7 +812,7 @@ fn class_step(
         }
         // sput… vA, field@B
         _ => {
-            let (class, slot) = static_field(runtime, dex, b)?;
+            let (class, slot) = static_field(runtime, frame.cache, dex, b)?;
             let current = runtime.static_field(class, slot);
             if !variant_fits(op - 0x67, current) {
                 return Err(invalid("필드의 타입이 명령어와 맞지 않습니다"));
@@ -599,7 +833,6 @@ fn step(
     insns: &[u16],
     insn: &Instruction,
 ) -> Result<Option<Option<Value>>> {
-    let type_at = |index: u32| type_at(dex, index);
     let pc = frame.pc;
     let (a, b, c) = (insn.a, insn.b, insn.c);
     let op = insn.opcode.0;
@@ -652,16 +885,25 @@ fn step(
             0x16..=0x19 => frame.set_long(a, insn.literal)?,
             // const-string, const-string/jumbo
             0x1a | 0x1b => {
-                let text = dex
-                    .dex
-                    .string(b)
-                    .ok_or_else(|| invalid(format!("문자열 번호 {b}가 없습니다")))?;
-                let object = runtime.intern_string(text)?;
+                let known = peek(&runtime.exec_cache.dexes[frame.cache as usize].strings, b);
+                let object = match known {
+                    Some(object) => object,
+                    None => {
+                        let text = dex
+                            .dex
+                            .string(b)
+                            .ok_or_else(|| invalid(format!("문자열 번호 {b}가 없습니다")))?;
+                        let object = runtime.intern_string(text)?;
+                        let strings = &mut runtime.exec_cache.dexes[frame.cache as usize].strings;
+                        remember(strings, b, object);
+                        object
+                    }
+                };
                 frame.set_reference(a, Some(object))?;
             }
             // const-class
             0x1c => {
-                let class = runtime.find_class(type_at(b)?)?;
+                let class = class_at(runtime, frame.cache, dex, b)?;
                 let object = runtime.class_object(class)?;
                 frame.set_reference(a, Some(object))?;
             }
@@ -669,7 +911,7 @@ fn step(
             // check-cast vA, type@B
             0x1f => {
                 if let Some(object) = frame.reference(a)? {
-                    let target = runtime.find_class(type_at(b)?)?;
+                    let target = class_at(runtime, frame.cache, dex, b)?;
                     let actual = runtime.class_of(object);
                     if !runtime.is_subclass(actual, target) {
                         let message = format!(
@@ -685,7 +927,7 @@ fn step(
             0x20 => {
                 let is_instance = match frame.reference(b)? {
                     Some(object) => {
-                        let target = runtime.find_class(type_at(c)?)?;
+                        let target = class_at(runtime, frame.cache, dex, c)?;
                         runtime.is_subclass(runtime.class_of(object), target)
                     }
                     None => false,
@@ -702,13 +944,13 @@ fn step(
 
             // new-array vA, vB, type@C
             0x23 => {
-                let class = runtime.find_class(type_at(c)?)?;
+                let class = class_at(runtime, frame.cache, dex, c)?;
                 let array = runtime.new_array(class, frame.int(b)?)?;
                 frame.set_reference(a, Some(array))?;
             }
             // filled-new-array {vC…}, type@B (과 /range): 값들로 채운 새 배열
             0x24 | 0x25 => {
-                let class = runtime.find_class(type_at(b)?)?;
+                let class = class_at(runtime, frame.cache, dex, b)?;
                 let data = match runtime.class(class).element {
                     Some(Element::Int) => ArrayData::Int(
                         insn.arg_registers()
@@ -1086,10 +1328,22 @@ fn instance_field(
             return Err(runtime.throw(names::NULL_POINTER_EXCEPTION, &doing));
         }
     };
-    let class = runtime.find_class(&field.class)?;
-    let slot = runtime
-        .find_field(class, &field.key)
-        .ok_or_else(|| ErrorKind::FieldNotFound(field.display()))?;
+    let known = peek(
+        &runtime.exec_cache.dexes[frame.cache as usize].fields,
+        field_index,
+    );
+    let (class, slot) = match known {
+        Some((class, slot)) => (class, slot as usize),
+        None => {
+            let class = runtime.find_class(&field.class)?;
+            let slot = runtime
+                .find_field(class, &field.key)
+                .ok_or_else(|| ErrorKind::FieldNotFound(field.display()))?;
+            let fields = &mut runtime.exec_cache.dexes[frame.cache as usize].fields;
+            remember(fields, field_index, (class, slot as u32));
+            (class, slot)
+        }
+    };
     if !runtime.is_subclass(runtime.class_of(object), class) {
         return Err(invalid(format!(
             "{} 필드가 없는 객체입니다",
@@ -1103,9 +1357,17 @@ fn instance_field(
 /// 그 클래스의 정적 초기화가 아직이면 먼저 한다.
 fn static_field(
     runtime: &mut Runtime,
+    cache: u32,
     dex: &LoadedDex,
     field_index: u32,
 ) -> Result<(ClassId, usize)> {
+    let known = peek(
+        &runtime.exec_cache.dexes[cache as usize].statics,
+        field_index,
+    );
+    if let Some((owner, slot)) = known {
+        return Ok((owner, slot as usize));
+    }
     let field = dex
         .field_refs
         .get(field_index as usize)
@@ -1115,6 +1377,11 @@ fn static_field(
         .find_static_field(class, &field.key)
         .ok_or_else(|| ErrorKind::FieldNotFound(field.display()))?;
     runtime.ensure_initialized(owner)?;
+    // 초기화가 다 끝난 클래스만 기억한다: 초기화 도중에는 다른 스레드가 기다려야 할 수 있다.
+    if matches!(runtime.class(owner).init, InitState::Done) {
+        let statics = &mut runtime.exec_cache.dexes[cache as usize].statics;
+        remember(statics, field_index, (owner, slot as u32));
+    }
     Ok((owner, slot))
 }
 
@@ -1145,7 +1412,8 @@ fn resolve_call(
             .next()
             .ok_or_else(|| invalid("invoke의 인자가 모자랍니다"))
     };
-    let mut args = Vec::with_capacity(insn.a as usize);
+    let mut args = runtime.exec_cache.spare_args.pop().unwrap_or_default();
+    args.clear();
     let mut receiver = None;
     if !is_static {
         let object = match frame.reference(next()?)? {
@@ -1167,6 +1435,31 @@ fn resolve_call(
     }
     if registers.next().is_some() {
         return Err(invalid("invoke의 인자가 남습니다"));
+    }
+
+    // 전에 찾아 둔 것이 있으면 그대로 쓴다.
+    let known = match (kind, receiver) {
+        (VIRTUAL | INTERFACE, Some(object)) => {
+            let key = (runtime.class_of(object).0, insn.b);
+            let dex_cache = &runtime.exec_cache.dexes[frame.cache as usize];
+            dex_cache.virtuals.get(&key).copied()
+        }
+        (SUPER, _) => None,
+        _ => match peek(
+            &runtime.exec_cache.dexes[frame.cache as usize].direct,
+            insn.b,
+        ) {
+            Some((target, named)) => match receiver {
+                Some(object) if !runtime.is_subclass(runtime.class_of(object), named) => None,
+                _ => Some(target),
+            },
+            None => None,
+        },
+    };
+    if let Some(target) = known {
+        if runtime.method(target).is_static() == is_static {
+            return Ok((target, args));
+        }
     }
 
     let named = runtime.find_class(&method.class)?;
@@ -1204,6 +1497,18 @@ fn resolve_call(
         _ => runtime.find_method(named, &method.key),
     };
     let target = target.ok_or_else(|| ErrorKind::MethodNotFound(method.display()))?;
+    match (kind, receiver) {
+        (VIRTUAL | INTERFACE, Some(object)) => {
+            let key = (runtime.class_of(object).0, insn.b);
+            let dex_cache = &mut runtime.exec_cache.dexes[frame.cache as usize];
+            dex_cache.virtuals.insert(key, target);
+        }
+        (SUPER, _) => {}
+        _ => {
+            let direct = &mut runtime.exec_cache.dexes[frame.cache as usize].direct;
+            remember(direct, insn.b, (target, named));
+        }
+    }
     if runtime.method(target).is_static() != is_static {
         return Err(invalid(format!(
             "{}의 static 여부가 호출과 맞지 않습니다",
@@ -1233,9 +1538,10 @@ mod tests {
         // 아무 메서드의 호출 기록을 만든 뒤 코드만 바꿔 끼운다.
         let class = runtime.find_class(CASES)?;
         let method = runtime.find_method(class, "fib(I)I").unwrap();
-        let mut frame = Frame::new(&runtime, method, &[Value::Int(0)])?;
+        let mut frame = Frame::new(&mut runtime, method, &[Value::Int(0)])?;
         frame.ret = Some(ret);
         frame.registers = vec![Slot::Int(0); 320];
+        frame.decoded = Rc::new(Decoded::new(insns.len()));
         frame.code = Rc::new(Code {
             registers_size: 320,
             ins_size: 0,

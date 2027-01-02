@@ -296,6 +296,21 @@ impl Runtime {
 
     /// 명령어 하나를 센다. 이번 차례의 몫을 다 썼으면 `true`.
     #[inline]
+    /// 이번 차례에 더 실행할 수 있는 명령어 수 (1 이상).
+    pub(crate) fn instructions_left(&self) -> u32 {
+        self.threads.budget
+    }
+
+    /// 명령어 `count`개(`instructions_left` 이하)를 실행했다고 적는다. 차례가 끝났으면 `true`.
+    pub(crate) fn count_instructions(&mut self, count: u32) -> bool {
+        self.threads.budget -= count;
+        if self.threads.budget == 0 {
+            self.threads.budget = TURN;
+            return true;
+        }
+        false
+    }
+
     pub(crate) fn count_instruction(&mut self) -> bool {
         self.threads.budget -= 1;
         if self.threads.budget == 0 {
