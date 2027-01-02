@@ -313,6 +313,25 @@ impl Task for InterpreterTask {
 /// 호출 기록의 맨 위 메서드부터 실행해 나간다. `pausable`이면 런타임이 멈추라고 할 때
 /// 기록을 그대로 둔 채 돌아온다. `injected`가 있으면 맨 위 메서드에서 그 오류가 난
 /// 것으로 시작한다.
+/// 고칠 때 쓰는 것: 환경 변수 `MEARI_SPIN`이 있으면, 메서드 호출 2천만 번마다 지금 어디를 돌고
+/// 있는지(맨 위 호출 기록 여덟)를 표준 오류에 적는다. 끝나지 않는 앱이 어디서 도는지 찾는 데 쓴다.
+fn spin_check(runtime: &Runtime, frames: &[Frame]) {
+    use std::sync::atomic::{AtomicU64, Ordering};
+    use std::sync::OnceLock;
+    static ON: OnceLock<bool> = OnceLock::new();
+    static CALLS: AtomicU64 = AtomicU64::new(0);
+    if !*ON.get_or_init(|| std::env::var_os("MEARI_SPIN").is_some()) {
+        return;
+    }
+    let calls = CALLS.fetch_add(1, Ordering::Relaxed) + 1;
+    if calls.is_multiple_of(20_000_000) {
+        eprintln!("[SPIN] 호출 {calls}번째:");
+        for frame in frames.iter().rev().take(8) {
+            eprintln!("[SPIN]   {}", frame.location(runtime));
+        }
+    }
+}
+
 fn drive(
     runtime: &mut Runtime,
     frames: &mut Vec<Frame>,
@@ -338,6 +357,7 @@ fn drive(
                 continue;
             }
             Ok(Exit::Call(target, args)) => {
+                spin_check(runtime, frames);
                 let entered = runtime.enter_frame().and_then(|()| {
                     Frame::new(runtime, target, &args).inspect_err(|_| runtime.leave_frame())
                 });

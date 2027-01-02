@@ -385,6 +385,12 @@ public final class ViewMore {
     public static boolean verifyDrawable(View v, Drawable who) { return who == v.getBackground(); }
     public static void invalidateDrawable(View v, Drawable drawable) { v.invalidate(); }
     public static void unscheduleDrawable(View v, Drawable who) { }
+    public static void scheduleDrawable(View v, Drawable who, Runnable what, long when) {
+        v.postDelayed(what, Math.max(0, when - android.os.SystemClock.uptimeMillis()));
+    }
+    public static void unscheduleDrawable(View v, Drawable who, Runnable what) {
+        v.removeCallbacks(what);
+    }
     public static void onVisibilityChanged(View v, View changedView, int visibility) { }
     public static void onWindowVisibilityChanged(View v, int visibility) { }
     public static void onWindowFocusChanged(View v, boolean hasWindowFocus) { }
@@ -475,4 +481,39 @@ public final class ViewMore {
     public static void setLongClickable(View v, boolean longClickable) { flags(v).longClickable = longClickable; }
     public static void setHovered(View v, boolean hovered) { flags(v).hovered = hovered; }
     public static void setDuplicateParentStateEnabled(View v, boolean enabled) { flags(v).duplicateParentState = enabled; }
+
+    // ---- 안드로이드 6.0 뒤에 생긴 것들: 받기만 한다 ----
+
+    public static void setImportantForAutofill(View v, int mode) { }
+    public static int getImportantForAutofill(View v) { return 0; }
+    public static boolean isImportantForAutofill(View v) { return false; }
+    public static void setAutofillHints(View v, String[] autofillHints) { }
+    public static String[] getAutofillHints(View v) { return null; }
+    public static void setKeyboardNavigationCluster(View v, boolean isCluster) { }
+    public static boolean isKeyboardNavigationCluster(View v) { return false; }
+    public static void setFocusedByDefault(View v, boolean isFocusedByDefault) { }
+    public static boolean isFocusedByDefault(View v) { return false; }
+    public static void setDefaultFocusHighlightEnabled(View v, boolean enabled) { }
+    public static boolean getDefaultFocusHighlightEnabled(View v) { return false; }
+    public static void setTooltipText(View v, CharSequence tooltipText) { }
+    public static CharSequence getTooltipText(View v) { return null; }
+    public static void setForceDarkAllowed(View v, boolean allow) { }
+    public static boolean isForceDarkAllowed(View v) { return false; }
+    public static void setScreenReaderFocusable(View v, boolean screenReaderFocusable) { }
+    public static void setAccessibilityHeading(View v, boolean isHeading) { }
+    public static void setAccessibilityPaneTitle(View v, CharSequence title) { }
+    public static void setNextClusterForwardId(View v, int id) { }
+    public static void setRevealOnFocusHint(View v, boolean revealOnFocus) { }
+    public static void saveAttributeDataForStyleable(View v, android.content.Context context,
+            int[] styleable, android.util.AttributeSet attrs, android.content.res.TypedArray t,
+            int defStyleAttr, int defStyleRes) { }
+    public static void setSystemGestureExclusionRects(View v, java.util.List rects) { }
+    public static void setPointerIcon(View v, android.view.PointerIcon pointerIcon) { }
+    public static void setContextClickable(View v, boolean contextClickable) { }
+    public static boolean isContextClickable(View v) { return false; }
+    public static void setImportantForContentCapture(View v, int mode) { }
+    public static int getImportantForContentCapture(View v) { return 0; }
+    public static void setTransitionVisibility(View v, int visibility) { v.setVisibility(visibility); }
+    public static void setTransitionAlpha(View v, float alpha) { v.setAlpha(alpha); }
+    public static float getTransitionAlpha(View v) { return v.getAlpha(); }
 }

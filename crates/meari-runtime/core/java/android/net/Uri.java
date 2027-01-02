@@ -132,6 +132,160 @@ public final class Uri implements Comparable<Uri>, android.os.Parcelable {
     }
 
     /** 이 주소를 고쳐 새 주소를 짓는 것. */
+    /** 물음표 뒤, '#' 앞 (적힌 그대로). 없으면 null. */
+    public String getEncodedQuery() {
+        int hash = text.indexOf('#');
+        String body = hash < 0 ? text : text.substring(0, hash);
+        int mark = body.indexOf('?');
+        return mark < 0 ? null : body.substring(mark + 1);
+    }
+
+    public String getQuery() {
+        String query = getEncodedQuery();
+        return query == null ? null : decode(query);
+    }
+
+    /** '#' 뒤 (적힌 그대로). 없으면 null. */
+    public String getEncodedFragment() {
+        int hash = text.indexOf('#');
+        return hash < 0 ? null : text.substring(hash + 1);
+    }
+
+    public String getFragment() {
+        String fragment = getEncodedFragment();
+        return fragment == null ? null : decode(fragment);
+    }
+
+    public String getEncodedAuthority() {
+        return getAuthority();
+    }
+
+    /** 포트 번호. 적혀 있지 않으면 -1. */
+    public int getPort() {
+        String authority = getAuthority();
+        if (authority == null) {
+            return -1;
+        }
+        int at = authority.lastIndexOf('@');
+        String host = at < 0 ? authority : authority.substring(at + 1);
+        int colon = host.lastIndexOf(':');
+        if (colon < 0) {
+            return -1;
+        }
+        try {
+            return Integer.parseInt(host.substring(colon + 1));
+        } catch (NumberFormatException e) {
+            return -1;
+        }
+    }
+
+    public String getUserInfo() {
+        String authority = getAuthority();
+        int at = authority == null ? -1 : authority.lastIndexOf('@');
+        return at < 0 ? null : decode(authority.substring(0, at));
+    }
+
+    public String getEncodedUserInfo() {
+        String authority = getAuthority();
+        int at = authority == null ? -1 : authority.lastIndexOf('@');
+        return at < 0 ? null : authority.substring(0, at);
+    }
+
+    /** ':' 뒤, '#' 앞. */
+    public String getEncodedSchemeSpecificPart() {
+        int colon = text.indexOf(':');
+        String rest = colon < 0 ? text : text.substring(colon + 1);
+        int hash = rest.indexOf('#');
+        return hash < 0 ? rest : rest.substring(0, hash);
+    }
+
+    public String getSchemeSpecificPart() {
+        return decode(getEncodedSchemeSpecificPart());
+    }
+
+    public boolean isAbsolute() {
+        return getScheme() != null;
+    }
+
+    public boolean isRelative() {
+        return getScheme() == null;
+    }
+
+    /** "mailto:이름" 처럼 ':' 뒤가 '/'로 시작하지 않는 주소는 계층이 없다. */
+    public boolean isHierarchical() {
+        int colon = text.indexOf(':');
+        if (colon < 0) {
+            return true;
+        }
+        return text.length() == colon + 1 || text.charAt(colon + 1) == '/';
+    }
+
+    public boolean isOpaque() {
+        return !isHierarchical();
+    }
+
+    public Uri normalizeScheme() {
+        String scheme = getScheme();
+        if (scheme == null || scheme.equals(scheme.toLowerCase())) {
+            return this;
+        }
+        return new Uri(scheme.toLowerCase() + text.substring(scheme.length()));
+    }
+
+    // ---- 물음표 뒤의 "이름=값" 들 ----
+
+    private static String unescape(String text) {
+        return decode(text.replace('+', ' '));
+    }
+
+    /** 그 이름의 값들 (없으면 빈 목록). */
+    public java.util.List<String> getQueryParameters(String key) {
+        if (key == null) {
+            throw new NullPointerException("key");
+        }
+        java.util.ArrayList<String> values = new java.util.ArrayList<String>();
+        String query = getEncodedQuery();
+        if (query == null) {
+            return values;
+        }
+        String[] parts = query.split("&");
+        for (int i = 0; i < parts.length; i++) {
+            int eq = parts[i].indexOf('=');
+            String name = eq < 0 ? parts[i] : parts[i].substring(0, eq);
+            if (unescape(name).equals(key)) {
+                values.add(eq < 0 ? "" : unescape(parts[i].substring(eq + 1)));
+            }
+        }
+        return values;
+    }
+
+    public String getQueryParameter(String key) {
+        java.util.List<String> values = getQueryParameters(key);
+        return values.isEmpty() ? null : values.get(0);
+    }
+
+    public java.util.Set<String> getQueryParameterNames() {
+        java.util.LinkedHashSet<String> names = new java.util.LinkedHashSet<String>();
+        String query = getEncodedQuery();
+        if (query != null && query.length() > 0) {
+            String[] parts = query.split("&");
+            for (int i = 0; i < parts.length; i++) {
+                int eq = parts[i].indexOf('=');
+                names.add(unescape(eq < 0 ? parts[i] : parts[i].substring(0, eq)));
+            }
+        }
+        return names;
+    }
+
+    public boolean getBooleanQueryParameter(String key, boolean defaultValue) {
+        String flag = getQueryParameter(key);
+        if (flag == null) {
+            return defaultValue;
+        }
+        flag = flag.toLowerCase();
+        return !"false".equals(flag) && !"0".equals(flag);
+    }
+
     public Builder buildUpon() {
         return new Builder(text);
     }

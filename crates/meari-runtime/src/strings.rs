@@ -850,6 +850,15 @@ pub(crate) fn builder_class(descriptor: &'static str) -> NativeClass {
                 append(runtime, args, &text[start..end])
             },
         )
+        .method(
+            "append",
+            "(Ljava/lang/CharSequence;II)Ljava/lang/Appendable;",
+            |runtime, args| {
+                let text = object_text(runtime, reference(args, 1))?;
+                let (start, end) = range(runtime, int(args, 2), int(args, 3), text.len())?;
+                append(runtime, args, &text[start..end])
+            },
+        )
         .method("append", &returns_self("[CII"), |runtime, args| {
             let chars = chars_arg(runtime, args, 1)?;
             let (offset, count) = (int(args, 2), int(args, 3));

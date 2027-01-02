@@ -171,10 +171,9 @@ impl App {
         resources.set_portrait(height > width);
         runtime.set_resources(resources);
         runtime.set_launcher_activity(&launcher.class_name);
-        for activity in &manifest.activities {
-            let values = activity
-                .meta_data
-                .iter()
+        // 매니페스트의 이름 붙은 값들을 자바에 내줄 모양(이름, 종류, 글)으로 바꾼다.
+        let convert = |runtime: &Runtime, meta: &[(String, meari_apk::axml::Value)]| {
+            meta.iter()
                 .filter_map(|(name, value)| {
                     use meari_apk::axml::Value as Xml;
                     let (kind, text) = match value {
@@ -192,7 +191,14 @@ impl App {
                     };
                     Some((name.clone(), kind, text))
                 })
-                .collect();
+                .collect::<Vec<_>>()
+        };
+        for (name, meta) in &manifest.component_meta {
+            let values = convert(&runtime, meta);
+            runtime.add_activity_meta(name, values);
+        }
+        for activity in &manifest.activities {
+            let values = convert(&runtime, &activity.meta_data);
             runtime.add_activity_meta(&activity.class_name, values);
             if let Some(meari_apk::axml::Value::Reference(style)) = activity.theme {
                 runtime.set_manifest_theme(Some(&activity.class_name), style);
@@ -202,7 +208,18 @@ impl App {
             runtime.set_manifest_theme(None, style);
         }
         runtime.app_label = title.clone();
-        runtime.providers = manifest.providers.clone();
+        runtime.providers = manifest
+            .providers
+            .iter()
+            .map(|provider| {
+                [
+                    provider.class_name.clone(),
+                    provider.authorities.clone(),
+                    provider.exported.to_string(),
+                    provider.grant_uri_permissions.to_string(),
+                ]
+            })
+            .collect();
         let virtual_dir = android::data_dir(&manifest.package);
         if let Some(root) = data_root.filter(|_| package_is_safe(&manifest.package)) {
             let host = root.join(&manifest.package);
@@ -240,10 +257,12 @@ impl App {
             ))
             .into());
         }
-        if let Some(name) = &manifest.application_class {
-            let descriptor = format!("L{};", name.replace('.', "/"));
-            android::parts::start_application(&mut runtime, &descriptor)?;
-        }
+        // 폰의 차례: 앱 객체를 만들고 → 매니페스트의 자료 창구들을 만들어 열고 → 앱의 onCreate.
+        let application = manifest
+            .application_class
+            .as_ref()
+            .map(|name| format!("L{};", name.replace('.', "/")));
+        android::parts::start_application(&mut runtime, application.as_deref())?;
         screens::launch(&mut runtime, &descriptor)?;
         screens::settle(&mut runtime)?;
 

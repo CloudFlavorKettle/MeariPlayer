@@ -176,4 +176,16 @@ public final class ClassMore {
         }
         return c.getName();
     }
+
+    /** enum의 상수들 (enum이 아니면 null). */
+    public static Object[] getEnumConstants(Class<?> c) {
+        if (!c.isEnum()) {
+            return null;
+        }
+        try {
+            return (Object[]) c.getMethod("values").invoke(null);
+        } catch (Exception e) {
+            return null;
+        }
+    }
 }

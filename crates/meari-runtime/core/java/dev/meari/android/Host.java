@@ -316,6 +316,39 @@ public final class Host {
         if ("activity".equals(name)) {
             return new android.app.ActivityManager(context);
         }
+        if ("uimode".equals(name)) {
+            return new android.app.UiModeManager();
+        }
+        if ("appops".equals(name)) {
+            return new android.app.AppOpsManager();
+        }
+        if ("user".equals(name)) {
+            return new android.os.UserManager();
+        }
+        if ("usb".equals(name)) {
+            return new android.hardware.usb.UsbManager();
+        }
+        if ("companiondevice".equals(name)) {
+            return new android.companion.CompanionDeviceManager();
+        }
+        if ("bluetooth".equals(name)) {
+            return new android.bluetooth.BluetoothManager();
+        }
+        if ("wifi".equals(name)) {
+            return new android.net.wifi.WifiManager();
+        }
+        if ("textclassification".equals(name)) {
+            return new android.view.textclassifier.TextClassificationManager();
+        }
+        if ("fingerprint".equals(name)) {
+            return new android.hardware.fingerprint.FingerprintManager();
+        }
+        if ("device_policy".equals(name)) {
+            return new android.app.admin.DevicePolicyManager();
+        }
+        if ("jobscheduler".equals(name)) {
+            return new android.app.job.JobScheduler();
+        }
         if ("connectivity".equals(name)) {
             return new android.net.ConnectivityManager();
         }

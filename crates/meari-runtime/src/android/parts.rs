@@ -405,8 +405,19 @@ fn theme_item(runtime: &Runtime, styles: &[u32], attribute: u32) -> Option<ResVa
             id = *parent;
         }
     }
-    None
+    // 앱의 스타일 어디에도 없으면, 폰에서는 맨 밑의 안드로이드 자체 테마가 답한다. 메아리에는
+    // 그 테마가 없지만, 앱의 부품이 "있어야 한다"고 확인하는 값 몇 개는 여기서 답한다.
+    PLATFORM_THEME
+        .iter()
+        .find(|(known, _)| *known == attribute)
+        .map(|(_, value)| ResValue::Reference(*value))
 }
+
+/// 안드로이드 자체 테마가 정해 주는 값 가운데 메아리가 답하는 것: (속성 번호, 가리키는 리소스).
+const PLATFORM_THEME: &[(u32, u32)] = &[
+    // android:textAppearance → @android:style/TextAppearance.Material
+    (0x0101_0034, 16974317),
+];
 
 /// 값 하나를 (값, 가리키던 리소스 번호)로. 테마 속성을 가리키는 값(`?attr/…`)은 테마에서
 /// 찾아 바꾸고, 리소스를 가리키는 값은 그 리소스의 값으로 바꾼다.
@@ -930,6 +941,11 @@ fn drawable_element(
             Ok(Some(made))
         }
         "vector" => vector(runtime, element).map(Some),
+        // 움직이는 벡터 그림: 움직임은 없고 바탕 그림(drawable 속성)만 그린다.
+        "animated-vector" => {
+            runtime.notice("<animated-vector> (움직이지 않는 그림으로 보임)");
+            item_drawable(runtime, context, element, depth)
+        }
         "selector" => {
             let list = new_object(
                 runtime,
@@ -998,7 +1014,11 @@ fn drawable_element(
                     );
                     let gravity =
                         attribute_int(runtime, item, "gravity", ATTR_GRAVITY).unwrap_or(0);
-                    layers.push((layer, insets, size, gravity));
+                    let id = match attribute(item, "id", ATTR_ID).map(|a| &a.value) {
+                        Some(XmlValue::Reference(id)) => *id as i32,
+                        _ => 0,
+                    };
+                    layers.push((layer, insets, size, gravity, id));
                 }
             }
             let class = runtime.find_class(&format!("[{DRAWABLE}"))?;
@@ -1014,8 +1034,12 @@ fn drawable_element(
                 "([Landroid/graphics/drawable/Drawable;)V",
                 &[array.into()],
             )?;
-            for (at, (_, insets, size, gravity)) in layers.iter().enumerate() {
+            for (at, (_, insets, size, gravity, id)) in layers.iter().enumerate() {
                 let index = Value::Int(at as i32);
+                if *id != 0 {
+                    // 장의 번호: 앱이 장 하나를 번호로 찾는다 (findDrawableByLayerId).
+                    runtime.call_virtual(made, "setId(II)V", &[index, Value::Int(*id)])?;
+                }
                 let mut args = vec![index];
                 args.extend(insets.iter().map(|inset| Value::Int(*inset)));
                 runtime.call_virtual(made, "setLayerInset(IIIII)V", &args)?;
@@ -1030,6 +1054,8 @@ fn drawable_element(
             }
             Ok(Some(made))
         }
+        // 단계에 따라 줄여 그리기·잘라 그리기: 단계는 없고 안의 것을 온전히 그린다.
+        "scale" | "clip" => item_drawable(runtime, context, element, depth),
         "rotate" => {
             // 돌려 그리기: 안의 것은 drawable 속성이나 자식 요소다.
             let Some(inner) = item_drawable(runtime, context, element, depth)? else {
@@ -1631,18 +1657,36 @@ pub(crate) fn application(runtime: &mut Runtime) -> Result<ObjRef> {
 }
 
 /// 매니페스트에 적힌 앱 클래스를 만들고 `onCreate`를 부른다 (첫 화면보다 먼저).
-pub(crate) fn start_application(runtime: &mut Runtime, descriptor: &str) -> Result<()> {
-    let class = runtime.find_class(descriptor)?;
-    let base = runtime.find_class("Landroid/app/Application;")?;
-    if !runtime.is_subclass(class, base) {
-        return Err(ErrorKind::Apk(format!(
-            "매니페스트의 앱 클래스 {descriptor}가 android.app.Application을 상속하지 않습니다"
-        ))
-        .into());
+///
+/// 그 사이에 폰에서처럼 매니페스트의 자료 창구(`<provider>`)들을 만들어 연다: 앱의 부품들이
+/// 이 창구를 "앱이 켜질 때 한 번 불리는 곳"으로 쓴다 (AndroidX의 시작 준비 등). 앱 클래스가
+/// 없는 앱(`descriptor`가 `None`)도 창구는 연다.
+pub(crate) fn start_application(runtime: &mut Runtime, descriptor: Option<&str>) -> Result<()> {
+    if let Some(descriptor) = descriptor {
+        let class = runtime.find_class(descriptor)?;
+        let base = runtime.find_class("Landroid/app/Application;")?;
+        if !runtime.is_subclass(class, base) {
+            return Err(ErrorKind::Apk(format!(
+                "매니페스트의 앱 클래스 {descriptor}가 android.app.Application을 상속하지 않습니다"
+            ))
+            .into());
+        }
+        let made = new_object(runtime, descriptor, "()V", &[])?;
+        runtime.application = Some(made);
     }
-    let made = new_object(runtime, descriptor, "()V", &[])?;
-    runtime.application = Some(made);
-    runtime.call_virtual(made, "onCreate()V", &[])?;
+    if !runtime.providers.is_empty() {
+        // 창구는 앱 전체의 Context를 받는다: 앱 클래스를 따로 두지 않은 앱이면 기본 것을 만든다.
+        application(runtime)?;
+        runtime.call(
+            "Landroid/content/ContentResolver;",
+            "startProviders()V",
+            &[],
+        )?;
+    }
+    if descriptor.is_some() {
+        let made = application(runtime)?;
+        runtime.call_virtual(made, "onCreate()V", &[])?;
+    }
     Ok(())
 }
 
@@ -2280,12 +2324,13 @@ pub(crate) fn register_app_info(runtime: &mut Runtime) {
             Ok(Some(Value::Ref(context)))
         },
     );
-    // 매니페스트의 자료 창구들: [클래스 이름, 맡은 이름들, 클래스 이름, …].
+    // 매니페스트의 자료 창구들: 창구마다 글 넷 (클래스 이름, 맡은 이름들, 열려 있는가, 잠깐
+    // 허락하는가).
     runtime.register_intrinsic(HOST, "providers", "()[Ljava/lang/String;", |runtime, _| {
         let flat: Vec<String> = runtime
             .providers
             .iter()
-            .flat_map(|(class, authorities)| [class.clone(), authorities.clone()])
+            .flat_map(|provider| provider.iter().cloned())
             .collect();
         Ok(Some(super::string_array(runtime, &flat)?.into()))
     });

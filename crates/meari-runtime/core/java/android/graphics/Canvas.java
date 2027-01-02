@@ -173,6 +173,28 @@ public class Canvas {
             Paint paint);
 
     /** 점 넷(x0, y0, x1, y1)마다 선 하나. */
+    /** 점 하나: 붓 굵기만 한 네모(붓 끝이 둥글면 동그라미)다. */
+    public void drawPoint(float x, float y, Paint paint) {
+        float half = Math.max(paint.getStrokeWidth(), 1.0f) / 2;
+        Paint fill = new Paint(paint);
+        fill.setStyle(Paint.Style.FILL);
+        if (paint.getStrokeCap() == Paint.Cap.ROUND) {
+            drawCircle(x, y, half, fill);
+        } else {
+            drawRect(x - half, y - half, x + half, y + half, fill);
+        }
+    }
+
+    public void drawPoints(float[] points, Paint paint) {
+        drawPoints(points, 0, points.length, paint);
+    }
+
+    public void drawPoints(float[] points, int offset, int count, Paint paint) {
+        for (int i = offset; i + 1 < offset + count; i += 2) {
+            drawPoint(points[i], points[i + 1], paint);
+        }
+    }
+
     public void drawLines(float[] points, Paint paint) {
         for (int i = 0; i + 3 < points.length; i += 4) {
             drawLine(points[i], points[i + 1], points[i + 2], points[i + 3], paint);

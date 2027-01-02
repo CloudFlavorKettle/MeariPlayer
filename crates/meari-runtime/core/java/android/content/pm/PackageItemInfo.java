@@ -17,6 +17,17 @@ public class PackageItemInfo {
     public int logo;
     public Bundle metaData;
 
+    /** 이름 붙은 값이 가리키는 XML 리소스를 연다. 그런 값이 없으면 null. */
+    public android.content.res.XmlResourceParser loadXmlMetaData(PackageManager pm, String name) {
+        if (metaData != null) {
+            int id = metaData.getInt(name);
+            if (id != 0) {
+                return dev.meari.android.Host.anyContext().getResources().getXml(id);
+            }
+        }
+        return null;
+    }
+
     public PackageItemInfo() {
     }
 

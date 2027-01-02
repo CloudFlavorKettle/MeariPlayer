@@ -62,9 +62,12 @@ public class TypedValue {
     /** 런타임이 값을 적는다. */
     void fill(int type, int data, CharSequence string, int resourceId) {
         this.type = type;
-        this.data = data;
+        // 폰에서 글 값의 data는 글 목록에서의 번호다: 글마다 다르다 (그 번호로 캐시를 찾는
+        // 라이브러리가 있다). 메아리는 글의 해시를 준다.
+        this.data = type == TYPE_STRING && string != null ? string.toString().hashCode() : data;
         this.string = string;
         this.resourceId = resourceId;
+        this.assetCookie = 1;
     }
 
     public void setTo(TypedValue other) {

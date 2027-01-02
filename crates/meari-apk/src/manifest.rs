@@ -7,6 +7,8 @@ const ATTR_LABEL: u32 = 0x0101_0001;
 const ATTR_ICON: u32 = 0x0101_0002;
 const ATTR_NAME: u32 = 0x0101_0003;
 const ATTR_AUTHORITIES: u32 = 0x0101_0018;
+const ATTR_EXPORTED: u32 = 0x0101_0010;
+const ATTR_GRANT_URI_PERMISSIONS: u32 = 0x0101_001b;
 const ATTR_SCREEN_ORIENTATION: u32 = 0x0101_001e;
 const ATTR_VALUE: u32 = 0x0101_0024;
 const ATTR_RESOURCE: u32 = 0x0101_0025;
@@ -36,8 +38,38 @@ pub struct Manifest {
     /// 앱 전체에 하나 있는 객체의 클래스 (`<application android:name>`). 완전한 이름.
     pub application_class: Option<String>,
     pub activities: Vec<Activity>,
-    /// 앱이 자료를 내주는 창구(`<provider>`)들: (클래스 이름, 맡은 이름들. `;`로 나뉜다).
-    pub providers: Vec<(String, String)>,
+    /// 앱이 자료를 내주는 창구(`<provider>`)들.
+    pub providers: Vec<Provider>,
+    /// 화면이 아닌 부품들(`<provider>`, `<service>`, `<receiver>`)과 앱 전체(`<application>`.
+    /// 이름은 `"<application>"`)에 적어 둔 이름 붙은 값들: (클래스 이름, 값들).
+    pub component_meta: Vec<(String, Vec<(String, Value)>)>,
+}
+
+/// 앱이 자료를 내주는 창구 (`<provider>`).
+#[derive(Debug, Clone, PartialEq)]
+pub struct Provider {
+    /// 패키지까지 포함한 클래스 이름.
+    pub class_name: String,
+    /// 맡은 이름들 (`android:authorities`. `;`로 나뉜다).
+    pub authorities: String,
+    /// 다른 앱에 열려 있는가 (`android:exported`).
+    pub exported: bool,
+    /// 주소마다 잠깐 허락해 줄 수 있는가 (`android:grantUriPermissions`).
+    pub grant_uri_permissions: bool,
+}
+
+/// 요소 안의 `<meta-data>`들: (이름, 값 또는 가리키는 리소스).
+fn meta_data_of(element: &Element) -> Vec<(String, Value)> {
+    element
+        .children_named("meta-data")
+        .filter_map(|meta| {
+            let name = meta.android_attr(ATTR_NAME, "name")?.as_str()?;
+            let value = meta
+                .android_attr(ATTR_VALUE, "value")
+                .or_else(|| meta.android_attr(ATTR_RESOURCE, "resource"))?;
+            Some((name.to_string(), value.clone()))
+        })
+        .collect()
 }
 
 #[derive(Debug, Clone, PartialEq)]
@@ -106,16 +138,7 @@ impl Manifest {
                     Some(1 | 7 | 9 | 12) => Some(false),
                     _ => None,
                 },
-                meta_data: element
-                    .children_named("meta-data")
-                    .filter_map(|meta| {
-                        let name = meta.android_attr(ATTR_NAME, "name")?.as_str()?;
-                        let value = meta
-                            .android_attr(ATTR_VALUE, "value")
-                            .or_else(|| meta.android_attr(ATTR_RESOURCE, "resource"))?;
-                        Some((name.to_string(), value.clone()))
-                    })
-                    .collect(),
+                meta_data: meta_data_of(element),
             });
         }
 
@@ -127,12 +150,39 @@ impl Manifest {
                 let authorities = element
                     .android_attr(ATTR_AUTHORITIES, "authorities")?
                     .as_str()?;
-                Some((resolve_class_name(&package, name), authorities.to_string()))
+                let flag = |id, name| {
+                    element
+                        .android_attr(id, name)
+                        .is_some_and(|value| matches!(value, Value::Bool(true)))
+                };
+                Some(Provider {
+                    class_name: resolve_class_name(&package, name),
+                    authorities: authorities.to_string(),
+                    exported: flag(ATTR_EXPORTED, "exported"),
+                    grant_uri_permissions: flag(ATTR_GRANT_URI_PERMISSIONS, "grantUriPermissions"),
+                })
             })
             .collect();
+        let mut component_meta: Vec<(String, Vec<(String, Value)>)> = Vec::new();
+        for app in application.iter() {
+            component_meta.push(("<application>".to_string(), meta_data_of(app)));
+            for kind in ["provider", "service", "receiver"] {
+                for element in app.children_named(kind) {
+                    let Some(name) = element
+                        .android_attr(ATTR_NAME, "name")
+                        .and_then(Value::as_str)
+                    else {
+                        continue;
+                    };
+                    component_meta
+                        .push((resolve_class_name(&package, name), meta_data_of(element)));
+                }
+            }
+        }
 
         Ok(Manifest {
             providers,
+            component_meta,
             version_code: root
                 .android_attr(ATTR_VERSION_CODE, "versionCode")
                 .and_then(Value::as_int),

@@ -11,16 +11,18 @@ import android.graphics.Rect;
  * 다른 그릴 것을 돌려서 그리는 것. 폰에서는 단계(level)에 따라 처음 각도에서 끝 각도로 돌지만,
  * 메아리는 단계를 쓰지 않아 언제나 처음 각도다. 도는 가운데는 자리의 한가운데다.
  */
-public class RotateDrawable extends Drawable {
+public class RotateDrawable extends DrawableWrapper {
     private Drawable inner;
     private float fromDegrees;
     private float toDegrees;
 
     public RotateDrawable() {
+        super(null);
     }
 
     /** 런타임이 XML의 rotate 요소로 만든다. */
     public RotateDrawable(Drawable drawable, float fromDegrees, float toDegrees) {
+        super(drawable);
         inner = drawable;
         this.fromDegrees = fromDegrees;
         this.toDegrees = toDegrees;
@@ -30,7 +32,9 @@ public class RotateDrawable extends Drawable {
         return inner;
     }
 
+    @Override
     public void setDrawable(Drawable drawable) {
+        super.setDrawable(drawable);
         inner = drawable;
     }
 

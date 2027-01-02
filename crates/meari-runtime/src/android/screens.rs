@@ -180,7 +180,7 @@ fn open(
         }
         return Ok(object);
     }
-    lifecycle(runtime, object, "onStart()V")?;
+    first_start(runtime, object)?;
     lifecycle(runtime, object, "onResume()V")?;
     runtime.request_redraw();
     Ok(object)
@@ -210,7 +210,7 @@ fn embed(runtime: &mut Runtime, intent: ObjRef) -> Result<Option<ObjRef>> {
         data.intent = Some(intent);
     }
     lifecycle(runtime, object, "onCreate(Landroid/os/Bundle;)V")?;
-    lifecycle(runtime, object, "onStart()V")?;
+    first_start(runtime, object)?;
     lifecycle(runtime, object, "onResume()V")?;
     let content = activity_mut(runtime, object).and_then(|data| data.content);
     if let Some(content) = content {
@@ -1257,5 +1257,17 @@ fn lifecycle(runtime: &mut Runtime, object: ObjRef, key: &str) -> Result<()> {
     if !down {
         runtime.call(FRAGMENTS, dispatch, &[object.into(), Value::Int(state)])?;
     }
+    // 다시 보인 뒤의 마무리 (앱의 부품이 여기서 뒷정리를 한다).
+    if key == "onResume()V" {
+        runtime.call_virtual(object, "onPostResume()V", &[])?;
+    }
+    Ok(())
+}
+
+/// 처음 시작할 때: `onStart` 다음에 `onPostCreate`를 부른다 (폰의 차례와 같다. 앱의 부품
+/// (AppCompat 등)이 여기서 화면 틀을 마저 짓는다).
+fn first_start(runtime: &mut Runtime, object: ObjRef) -> Result<()> {
+    lifecycle(runtime, object, "onStart()V")?;
+    runtime.call_virtual(object, "onPostCreate(Landroid/os/Bundle;)V", &[Value::NULL])?;
     Ok(())
 }

@@ -84,6 +84,40 @@ public class Paint {
     private int xferCode;
 
     /** 글자를 가로로 늘이기: 기억만 한다. */
+    private float letterSpacing;
+
+    /** 글자 사이 띄우기: 기억만 한다. */
+    public void setLetterSpacing(float letterSpacing) {
+        this.letterSpacing = letterSpacing;
+    }
+
+    public float getLetterSpacing() {
+        return letterSpacing;
+    }
+
+    /** 글꼴의 축 값(굵기 등): 메아리의 글꼴에는 그런 축이 없어 못 했다고 답한다. */
+    public boolean setFontVariationSettings(String fontVariationSettings) {
+        return false;
+    }
+
+    public String getFontVariationSettings() {
+        return null;
+    }
+
+    public void setFontFeatureSettings(String settings) {
+    }
+
+    public String getFontFeatureSettings() {
+        return null;
+    }
+
+    public void setElegantTextHeight(boolean elegant) {
+    }
+
+    public boolean isElegantTextHeight() {
+        return false;
+    }
+
     public void setTextScaleX(float scaleX) {
         textScaleX = scaleX;
     }
@@ -207,6 +241,28 @@ public class Paint {
 
     public float getStrokeWidth() {
         return strokeWidth;
+    }
+
+    public void setLinearText(boolean linearText) {
+    }
+
+    public boolean isLinearText() {
+        return false;
+    }
+
+    private PathEffect pathEffect;
+
+    /** 선을 꾸미는 효과(점선 등): 기억만 하고 선은 그대로 그린다. */
+    public PathEffect setPathEffect(PathEffect effect) {
+        if (effect != null) {
+            dev.meari.android.Host.notice("Paint.setPathEffect");
+        }
+        pathEffect = effect;
+        return effect;
+    }
+
+    public PathEffect getPathEffect() {
+        return pathEffect;
     }
 
     public void setStrokeWidth(float strokeWidth) {
@@ -405,6 +461,16 @@ public class Paint {
     private MaskFilter maskFilter;
 
     /** 가장자리를 바꾸는 거르개(흐리게 등). 기억만 한다. */
+    /** 그림자: 기억만 하고 그리지 않는다. */
+    public void setShadowLayer(float radius, float dx, float dy, int shadowColor) {
+        if (radius > 0) {
+            dev.meari.android.Host.notice("Paint.setShadowLayer");
+        }
+    }
+
+    public void clearShadowLayer() {
+    }
+
     public MaskFilter setMaskFilter(MaskFilter filter) {
         if (filter != null && maskFilter == null) {
             dev.meari.android.Host.notice("Paint.setMaskFilter");

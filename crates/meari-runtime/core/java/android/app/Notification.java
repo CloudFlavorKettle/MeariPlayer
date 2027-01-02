@@ -79,6 +79,7 @@ public class Notification {
     public PendingIntent fullScreenIntent;
     public Bitmap largeIcon;
     public Uri sound;
+    public AudioAttributes audioAttributes;
     public long[] vibrate;
     public Bundle extras = new Bundle();
     public RemoteViews contentView;

@@ -16,7 +16,7 @@ import java.util.Comparator;
 import java.util.List;
 
 /** 목록(List나 배열)의 항목을 글자 뷰 하나씩으로 보여 주는 어댑터. */
-public class ArrayAdapter<T> extends BaseAdapter {
+public class ArrayAdapter<T> extends BaseAdapter implements Filterable {
     private final Context context;
     private final int resource;
     private int dropDownResource;
@@ -91,6 +91,53 @@ public class ArrayAdapter<T> extends BaseAdapter {
     public void sort(Comparator<? super T> comparator) {
         Collections.sort(objects, comparator);
         changed();
+    }
+
+    /** 거르기 전의 목록 (한 번이라도 걸렀을 때만 있다). */
+    private List<T> unfiltered;
+    private Filter filter;
+
+    /** 글로 거르기: 항목을 글로 바꾼 것이 그 글로 시작하거나, 그 안의 낱말이 그 글로 시작하는 것만 남긴다. */
+    @Override
+    public Filter getFilter() {
+        if (filter == null) {
+            filter = new Filter() {
+                @Override
+                protected FilterResults performFiltering(CharSequence prefix) {
+                    if (unfiltered == null) {
+                        unfiltered = new java.util.ArrayList<T>(objects);
+                    }
+                    java.util.ArrayList<T> kept = new java.util.ArrayList<T>();
+                    String wanted = prefix == null ? "" : prefix.toString().toLowerCase();
+                    for (int i = 0; i < unfiltered.size(); i++) {
+                        T item = unfiltered.get(i);
+                        String text = String.valueOf(item).toLowerCase();
+                        boolean match = wanted.length() == 0 || text.startsWith(wanted);
+                        if (!match) {
+                            String[] words = text.split(" ");
+                            for (int k = 0; k < words.length && !match; k++) {
+                                match = words[k].startsWith(wanted);
+                            }
+                        }
+                        if (match) {
+                            kept.add(item);
+                        }
+                    }
+                    FilterResults results = new FilterResults();
+                    results.values = kept;
+                    results.count = kept.size();
+                    return results;
+                }
+
+                @Override
+                @SuppressWarnings("unchecked")
+                protected void publishResults(CharSequence constraint, FilterResults results) {
+                    objects = (List<T>) results.values;
+                    notifyDataSetChanged();
+                }
+            };
+        }
+        return filter;
     }
 
     private void changed() {

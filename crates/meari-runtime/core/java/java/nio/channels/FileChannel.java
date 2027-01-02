@@ -115,6 +115,33 @@ public class FileChannel extends AbstractInterruptibleChannel implements ByteCha
         return in != null ? position + in.available() : position;
     }
 
+    /**
+     * 파일의 한 부분을 메모리에 잇기. 메아리는 읽기만 되는 것(READ_ONLY·PRIVATE)을 그 부분을 읽어
+     * 들인 바이트들로 준다 (지금 자리가 position일 때만. 읽은 만큼 자리가 나아간다).
+     */
+    public java.nio.MappedByteBuffer map(MapMode mode, long position, long size)
+            throws IOException {
+        checkOpen();
+        if (in == null || mode == MapMode.READ_WRITE) {
+            throw new IOException("메아리의 파일 채널은 쓰는 쪽을 메모리에 잇지 못합니다");
+        }
+        if (size < 0 || size > Integer.MAX_VALUE || position < 0) {
+            throw new IllegalArgumentException("position=" + position + " size=" + size);
+        }
+        position(position);
+        byte[] data = new byte[(int) size];
+        int filled = 0;
+        while (filled < data.length) {
+            int count = in.read(data, filled, data.length - filled);
+            if (count <= 0) {
+                break;
+            }
+            filled += count;
+        }
+        this.position += filled;
+        return new java.nio.MappedByteBuffer(data);
+    }
+
     public FileChannel truncate(long size) throws IOException {
         throw new IOException("메아리의 파일 채널은 크기를 줄이지 못합니다");
     }
@@ -220,6 +247,24 @@ public class FileChannel extends AbstractInterruptibleChannel implements ByteCha
         }
         if (out != null) {
             out.close();
+        }
+    }
+
+    /** 파일을 메모리에 잇는 방식의 이름. */
+    public static class MapMode {
+        public static final MapMode PRIVATE = new MapMode("PRIVATE");
+        public static final MapMode READ_ONLY = new MapMode("READ_ONLY");
+        public static final MapMode READ_WRITE = new MapMode("READ_WRITE");
+
+        private final String name;
+
+        private MapMode(String name) {
+            this.name = name;
+        }
+
+        @Override
+        public String toString() {
+            return name;
         }
     }
 }

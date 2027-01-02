@@ -4,6 +4,17 @@
  */
 package android.database.sqlite;
 
-/** 이름만 있다. 메아리는 쓰지 않는다. */
+import android.database.Cursor;
+
+/** 커서를 만들어 주는 쪽. 메아리에서는 하는 일이 없다 (커서 공장에 넘겨 주기만 한다). */
 public interface SQLiteCursorDriver {
+    Cursor query(SQLiteDatabase.CursorFactory factory, String[] bindArgs);
+
+    void cursorDeactivated();
+
+    void cursorRequeried(Cursor cursor);
+
+    void cursorClosed();
+
+    void setBindArguments(String[] bindArgs);
 }

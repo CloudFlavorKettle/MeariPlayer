@@ -79,6 +79,17 @@ public class Rect {
         set(left + dx, top + dy, right - dx, bottom - dy);
     }
 
+    public boolean contains(Rect r) {
+        return left < right && top < bottom
+                && left <= r.left && top <= r.top && right >= r.right && bottom >= r.bottom;
+    }
+
+    public boolean contains(int left, int top, int right, int bottom) {
+        return this.left < this.right && this.top < this.bottom
+                && this.left <= left && this.top <= top
+                && this.right >= right && this.bottom >= bottom;
+    }
+
     public boolean contains(int x, int y) {
         return left < right && top < bottom && x >= left && x < right && y >= top && y < bottom;
     }

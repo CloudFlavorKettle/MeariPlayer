@@ -14,7 +14,7 @@ public final class CancellationSignal {
 
     public void throwIfCanceled() {
         if (canceled) {
-            throw new RuntimeException("The operation has been canceled.");
+            throw new OperationCanceledException();
         }
     }
 

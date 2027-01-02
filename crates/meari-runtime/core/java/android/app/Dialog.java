@@ -63,9 +63,23 @@ public class Dialog implements DialogInterface, android.view.Window.Callback {
         return owner;
     }
 
+    /**
+     * 창이 자기 틀을 만들 때 부른다 (메아리의 것): 이제부터 그 틀이 대화 상자의 내용이 되고,
+     * 지금까지의 내용을 돌려준다 (틀 안으로 옮기라고).
+     */
+    public View windowContent(View frame) {
+        View before = content;
+        content = frame;
+        windowFrame = (android.view.ViewGroup) frame;
+        return before;
+    }
+
+    private android.view.ViewGroup windowFrame;
+
     public Window getWindow() {
         if (window == null) {
             window = new Window();
+            window.own(this);
             // 폰에서처럼 대화 상자의 창은 대화 상자를 부른다 (앱의 부품이 감싸려고 꺼내 본다).
             window.setCallback(this);
         }
@@ -86,6 +100,14 @@ public class Dialog implements DialogInterface, android.view.Window.Callback {
     }
 
     public void setContentView(View view) {
+        if (windowFrame != null) {
+            // 창의 틀이 이미 내용이다: 그 안의 것만 바꾼다.
+            windowFrame.removeAllViews();
+            if (view != null) {
+                windowFrame.addView(view);
+            }
+            return;
+        }
         detach();
         content = view;
         refresh();

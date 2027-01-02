@@ -174,9 +174,43 @@ public final class SQLiteDatabase extends SQLiteClosable {
         return find(sql, selectionArgs);
     }
 
+    /**
+     * 커서 공장이 있으면 폰에서처럼 공장에 찾는 명령(SQLiteQuery)을 넘겨 커서를 만들게 한다: 앱의
+     * 부품(Room 등)이 그 자리에서 값을 종류대로 끼운다.
+     */
     public Cursor rawQueryWithFactory(CursorFactory factory, String sql, String[] selectionArgs,
             String editTable) {
-        return find(sql, selectionArgs);
+        if (factory == null) {
+            return find(sql, selectionArgs);
+        }
+        SQLiteQuery query = new SQLiteQuery(this, sql);
+        for (int i = 0; selectionArgs != null && i < selectionArgs.length; i++) {
+            query.bindString(i + 1, selectionArgs[i]);
+        }
+        SQLiteCursorDriver driver = new SQLiteCursorDriver() {
+            public Cursor query(CursorFactory factory, String[] bindArgs) {
+                return null;
+            }
+
+            public void cursorDeactivated() {
+            }
+
+            public void cursorRequeried(Cursor cursor) {
+            }
+
+            public void cursorClosed() {
+            }
+
+            public void setBindArguments(String[] bindArgs) {
+            }
+        };
+        Cursor made = factory.newCursor(this, driver, editTable, query);
+        return made != null ? made : query.run();
+    }
+
+    public Cursor rawQueryWithFactory(CursorFactory factory, String sql, String[] selectionArgs,
+            String editTable, android.os.CancellationSignal cancellationSignal) {
+        return rawQueryWithFactory(factory, sql, selectionArgs, editTable);
     }
 
     public Cursor query(String table, String[] columns, String selection,

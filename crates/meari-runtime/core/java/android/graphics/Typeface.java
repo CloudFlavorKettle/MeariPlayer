@@ -42,6 +42,25 @@ public class Typeface {
         return new Typeface(style);
     }
 
+    /** 글꼴 묶음으로 글꼴 만들기 (폰의 숨은 메서드. 앱의 부품이 이름으로 찾아 부른다): 기본 글꼴을 준다. */
+    public static Typeface createFromFamiliesWithDefault(FontFamily[] families) {
+        dev.meari.android.Host.notice("Typeface.createFromFamiliesWithDefault (앱의 글꼴은 쓰지 않는다)");
+        return DEFAULT;
+    }
+
+    public static Typeface createFromFamiliesWithDefault(FontFamily[] families, int weight, int italic) {
+        return createFromFamiliesWithDefault(families);
+    }
+
+    public static Typeface createFromFamiliesWithDefault(FontFamily[] families, String fallbackName,
+            int weight, int italic) {
+        return createFromFamiliesWithDefault(families);
+    }
+
+    public static Typeface createFromFamilies(FontFamily[] families) {
+        return createFromFamiliesWithDefault(families);
+    }
+
     public static Typeface defaultFromStyle(int style) {
         return new Typeface(style);
     }

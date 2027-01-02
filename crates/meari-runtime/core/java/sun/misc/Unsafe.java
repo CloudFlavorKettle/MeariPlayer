@@ -98,4 +98,15 @@ public final class Unsafe {
 
     /** 생성자를 부르지 않고 객체를 만든다. */
     public native Object allocateInstance(Class<?> c);
+
+    /** 읽고 나서 바꾸기·더하기: 돌려주는 것은 바꾸기 전의 값이다. */
+    public native int getAndSetInt(Object obj, long offset, int newValue);
+
+    public native long getAndSetLong(Object obj, long offset, long newValue);
+
+    public native Object getAndSetObject(Object obj, long offset, Object newValue);
+
+    public native int getAndAddInt(Object obj, long offset, int delta);
+
+    public native long getAndAddLong(Object obj, long offset, long delta);
 }

@@ -30,6 +30,11 @@ public final class Charset implements Comparable<Charset> {
         if (upper.equals("LATIN1") || upper.equals("ISO8859_1") || upper.equals("ISO-8859-1")) {
             return "ISO-8859-1";
         }
+        // 이름만 아는 것: 이 인코딩으로 글을 바꾸려 하면 그때 오류가 난다 (인터넷 부품이 이름표로만
+        // 들고 있는 경우가 많다).
+        if (upper.equals("UTF-32") || upper.equals("UTF-32BE") || upper.equals("UTF-32LE")) {
+            return upper;
+        }
         for (int i = 0; i < KNOWN.length; i++) {
             if (KNOWN[i].equals(upper)) {
                 return KNOWN[i];

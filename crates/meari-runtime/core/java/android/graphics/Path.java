@@ -71,6 +71,11 @@ public class Path {
 
     public native void quadTo(float x1, float y1, float x2, float y2);
 
+    /** 지금 자리에서 잰 만큼 떨어진 곳으로 (조절점도 지금 자리에서 잰다). */
+    public native void rQuadTo(float dx1, float dy1, float dx2, float dy2);
+
+    public native void rCubicTo(float x1, float y1, float x2, float y2, float x3, float y3);
+
     public native void cubicTo(float x1, float y1, float x2, float y2, float x3, float y3);
 
     public native void close();

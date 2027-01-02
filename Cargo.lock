@@ -381,6 +381,7 @@ dependencies = [
  "num-traits",
  "png",
  "rusqlite",
+ "unicode-bidi",
  "unicode-general-category",
 ]
 
@@ -643,6 +644,12 @@ checksum = "a24fcb985fb3225094813ef0a31bf46ac93c9cae3c875f0930cf111b55c347ec"
 dependencies = [
  "pin-project-lite",
 ]
+
+[[package]]
+name = "unicode-bidi"
+version = "0.3.18"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "5c1cb5db39152898a79168971543b1cb5020dff7fe43c8dc468b0885f5e29df5"
 
 [[package]]
 name = "unicode-general-category"

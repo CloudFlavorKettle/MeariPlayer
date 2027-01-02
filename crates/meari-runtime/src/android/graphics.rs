@@ -1440,6 +1440,38 @@ fn register_path(runtime: &mut Runtime) {
     );
     runtime.register_intrinsic(
         PATH,
+        "rQuadTo",
+        "(FFFF)V",
+        path_op(|path, args| {
+            let (x, y) = path.last;
+            path.last = (x + float(args, 3), y + float(args, 4));
+            path.verbs.push(Verb::Quad(
+                x + float(args, 1),
+                y + float(args, 2),
+                path.last.0,
+                path.last.1,
+            ));
+        }),
+    );
+    runtime.register_intrinsic(
+        PATH,
+        "rCubicTo",
+        "(FFFFFF)V",
+        path_op(|path, args| {
+            let (x, y) = path.last;
+            path.last = (x + float(args, 5), y + float(args, 6));
+            path.verbs.push(Verb::Cubic(
+                x + float(args, 1),
+                y + float(args, 2),
+                x + float(args, 3),
+                y + float(args, 4),
+                path.last.0,
+                path.last.1,
+            ));
+        }),
+    );
+    runtime.register_intrinsic(
+        PATH,
         "cubicTo",
         "(FFFFFF)V",
         path_op(|path, args| {

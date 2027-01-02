@@ -214,6 +214,39 @@ pub(crate) fn register(runtime: &mut Runtime) -> Result<()> {
             Ok(Some(Value::Int(converted.map_or(code, |c| c as i32))))
         });
     }
+    // 글자의 방향 종류 (유니코드의 양방향 분류)를 ICU의 번호로. 자바 쪽이 자바의 번호로 옮긴다.
+    runtime.register_intrinsic(CHARACTER, "getIcuDirectionality", "(I)B", |_, args| {
+        use unicode_bidi::BidiClass as B;
+        let Some(c) = u32::try_from(int(args, 0)).ok().and_then(char::from_u32) else {
+            return Ok(Some(Value::Int(0)));
+        };
+        let number = match unicode_bidi::bidi_class(c) {
+            B::L => 0,
+            B::R => 1,
+            B::EN => 2,
+            B::ES => 3,
+            B::ET => 4,
+            B::AN => 5,
+            B::CS => 6,
+            B::B => 7,
+            B::S => 8,
+            B::WS => 9,
+            B::ON => 10,
+            B::LRE => 11,
+            B::LRO => 12,
+            B::AL => 13,
+            B::RLE => 14,
+            B::RLO => 15,
+            B::PDF => 16,
+            B::NSM => 17,
+            B::BN => 18,
+            B::FSI => 19,
+            B::LRI => 20,
+            B::RLI => 21,
+            B::PDI => 22,
+        };
+        Ok(Some(Value::Int(number)))
+    });
     // 글자가 나타내는 숫자. ASCII 밖의 숫자 글자는 아직 알지 못한다.
     // 글자의 종류 (유니코드의 일반 분류)를 자바의 번호로.
     runtime.register_intrinsic(CHARACTER, "getTypeImpl", "(I)I", |_, args| {

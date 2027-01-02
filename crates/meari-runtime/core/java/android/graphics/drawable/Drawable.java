@@ -10,7 +10,7 @@ import android.graphics.PorterDuff;
 import android.graphics.Rect;
 
 /** 그릴 수 있는 것: 뷰의 바탕, 그림 뷰의 그림. 자리(bounds)를 받아 그 안에 그린다. */
-public abstract class Drawable {
+public abstract class Drawable implements Cloneable {
     public interface Callback {
         void invalidateDrawable(Drawable who);
 
@@ -172,8 +172,7 @@ public abstract class Drawable {
     }
 
     /**
-     * 그릴 것을 다시 찍어 낼 틀. 메아리의 그릴 것들은 틀을 두지 않는다 (getConstantState는
-     * null). 앱이 가져온 그릴 것(AppCompat의 것 등)이 물려받아 쓴다.
+     * 그릴 것을 다시 찍어 낼 틀. 앱이 가져온 그릴 것(AppCompat의 것 등)이 물려받아 쓴다.
      */
     public abstract static class ConstantState {
         public abstract Drawable newDrawable();
@@ -194,8 +193,46 @@ public abstract class Drawable {
         }
     }
 
+    /**
+     * 메아리의 그릴 것들의 틀: 찍어 낼 때마다 그 그릴 것을 얕게 베낀다 (속의 그림·색 목록 등은
+     * 함께 쓴다. 폰에서 mutate()를 부르기 전의 그릴 것들이 그렇듯이).
+     */
+    private static final class Copies extends ConstantState {
+        private final Drawable original;
+
+        Copies(Drawable original) {
+            this.original = original;
+        }
+
+        @Override
+        public Drawable newDrawable() {
+            return original.copy();
+        }
+
+        @Override
+        public int getChangingConfigurations() {
+            return 0;
+        }
+    }
+
+    private ConstantState copies;
+
+    Drawable copy() {
+        try {
+            Drawable made = (Drawable) super.clone();
+            made.callback = null;
+            made.copies = null;
+            return made;
+        } catch (CloneNotSupportedException e) {
+            return this;
+        }
+    }
+
     public ConstantState getConstantState() {
-        return null;
+        if (copies == null) {
+            copies = new Copies(this);
+        }
+        return copies;
     }
 
     private int changingConfigurations;
@@ -280,6 +317,10 @@ public abstract class Drawable {
 
     public Drawable getCurrent() {
         return this;
+    }
+
+    public android.graphics.Insets getOpticalInsets() {
+        return android.graphics.Insets.NONE;
     }
 
     public boolean getPadding(Rect padding) {

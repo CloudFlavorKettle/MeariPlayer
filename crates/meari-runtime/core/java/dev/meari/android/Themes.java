@@ -17,7 +17,22 @@ public final class Themes {
     /** 지금 getTheme()을 묻고 있는 Context들 (끝없이 되묻지 않게). */
     private static final java.util.ArrayList<Context> ASKING = new java.util.ArrayList<Context>();
 
+    /** 껍데기 Context가 감싼 Context (ContextWrapper의 생성자와 attachBaseContext가 적는다). */
+    private static final WeakHashMap<Context, Context> BASES = new WeakHashMap<Context, Context>();
+
     private Themes() {
+    }
+
+    /** 런타임이 부른다: 껍데기가 이 Context를 감쌌다. */
+    public static void wrap(Context wrapper, Context base) {
+        if (wrapper != base) {
+            BASES.put(wrapper, base);
+        }
+    }
+
+    /** 런타임이 부른다: 껍데기가 감싼 Context. 적힌 것이 없으면 null. */
+    public static Context base(Context wrapper) {
+        return BASES.get(wrapper);
     }
 
     /** 그 Context의 테마. 처음 물을 때 만든다. */
@@ -43,7 +58,8 @@ public final class Themes {
         }
         if (theme == null) {
             theme = context.getResources().newTheme();
-            if (context instanceof ContextThemeWrapper) {
+            if (context instanceof ContextThemeWrapper
+                    && !(context instanceof android.app.Activity)) {
                 // 감싼 Context의 테마 위에 자기 스타일을 덧입힌다.
                 Context base = ((ContextWrapper) context).getBaseContext();
                 if (base != null) {
@@ -54,7 +70,8 @@ public final class Themes {
                     && !(context instanceof android.app.Activity)
                     && ((ContextWrapper) context).getBaseContext() != null
                     && ((ContextWrapper) context).getBaseContext() != context) {
-                theme.setTo(of(((ContextWrapper) context).getBaseContext()));
+                // 테마를 따로 갖지 않는 껍데기: 폰에서처럼 감싼 Context의 테마 그 객체다.
+                return of(((ContextWrapper) context).getBaseContext());
             } else {
                 theme.applyStyle(Host.manifestTheme(context), true);
             }
@@ -63,10 +80,17 @@ public final class Themes {
         return theme;
     }
 
-    /** `Context.setTheme`: 지금까지의 것을 버리고 그 스타일로 다시 시작한다. */
+    /**
+     * `Context.setTheme`: 테마를 아직 아무도 묻지 않았으면 그 스타일로 시작하고, 이미 있으면
+     * 폰에서처럼 같은 테마 객체 위에 덧입힌다 (그 객체를 쥐고 있는 쪽도 새 값을 본다: 시작 화면용
+     * 테마에서 진짜 테마로 넘어가는 앱이 이렇게 한다).
+     */
     public static void set(Context context, int style) {
-        Resources.Theme theme = context.getResources().newTheme();
+        Resources.Theme theme = THEMES.get(context);
+        if (theme == null) {
+            theme = context.getResources().newTheme();
+            THEMES.put(context, theme);
+        }
         theme.applyStyle(style, true);
-        THEMES.put(context, theme);
     }
 }

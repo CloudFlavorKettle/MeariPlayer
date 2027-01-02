@@ -24,6 +24,17 @@ public abstract class AbsSeekBar extends ProgressBar {
     public void setThumbTintList(android.content.res.ColorStateList tint) {
     }
 
+    private android.graphics.drawable.Drawable thumb;
+
+    /** 손잡이 그림: 기억만 한다 (메아리의 손잡이는 언제나 같은 모양이다). */
+    public void setThumb(android.graphics.drawable.Drawable thumb) {
+        this.thumb = thumb;
+    }
+
+    public android.graphics.drawable.Drawable getThumb() {
+        return thumb;
+    }
+
     public void setThumbOffset(int offset) {
     }
 

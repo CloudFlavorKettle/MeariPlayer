@@ -38,6 +38,14 @@ pub enum ErrorKind {
         class: String,
         message: Option<String>,
     },
+    /// 다른 스레드에서 자바 예외가 났고 아무도 받지 않았다 (폰에서는 앱이 죽는다). 그 스레드를
+    /// 기다리던 쪽에 이 모양으로 전해진다: 기다리던 쪽의 자바 코드가 제 예외인 줄 알고 받지
+    /// 못하게 `Exception`과 종류를 달리한다.
+    ThreadDied {
+        /// 예외의 클래스 디스크립터.
+        class: String,
+        message: Option<String>,
+    },
     /// 바이트코드가 규칙에 맞지 않는다 (자바라면 검증기가 걸러 낸다).
     InvalidCode(String),
 }
@@ -104,6 +112,16 @@ impl fmt::Display for ErrorKind {
                 match message {
                     Some(message) => write!(f, "자바 예외 {name}: {message}"),
                     None => write!(f, "자바 예외 {name}"),
+                }
+            }
+            ErrorKind::ThreadDied { class, message } => {
+                let name = class
+                    .trim_start_matches('L')
+                    .trim_end_matches(';')
+                    .replace('/', ".");
+                match message {
+                    Some(message) => write!(f, "다른 스레드의 자바 예외 {name}: {message}"),
+                    None => write!(f, "다른 스레드의 자바 예외 {name}"),
                 }
             }
             ErrorKind::InvalidCode(why) => write!(f, "잘못된 바이트코드: {why}"),

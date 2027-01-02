@@ -22,12 +22,22 @@ public final class InsetsPost implements Runnable {
 
     /** 런타임이 부른다 (`View.setOnApplyWindowInsetsListener`, `requestApplyInsets`). */
     public static void send(View view, View.OnApplyWindowInsetsListener listener) {
-        if (view != null && listener != null) {
+        // 알림을 받는 도중에 같은 뷰가 다시 달라고 하면 보내지 않는다: 답이 같고(언제나 0),
+        // 폰에서는 다음 화면 그리기까지 미뤄질 일이 메아리에서는 끝없이 되풀이된다.
+        if (view != null && listener != null && !RUNNING.contains(view)) {
             view.post(new InsetsPost(view, listener));
         }
     }
 
+    /** 지금 알림을 받고 있는 뷰들. */
+    private static final java.util.ArrayList<View> RUNNING = new java.util.ArrayList<View>();
+
     public void run() {
-        listener.onApplyWindowInsets(view, new WindowInsets());
+        RUNNING.add(view);
+        try {
+            listener.onApplyWindowInsets(view, new WindowInsets());
+        } finally {
+            RUNNING.remove(view);
+        }
     }
 }

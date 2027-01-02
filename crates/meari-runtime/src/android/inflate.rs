@@ -230,6 +230,10 @@ pub(crate) fn read_xml(runtime: &mut Runtime, id: u32, what: &str) -> Result<axm
             return Err(runtime.throw(super::RESOURCES_NOT_FOUND, &message));
         }
     };
+    // 고칠 때 쓰는 것: 환경 변수 MEARI_TREE가 있으면 읽는 XML 파일을 표준 오류에 적는다.
+    if std::env::var_os("MEARI_TREE").is_some() {
+        eprintln!("[XML] {what} #0x{id:x} = {path}");
+    }
     let bytes = runtime.read_app_file(&path)?;
     Ok(axml::parse(&bytes)?)
 }

@@ -136,32 +136,53 @@ public class Handler {
     public boolean sendMessageAtTime(Message msg, long uptimeMillis) {
         msg.target = this;
         msg.when = uptimeMillis;
-        Host.enqueue(msg, uptimeMillis);
+        if (looper == Looper.getMainLooper()) {
+            Host.enqueue(msg, uptimeMillis);
+        } else {
+            // 다른 스레드의 줄: 그 스레드가 꺼내 처리한다.
+            looper.enqueue(msg);
+        }
         return true;
     }
 
+    private void remove(int what, Object token, Runnable callback, int how) {
+        if (looper == Looper.getMainLooper()) {
+            Host.removeMessages(this, what, token, callback, how);
+        } else {
+            looper.remove(this, what, token, callback, how);
+        }
+    }
+
     public final void removeCallbacks(Runnable r) {
-        Host.removeMessages(this, 0, null, r, 1);
+        remove(0, null, r, 1);
     }
 
     public final void removeCallbacks(Runnable r, Object token) {
-        Host.removeMessages(this, 0, token, r, 1);
+        remove(0, token, r, 1);
     }
 
     public final void removeMessages(int what) {
-        Host.removeMessages(this, what, null, null, 0);
+        remove(what, null, null, 0);
     }
 
     public final void removeMessages(int what, Object object) {
-        Host.removeMessages(this, what, object, null, 0);
+        remove(what, object, null, 0);
     }
 
     /** token이 null이면 이 Handler의 것을 모두 지운다. */
     public final void removeCallbacksAndMessages(Object token) {
-        Host.removeMessages(this, 0, token, null, 2);
+        remove(0, token, null, 2);
     }
 
     public final boolean hasMessages(int what) {
-        return Host.hasMessages(this, what);
+        return looper == Looper.getMainLooper() ? Host.hasMessages(this, what) : looper.has(this, what);
+    }
+
+    public static Handler createAsync(Looper looper) {
+        return new Handler(looper);
+    }
+
+    public static Handler createAsync(Looper looper, Callback callback) {
+        return new Handler(looper, callback);
     }
 }

@@ -118,6 +118,17 @@ public abstract class CompoundButton extends Button implements Checkable {
         dev.meari.android.Host.notice("CompoundButton.setButtonTintList");
     }
 
+    public android.content.res.ColorStateList getButtonTintList() {
+        return null;
+    }
+
+    public void setButtonTintMode(android.graphics.PorterDuff.Mode tintMode) {
+    }
+
+    public android.graphics.PorterDuff.Mode getButtonTintMode() {
+        return null;
+    }
+
     public void setButtonDrawable(int resource) {
     }
 

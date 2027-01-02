@@ -135,6 +135,7 @@ public class PackageManager {
         info.name = component.getClassName();
         info.packageName = component.getPackageName();
         info.applicationInfo = appInfo();
+        info.metaData = metaData(info.name);
         return info;
     }
 
@@ -147,6 +148,7 @@ public class PackageManager {
         info.name = component.getClassName();
         info.packageName = component.getPackageName();
         info.applicationInfo = appInfo();
+        info.metaData = metaData(info.name);
         return info;
     }
 
@@ -155,10 +157,65 @@ public class PackageManager {
         if (!Host.packageName().equals(component.getPackageName())) {
             throw new NameNotFoundException(component.toString());
         }
-        ProviderInfo info = new ProviderInfo();
-        info.name = component.getClassName();
-        info.packageName = component.getPackageName();
+        ProviderInfo info = providerInfo(component.getClassName());
+        if (info == null) {
+            throw new NameNotFoundException(component.toString());
+        }
         return info;
+    }
+
+    /** 매니페스트에 적힌 그 클래스의 자료 창구 (메아리의 것). 없으면 null. */
+    public static ProviderInfo providerInfo(String className) {
+        String[] listed = Host.providers();
+        for (int i = 0; i + 3 < listed.length; i += 4) {
+            if (listed[i].equals(className)) {
+                ProviderInfo info = new ProviderInfo();
+                info.name = className;
+                info.packageName = Host.packageName();
+                info.applicationInfo = appInfo();
+                info.authority = listed[i + 1];
+                info.exported = "true".equals(listed[i + 2]);
+                info.grantUriPermissions = "true".equals(listed[i + 3]);
+                info.enabled = true;
+                info.metaData = metaData(className);
+                return info;
+            }
+        }
+        return null;
+    }
+
+    /** 맡은 이름으로 자료 창구 찾기. 이 앱의 것만 있다. */
+    public ProviderInfo resolveContentProvider(String name, int flags) {
+        String[] listed = Host.providers();
+        for (int i = 0; name != null && i + 3 < listed.length; i += 4) {
+            String[] parts = listed[i + 1].split(";");
+            for (int j = 0; j < parts.length; j++) {
+                if (parts[j].trim().equals(name)) {
+                    return providerInfo(listed[i]);
+                }
+            }
+        }
+        return null;
+    }
+
+    /** 매니페스트에서 그 부품에 적어 둔 이름 붙은 값들 (앱 전체의 것은 "<application>"). 없으면 null. */
+    static android.os.Bundle metaData(String component) {
+        String[] values = Host.activityMetaData(component);
+        if (values == null || values.length == 0) {
+            return null;
+        }
+        android.os.Bundle bundle = new android.os.Bundle();
+        for (int i = 0; i + 2 < values.length; i += 3) {
+            String kind = values[i + 1];
+            if ("i".equals(kind)) {
+                bundle.putInt(values[i], Integer.parseInt(values[i + 2]));
+            } else if ("b".equals(kind)) {
+                bundle.putBoolean(values[i], "true".equals(values[i + 2]));
+            } else {
+                bundle.putString(values[i], values[i + 2]);
+            }
+        }
+        return bundle;
     }
 
     public PermissionInfo getPermissionInfo(String name, int flags) throws NameNotFoundException {
@@ -242,11 +299,6 @@ public class PackageManager {
         Host.notice("PackageManager.setComponentEnabledSetting");
     }
 
-    /** 다른 앱과 자료를 나누는 곳(ContentProvider): 메아리에는 없다. */
-    public android.content.pm.ProviderInfo resolveContentProvider(String name, int flags) {
-        return null;
-    }
-
     /** 이 앱의 정보 (Context.getApplicationInfo도 이것을 준다). */
     public static ApplicationInfo appInfo() {
         ApplicationInfo info = new ApplicationInfo();
@@ -261,7 +313,9 @@ public class PackageManager {
         if (!Host.packageName().equals(packageName)) {
             throw new NameNotFoundException(packageName);
         }
-        return appInfo();
+        ApplicationInfo info = appInfo();
+        info.metaData = metaData("<application>");
+        return info;
     }
 
     public PackageInfo getPackageInfo(String packageName, int flags)

@@ -80,6 +80,10 @@ public class Intent implements Parcelable {
         return this;
     }
 
+    public String getScheme() {
+        return getData() != null ? getData().getScheme() : null;
+    }
+
     public String getAction() {
         return action;
     }
@@ -100,6 +104,18 @@ public class Intent implements Parcelable {
     public Intent setData(Uri data) {
         this.data = data;
         return this;
+    }
+
+    public String resolveType(Context context) {
+        return getType();
+    }
+
+    public String resolveType(ContentResolver resolver) {
+        return getType();
+    }
+
+    public String resolveTypeIfNeeded(ContentResolver resolver) {
+        return getType();
     }
 
     public String getType() {

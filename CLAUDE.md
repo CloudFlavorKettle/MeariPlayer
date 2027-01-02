@@ -60,7 +60,7 @@ Wine처럼 앱의 요청을 가로채 윈도우 기능으로 대답한다.
 ```
 crates/
   meari-apk/       zip 열기, 바이너리 XML, 매니페스트, 리소스 표 (있음)
-  meari-dex/       DEX 파서, 명령어 디코더                       (있음)
+  meari-dex/       DEX 파서, 명령어 디코더, 주석(annotations.rs)  (있음)
   meari-runtime/   메아리 런타임                                 (있음)
     runtime.rs       클래스 준비, 객체, 메서드 호출
     exec/            Executor 트레이트 + 해석기 (JIT 교체 지점). Dalvik 명령어 전부
@@ -81,6 +81,7 @@ crates/
     bigint.rs        큰 수 계산: AOSP의 BigInteger·BigDecimal 밑에서 실제 셈을 하는 곳
     regex.rs         정규식: 자바식 문법을 옮기고 찾는 일을 하는 곳 (자바 쪽은 Pattern·Matcher)
     serial.rs        객체를 통째로 저장하고 되살리기 (ObjectOutputStream·ObjectInputStream의 밑)
+    annot.rs         주석을 읽는 리플렉션, 동적 대리 객체(Proxy), 제네릭 서명
     core/core.dex    AOSP에서 가져온 자바 기본 부품을 변환한 것. 실행 파일에 담긴다 (커밋됨)
     core/nested/     Rust로 구현한 클래스 안에 든 클래스의 자바 껍데기 (`ViewGroup.LayoutParams`,
                      `View.OnLongClickListener` 등). 안쪽 클래스만 core.dex에 들어간다
@@ -94,7 +95,9 @@ crates/
                      ImageView·SeekBar, graphics/drawable/, view/의 메뉴·LayoutInflater,
                      os/AsyncTask, content/의 클립보드 등.
                      java/lang/Thread도 여기 있다.
-                     dev/meari/android/: 그 구현과, 런타임에 묻는 창구 Host)
+                     dev/meari/android/: 그 구현과, 런타임에 묻는 창구 Host.
+                     dev/meari/runtime/: 자바 기본 부품의 도우미 (요즘 자바 메서드 Newer, 리플렉션의
+                     ClassMore 등). Rust로 구현한 클래스에 덧붙이는 메서드는 `…More` 클래스에 있다)
     android/         Context(저장 폴더, 리소스, 설정 저장소), Resources, Activity, Log
       views.rs         뷰 클래스들: View, ViewGroup, LinearLayout, FrameLayout, TableLayout,
                        TableRow, RelativeLayout, ScrollView, TextView, Button, EditText
@@ -188,6 +191,7 @@ cargo clippy --all-targets -- -D warnings    # 린트 (CI에서 경고는 실패
 cargo fmt                                    # 포맷
 cargo run -- manifest tests/fixtures/hello.apk
 cargo run -- resources tests/fixtures/label.apk    # 리소스(글자·색·파일) 목록
+cargo run -- resources tests/fixtures/label.apk 0x7f020001   # 리소스 하나의 조건별 값 (고칠 때)
 cargo run -- xml tests/fixtures/menu.apk res/layout/main.xml   # 화면 XML을 글로
 cargo run -- dex tests/fixtures/hello.apk --code   # 명령어까지
 cargo run -- check tests/fixtures/camera.apk       # 앱이 쓰는 기능 가운데 메아리에 없는 것 (--all: 자세히)
@@ -209,7 +213,8 @@ cargo run -- run tests/fixtures/alarm.apk --headless --click 240,120 --notificat
 cargo run -- run tests/fixtures/stack.apk --headless --size 360x640
                                                            # 화면 크기를 정한다 (기본 480x360)
 MEARI_GC_STRESS=1 cargo test                 # 쓰레기 수집을 기회마다 돌리며 테스트 (=reuse도 있다)
-MEARI_TREE=1 cargo run -- run 앱.apk --headless          # 고칠 때: 그릴 때마다 쌓인 화면과 뷰들의 클래스·자리를 표준 오류에 적는다
+MEARI_TREE=1 cargo run -- run 앱.apk --headless          # 고칠 때: 그릴 때마다 쌓인 화면과 뷰들의 클래스·자리, 읽은 XML 파일을 표준 오류에 적는다
+MEARI_SPIN=1 cargo run -- run 앱.apk --headless          # 고칠 때: 끝나지 않는 앱이 어디서 도는지 표준 오류에 적는다
 cargo build && target\debug\meariw                        # 관리 창 (윈도우). `meari manager`도 같다
 cargo build && target\debug\meari register                 # .apk 더블클릭 등록 (윈도우)
 target\debug\meari unregister                              # 등록 해제
@@ -608,6 +613,120 @@ ARM 번역, .so 로딩, OpenGL ES, 구글 플레이 서비스, 게임 호환, �
   가리키는 앱이 58개지만 대부분 라이브러리가 가리키는 것이다). 갈래는 가장 큰 걸림돌 하나로만
   나눴다. F-Droid는 오픈소스 앱만 있어서 구글 플레이의 앱들(플레이 서비스, 보호 장치, 큰 게임)은
   여기 없다: 그쪽은 이보다 훨씬 낮을 것이다.
+
+### "벽 없음" 62개 밀기: 리플렉션의 나머지, 자료 창구 먼저 열기, 인터넷·보안 껍데기 (완료)
+- 지도에서 "벽 없음"으로 가른 62개(무작위 표본. 저장소에 넣지 않는다)를 창 없이 켜서, 처음 멈추는
+  곳을 하나씩 메웠다. **오류 없이 켜지는 수: 9 → 50 / 62.** 표본 200개로 치면 4.5% → 25%다.
+  - "켜졌다"는 첫 화면까지(그리고 1초 동안) 자바 오류가 없었다는 뜻일 뿐이다. **새로 켜진 41개
+    가운데 눈으로 본 것은 6개의 첫 화면뿐이다** (폰 모양 창의 Wine. 눌러 보지는 않았다): Mancala
+    (안내 글과 입력창), ExprEval(입력창과 단추), gobandroid(바둑판과 크기 고르는 막대·단추),
+    PIN Mnemonic(환영 대화 상자. 뒤의 위쪽 띠 제목이 어두워 안 보인다), Kore(안내 화면. 아래
+    단추 둘이 검게 나온다), IP Calc(막대 하나와 작은 글자뿐이고 비어 보인다: 틀린 화면일 수 있다).
+    나머지 35개에는 빈 화면이거나 틀린 화면인 앱이 섞여 있을 것이다 (받아 둔 97개에서도 "켜짐"과
+    "된다" 사이에 그런 차이가 있었다).
+  - 전에 받아 둔 97개: 85 → 86개가 켜지고, 전에 켜지던 것 가운데 안 켜지게 된 것은 없다. 69개는
+    화면 내용이 글자까지 같고, 16개는 달라졌다: AppCompat 띠의 제목이 세로 가운데로 내려왔고
+    (8 → 18픽셀), ChromaDoze가 "준비 중" 글자에 머물지 않고 본 화면(색 띠와 막대들)까지 간다
+    (스레드의 할 일 줄이 돌아서다). Open Chaos Chess는 가운데 그림 자리가 흰 네모로 나온다
+    (전에도 그랬는지는 모른다).
+- 남은 12개와 막는 것: 스택 기록(`Throwable.getStackTrace`가 비어 있어 Timber라는 기록 라이브러리가
+  멈춘다: archwiki), 압축 풀기(`GZIPInputStream`), `java.nio.file`(`File.toPath`), 스트림
+  (`Arrays.stream`), UDP 소켓(`DatagramSocket`), 블루투스 기기와 주고받기(`BluetoothGattCallback`),
+  글자 인코딩 예외(`CharConversionException`), `WindowManager.LayoutParams.copyFrom`, 키보드 앱 둘
+  (`InputMethodService`: 메아리에는 다른 앱에 글자를 넣어 주는 자리가 없다), 열 화면이 없는 앱 하나,
+  까닭을 찾지 못한 것 하나(pto).
+- 리플렉션의 나머지 (`annot.rs`, `meari-dex`의 `annotations.rs`, 자바의 `dev.meari.runtime`):
+  - 주석 읽기: DEX에 적힌 주석을 읽어 `Class`·`Method`·`Constructor`·`Field`의 `getAnnotation`·
+    `getAnnotations`·`isAnnotationPresent`·`getParameterAnnotations`가 답한다. 주석 객체는 동적
+    대리 객체다.
+  - 동적 대리 객체 (`java.lang.reflect.Proxy`·`InvocationHandler`): 인터페이스들을 구현한 객체를
+    만들고, 메서드가 불리면 앱의 처리기에 넘긴다.
+  - 제네릭 서명 (`getGenericSuperclass`·`getGenericInterfaces`·`getGenericReturnType` 등과
+    `ParameterizedType`·`TypeVariable`·`WildcardType`·`GenericArrayType`).
+  - `Void.TYPE`(지금까지 null이었다), `Class.getEnumConstants`.
+- 덧붙이기 (`Runtime::graft`): Rust로 구현한 클래스에, 자바로 쓴 도우미 클래스의 static 메서드
+  (첫 인자가 그 객체)를 메서드로 덧붙인다. 받기만 하는 메서드 수백 개를 Rust 대신 자바로 쓴다:
+  `android.view.ViewMore`·`ViewGroupMore`, `android.widget.TextViewMore`, `android.app.ActivityMore`,
+  `android.content.ContextMore`, `android.content.res.ResourcesMore`,
+  `dev.meari.runtime.ClassMore`·`MethodMore`·`ConstructorMore`.
+- 앱이 담아 온 클래스가 안드로이드 것과 이름이 같으면 폰에서처럼 먼저 있던 것(메아리의 것)이
+  이기고 앱의 것은 무시한다 (지금까지는 오류였다).
+- 앱이 켜지는 차례를 폰과 맞췄다:
+  - 자료 창구(`ContentProvider`)를 처음 쓸 때가 아니라 **앱이 켜질 때** 만든다: 앱 객체를 만든 뒤,
+    앱의 `onCreate`보다 먼저, 매니페스트의 창구를 모두 만들어 `attachInfo`(→ `onCreate`)를 부른다.
+    요즘 앱은 라이브러리의 준비를 창구에 맡긴다 (AndroidX Startup, 생명주기, WorkManager 등).
+    창구의 정보(`ProviderInfo`: 이름, 맡은 주소, `<meta-data>`)도 진짜로 준다.
+  - 매니페스트에서 창구·서비스·받는 이·앱에 적은 값(`<meta-data>`)을 읽는다
+    (`Manifest::component_meta`. `PackageManager`의 `getServiceInfo`·`getApplicationInfo` 등이 준다).
+  - 화면의 `onPostCreate`·`onPostResume`을 부른다. 화면의 생명주기를 지켜보는 것
+    (`Application.ActivityLifecycleCallbacks`)에 알린다. 뷰가 화면에 붙고 떨어질 때
+    `onAttachedToWindow`·`onDetachedFromWindow`와 `OnAttachStateChangeListener`를 부른다 (화면이
+    닫힐 때의 "떨어짐"은 아직 알리지 않는다). `onCreate`에서 스스로 닫은 화면은 시작하지 않는다.
+  - 화면(Activity)은 이제 폰에서처럼 `ContextThemeWrapper`를 물려받는다.
+- Context와 테마:
+  - 다른 Context를 감싼 껍데기(`ContextWrapper`)가 무엇을 감쌌는지 기억한다 (`getBaseContext`가
+    앱 전체가 아니라 감싼 그것을 준다). 테마를 따로 갖지 않는 껍데기는 감싼 것의 테마를 쓴다.
+  - `setTheme`이 테마 객체를 바꿔치지 않고 같은 객체에 스타일을 덧입힌다 (앱이 쥐고 있던 테마
+    객체가 낡은 것이 되어 "Theme.AppCompat 테마를 쓰라"는 오류가 났다).
+  - 대화 상자의 창(`Dialog.getWindow()`)은 그 대화 상자만의 틀을 갖는다 (맨 위 화면의 것을 주던
+    것을 고쳤다: AppCompat의 대화 상자가 제 틀을 찾지 못했다).
+  - 안드로이드 자체의 테마가 정해 주는 값 가운데 하나를 표로 넣었다: `android:textAppearance`.
+  - 리소스의 글 값(`TypedValue`)마다 다른 번호를 준다 (지금까지는 모두 0이라, 그 번호로 그림을
+    기억해 두는 AppCompat이 엉뚱한 그림을 꺼냈다).
+- 스레드마다의 할 일 줄 (`Looper.prepare`·`loop`·`quit`, `HandlerThread`, `MessageQueue`): 메인
+  스레드가 아닌 스레드도 자기 줄을 갖고 `Handler`가 거기에 맡긴다. 줄은 자바로 쓴 것이고
+  `wait`·`notify`로 기다린다 (메인 스레드의 줄은 지금까지처럼 런타임의 것이다).
+- 다른 스레드가 죽었을 때: 메인 스레드가 기다리는 동안(`join`·`Future.get` 등) 다른 스레드에서
+  아무도 받지 않은 예외가 나면, 그 예외를 메인 스레드에 던지지 않고 "다른 스레드의 자바 예외 …"
+  오류로 앱을 멈춘다 (`ErrorKind::ThreadDied`. 지금까지는 메인 스레드의 코드가 그 예외를 받아
+  끝없이 되풀이하다 메모리를 다 쓰는 앱이 있었다).
+- 인터넷 부품의 껍데기: 메아리는 여전히 인터넷에 나가지 않는다. 클래스가 없어 멈추는 대신,
+  이으려고 할 때 앱이 받을 수 있는 자바 예외가 나게 했다.
+  - AOSP에서 가져온 것 (Apache-2.0. 가져온 파일은 301개가 됐다): `java.net`의 `URI`·`URLEncoder`·
+    `URLDecoder`·`InetSocketAddress`·`Proxy`·`ProxySelector`·쿠키(`CookieManager`·`HttpCookie` 등)·
+    `Authenticator`·`ResponseCache`와 소켓 예외들, `java.sql`의 `Date`·`Time`·`Timestamp`,
+    `java.util`의 `Observable`·`Observer`, 글자 인코딩 예외 셋.
+  - 직접 쓴 것: `InetAddress`(숫자로 적은 주소와 "localhost"만 안다. 다른 이름은
+    `UnknownHostException`), `Socket`(이으려 하면 `ConnectException`)·`ServerSocket`(`BindException`),
+    `javax.net.ssl`(`SSLContext`·`SSLSocketFactory`·`TrustManagerFactory`·`HttpsURLConnection` 등:
+    객체는 만들어지고 설정은 받지만 소켓을 만들지 못한다), `java.security`의 `Security`(알고리즘이
+    하나도 없는 "Meari" 하나가 들어 있다)·`Provider`·`KeyStore`(언제나 비어 있다)·
+    `CertificateFactory`(인증서를 읽지 못한다: `CertificateException`), `java.util.Properties`
+    ("이름=값" 글로 읽고 쓰기. XML로는 못 한다).
+  - `https:` 주소의 `openConnection()`은 `HttpsURLConnection`을 준다 (이으면 `UnknownHostException`).
+  - 암호(`javax.crypto`, `MessageDigest` 등)는 여전히 없다.
+- 그 밖에 메운 것 (거의 받기만 한다):
+  - 뷰·위젯: `PopupWindow`(대화 상자로 뜬다), `AutoCompleteTextView`·`MultiAutoCompleteTextView`
+    (입력창이다: 제안 목록은 뜨지 않는다), `Filter`·`Filterable`(`ArrayAdapter.getFilter`),
+    `VelocityTracker`(마지막 두 터치로 어림한다), `LruCache`, 뷰의 생성자 넷째 꼴
+    (`(Context, AttributeSet, int, int)`), 뷰가 `Drawable.Callback`이다.
+  - 그리기: `Canvas.drawPoint`·`drawPoints`, `Path.rQuadTo`·`rCubicTo`, `PathEffect`들·
+    `Paint.setShadowLayer`(기억만 한다), `Keyframe`·`PropertyValuesHolder.ofKeyframe`(값마다 자리를
+    정한 움직임. 셈은 진짜다), `<animated-vector>`(움직이지 않는 바탕 그림만)·`<scale>`·`<clip>`
+    (안의 것을 온전히 그린다), 겹친 그림의 장 번호(`findDrawableByLayerId`), `Drawable`의 기본
+    `ConstantState`(얕게 베낀다).
+  - 데이터베이스: `rawQueryWithFactory`가 앱의 공장을 부른다 (`SQLiteCursor`·`SQLiteQuery`.
+    Room이 이 길로 값을 묶는다), "/"로 시작하는 이름은 온전한 경로로 연다.
+  - 파일 채널의 `map`(읽기만: 그 부분을 읽어 들인 바이트들을 준다. 쓴 것은 파일에 가지 않는다),
+    `android.system.Os`(`stat`만 답한다), `Unsafe.getAndSet…`·`getAndAdd…`,
+    `Character.getDirectionality`(`unicode-bidi` 크레이트), `StringBuilder.append(CharSequence, int,
+    int)`의 `Appendable` 꼴, `IntentFilter.match`(이름·분류·주소 종류만 따진다).
+  - 없다고 답하는 서비스들: `JobScheduler`(일을 받지 않는다), `WifiManager`(꺼져 있다),
+    `BluetoothManager`(어댑터 없음), `UsbManager`(기기 없음), `FingerprintManager`(없음),
+    `UiModeManager`, `AppOpsManager`, `UserManager`, `TextClassificationManager`,
+    `SpeechRecognizer`(쓸 수 없다고 답한다), `CompanionDeviceManager`.
+  - 창 가장자리 알림을 받는 도중에 같은 뷰가 다시 달라고 하면 보내지 않는다 (끝없이 되풀이됐다).
+- 고칠 때 쓰는 것:
+  - `meari resources 앱.apk 0x7f0a0012`: 리소스 하나의 조건별 값과, 스타일이면 부모와 항목들.
+  - `MEARI_TREE`가 이제 읽은 XML 파일의 이름도 적는다 (`[XML] …`).
+  - `MEARI_SPIN`: 메서드 호출 2천만 번마다 지금 돌고 있는 자리를 표준 오류에 적는다 (끝나지 않는
+    앱이 어디서 도는지 찾는다).
+- 확인: 진짜 자바와 비교하는 검사 1개(`annotationsAndProxies`. 검사는 73개가 됐다), 표본 62개와
+  받아 둔 97개를 창 없이 켜 본 것, 있던 테스트 전부. 이번에 넣은 것 대부분은 따로 쓴 검사가 없다.
+- 확인하지 못한 것: 새로 켜진 41개의 화면이 맞는지(하나도 보지 않았다), 스레드마다의 할 일 줄이
+  실제 앱에서 제대로 도는지, `Properties`의 읽고 쓰기, `InetAddress`의 주소 읽기, `IntentFilter.match`,
+  `PropertyValuesHolder.ofKeyframe`의 셈, 파일 채널의 `map`, 글자 방향, `PopupWindow`의 모양,
+  Room으로 데이터베이스를 쓰는 앱이 값을 제대로 읽고 쓰는지.
 
 ### 안 켜지는 앱의 걸림돌 치우기: 요즘 자바 메서드, java.time, 파일 채널, DOM (완료)
 - 받아 둔 97개를 창 없이 켜 봤을 때 오류 없이 켜지는 앱: 81 → 85. 전에 켜지던 81개의 화면은

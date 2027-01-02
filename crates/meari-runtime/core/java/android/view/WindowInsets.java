@@ -16,6 +16,15 @@ public final class WindowInsets {
     public WindowInsets() {
     }
 
+    /** 가장자리를 그만큼 줄인 것: 이미 모두 0이다. */
+    public WindowInsets inset(int left, int top, int right, int bottom) {
+        return this;
+    }
+
+    public WindowInsets inset(android.graphics.Insets insets) {
+        return this;
+    }
+
     /** 베끼기: 모두 0이라 베낄 것이 없다. */
     public WindowInsets(WindowInsets src) {
     }

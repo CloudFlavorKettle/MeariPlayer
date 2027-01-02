@@ -274,4 +274,18 @@ public final class TextViewMore {
     public static int getAutoSizeMinTextSize(TextView v) { return -1; }
     public static int getAutoSizeMaxTextSize(TextView v) { return -1; }
     public static int[] getAutoSizeTextAvailableSizes(TextView v) { return new int[0]; }
+
+    // ---- 너비를 "M" 글자 몇 개만큼으로: 글자 크기로 어림한다 ----
+
+    public static void setTextClassifier(TextView v,
+            android.view.textclassifier.TextClassifier classifier) {
+    }
+
+    public static android.view.textclassifier.TextClassifier getTextClassifier(TextView v) {
+        return android.view.textclassifier.TextClassifier.NO_OP;
+    }
+
+    public static void setEms(TextView v, int ems) {
+        v.setWidth(Math.round(ems * v.getTextSize()));
+    }
 }

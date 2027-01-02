@@ -8,7 +8,7 @@ import android.graphics.Canvas;
 import android.graphics.Rect;
 
 /** 다른 그릴 것을 가장자리에서 조금 들여 그리는 것. */
-public class InsetDrawable extends Drawable {
+public class InsetDrawable extends DrawableWrapper {
     private final Drawable inner;
     private final int left;
     private final int top;
@@ -21,6 +21,7 @@ public class InsetDrawable extends Drawable {
 
     public InsetDrawable(Drawable drawable, int insetLeft, int insetTop, int insetRight,
             int insetBottom) {
+        super(drawable);
         inner = drawable;
         left = insetLeft;
         top = insetTop;

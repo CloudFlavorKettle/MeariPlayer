@@ -132,7 +132,7 @@ pub(crate) fn layout_of(runtime: &Runtime, child: ObjRef, kind: GroupKind) -> Re
 
 /// 앱이 코드로 준 `LayoutParams` 객체의 값을 읽는다. 앱이 객체의 필드를 바로 고치기도
 /// 하므로 배치할 때마다 다시 읽는다. 그 종류에 없는 필드(여백, 몫 등)는 기본값이다.
-fn layout_from_object(runtime: &Runtime, object: ObjRef) -> LayoutParams {
+pub(crate) fn layout_from_object(runtime: &Runtime, object: ObjRef) -> LayoutParams {
     let int = |key: &str| match runtime.get_field(object, key) {
         Ok(crate::Value::Int(value)) => Some(value),
         _ => None,

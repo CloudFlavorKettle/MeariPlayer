@@ -10,6 +10,10 @@ import android.content.Context;
 public class ViewConfiguration {
     private static final ViewConfiguration INSTANCE = new ViewConfiguration();
 
+    public boolean shouldShowMenuShortcutsWhenKeyboardPresent() {
+        return false;
+    }
+
     public static ViewConfiguration get(Context context) {
         return INSTANCE;
     }

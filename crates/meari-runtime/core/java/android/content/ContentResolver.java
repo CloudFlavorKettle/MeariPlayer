@@ -25,40 +25,57 @@ public class ContentResolver {
     public static final String CURSOR_ITEM_BASE_TYPE = "vnd.android.cursor.item";
     public static final String CURSOR_DIR_BASE_TYPE = "vnd.android.cursor.dir";
 
-    /** 앱의 창구들: 맡은 이름과 그 객체. 처음 쓸 때 모두 만든다. */
+    /** 앱의 창구들: 맡은 이름과 그 객체. 앱이 켜질 때(런타임이 부른다) 모두 만든다. */
     private static ArrayList<String> names;
     private static ArrayList<ContentProvider> providers;
     private static final ArrayList<Object[]> observers = new ArrayList<Object[]>();
 
-    private static synchronized ContentProvider find(Uri uri) {
+    /**
+     * 매니페스트의 창구들을 만들어 연다. 폰에서처럼 앱 객체를 만든 뒤, 앱의 onCreate보다 먼저
+     * 런타임이 부른다. 창구 하나가 열리다 실패하면 폰에서는 앱이 멈추지만, 메아리는 알림을 남기고
+     * 나머지를 연다 (메아리에 없는 것에 기대는 창구 하나 때문에 앱 전체가 안 켜지지 않게).
+     */
+    public static synchronized void startProviders() {
         if (names == null) {
             names = new ArrayList<String>();
             providers = new ArrayList<ContentProvider>();
+            ArrayList<ContentProvider> made = new ArrayList<ContentProvider>();
+            ArrayList<android.content.pm.ProviderInfo> infos =
+                    new ArrayList<android.content.pm.ProviderInfo>();
             String[] listed = Host.providers();
-            for (int i = 0; i + 1 < listed.length; i += 2) {
-                Object made;
+            for (int i = 0; i + 3 < listed.length; i += 4) {
+                Object one;
                 try {
-                    made = Host.newInstance(listed[i]);
+                    one = Host.newInstance(listed[i]);
                 } catch (RuntimeException e) {
-                    Host.notice("ContentProvider " + listed[i] + " (만들지 못했다)");
+                    Host.notice("ContentProvider " + listed[i] + " (만들지 못했다: " + e + ")");
                     continue;
                 }
-                if (!(made instanceof ContentProvider)) {
+                if (!(one instanceof ContentProvider)) {
                     continue;
                 }
-                ContentProvider provider = (ContentProvider) made;
+                ContentProvider provider = (ContentProvider) one;
                 String[] parts = listed[i + 1].split(";");
                 for (int j = 0; j < parts.length; j++) {
                     names.add(parts[j].trim());
                     providers.add(provider);
                 }
+                made.add(provider);
+                infos.add(android.content.pm.PackageManager.providerInfo(listed[i]));
             }
             // 이름을 다 적어 둔 뒤에 연다: 창구가 열리면서 다른 창구에 물을 수 있다.
-            android.content.pm.ProviderInfo info = new android.content.pm.ProviderInfo();
-            for (int i = 0; i < providers.size(); i++) {
-                providers.get(i).attachInfo(Host.anyContext(), info);
+            for (int i = 0; i < made.size(); i++) {
+                try {
+                    made.get(i).attachInfo(Host.anyContext(), infos.get(i));
+                } catch (RuntimeException e) {
+                    Host.notice("ContentProvider " + infos.get(i).name + " (열다가 실패: " + e + ")");
+                }
             }
         }
+    }
+
+    private static synchronized ContentProvider find(Uri uri) {
+        startProviders();
         String authority = uri == null ? null : uri.getAuthority();
         for (int i = 0; authority != null && i < names.size(); i++) {
             if (names.get(i).equals(authority)) {

@@ -714,6 +714,12 @@ fn file_name(runtime: &mut Runtime, args: &[Value], index: usize) -> Result<Stri
 
 /// 앱의 `databases` 폴더 안에 있는 데이터베이스 파일의 `java.io.File`.
 fn database_file(runtime: &mut Runtime, args: &[Value]) -> Result<Value> {
+    // 폰에서처럼 "/"로 시작하는 이름은 파일의 온전한 경로다 (앱 폴더 안이어야 열린다).
+    if let Some(path) = reference(args, 1).and_then(|name| runtime.string_value(name)) {
+        if path.starts_with('/') {
+            return Ok(crate::files::new_file(runtime, &path)?.into());
+        }
+    }
     let name = file_name(runtime, args, 1)?;
     app_dir(runtime, "databases")?;
     let path = format!("{}/databases/{name}", data_dir(&package(runtime)?));
@@ -1468,6 +1474,19 @@ pub fn register(runtime: &mut Runtime) -> Result<()> {
                         "Landroid/view/accessibility/AccessibilityManager;" => "accessibility",
                         "Landroid/hardware/SensorManager;" => "sensor",
                         "Landroid/view/inputmethod/InputMethodManager;" => "input_method",
+                        "Landroid/app/UiModeManager;" => "uimode",
+                        "Landroid/app/AppOpsManager;" => "appops",
+                        "Landroid/net/wifi/WifiManager;" => "wifi",
+                        "Landroid/bluetooth/BluetoothManager;" => "bluetooth",
+                        "Landroid/hardware/usb/UsbManager;" => "usb",
+                        "Landroid/os/UserManager;" => "user",
+                        "Landroid/companion/CompanionDeviceManager;" => "companiondevice",
+                        "Landroid/app/job/JobScheduler;" => "jobscheduler",
+                        "Landroid/app/admin/DevicePolicyManager;" => "device_policy",
+                        "Landroid/hardware/fingerprint/FingerprintManager;" => "fingerprint",
+                        "Landroid/view/textclassifier/TextClassificationManager;" => {
+                            "textclassification"
+                        }
                         _ => {
                             let name = crate::runtime::binary_name(&descriptor);
                             runtime.notice(format!("Context.getSystemService({name}.class)"));
@@ -1564,19 +1583,40 @@ pub fn register(runtime: &mut Runtime) -> Result<()> {
     )?;
 
     // 다른 Context를 감싼 Context (서비스의 부모). 메아리의 Context는 어느 것이나 같은 일을
-    // 하므로 감싼 것을 따로 두지 않는다.
+    // 하므로 감싼 것에 일을 넘기지는 않는다. 무엇을 감쌌는지만 기억한다 (자바 쪽의 표에):
+    // 감싼 것의 테마를 물려받는 껍데기(ContextThemeWrapper)가 그것을 묻는다.
+    fn remember_base(runtime: &mut Runtime, args: &[Value]) -> Result<Option<Value>> {
+        if reference(args, 1).is_some() {
+            runtime.call(
+                "Ldev/meari/android/Themes;",
+                "wrap(Landroid/content/Context;Landroid/content/Context;)V",
+                &[args[0], args[1]],
+            )?;
+        }
+        Ok(None)
+    }
     runtime.define_class(
         NativeClass::new("Landroid/content/ContextWrapper;", Some(CONTEXT))
-            .method("<init>", "(Landroid/content/Context;)V", |_, _| Ok(None))
+            .method("<init>", "(Landroid/content/Context;)V", remember_base)
             .method(
                 "attachBaseContext",
                 "(Landroid/content/Context;)V",
-                |_, _| Ok(None),
+                remember_base,
             )
             .method(
                 "getBaseContext",
                 "()Landroid/content/Context;",
-                |runtime, _| Ok(Some(parts::application(runtime)?.into())),
+                |runtime, args| {
+                    let base = runtime.call(
+                        "Ldev/meari/android/Themes;",
+                        "base(Landroid/content/Context;)Landroid/content/Context;",
+                        &[args[0]],
+                    )?;
+                    match base {
+                        Some(Value::Ref(Some(base))) => Ok(Some(base.into())),
+                        _ => Ok(Some(parts::application(runtime)?.into())),
+                    }
+                },
             ),
     )?;
 
@@ -1614,7 +1654,8 @@ pub fn register(runtime: &mut Runtime) -> Result<()> {
     runtime.define_class(
         // 폰에서처럼 화면은 "다른 Context를 감싼 Context"다: 앱의 부품이 감싼 것을 벗겨 가며
         // 화면을 찾는다 (벗기면 앱 전체의 Context가 나온다).
-        NativeClass::new(ACTIVITY, Some("Landroid/content/ContextWrapper;"))
+        // 폰에서처럼 그 사이에 ContextThemeWrapper(자바로 쓴 것)가 있다.
+        NativeClass::new(ACTIVITY, Some("Landroid/view/ContextThemeWrapper;"))
             .implements("Landroid/view/Window$Callback;")
             .implements("Landroid/view/LayoutInflater$Factory2;")
             // 화면 XML의 요소를 화면이 직접 만들 기회 (조각 부품이 재정의한다).

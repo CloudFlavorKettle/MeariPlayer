@@ -89,6 +89,18 @@ public class ImageView extends View {
         invalidate();
     }
 
+    // 그림에 거는 변환: 기억만 한다 (그림은 scaleType에 따라 놓인다).
+    private android.graphics.Matrix imageMatrix = new android.graphics.Matrix();
+
+    public void setImageMatrix(android.graphics.Matrix matrix) {
+        imageMatrix = matrix == null ? new android.graphics.Matrix() : new android.graphics.Matrix(matrix);
+        invalidate();
+    }
+
+    public android.graphics.Matrix getImageMatrix() {
+        return new android.graphics.Matrix(imageMatrix);
+    }
+
     public ScaleType getScaleType() {
         return scaleType;
     }

@@ -185,7 +185,40 @@ public final class URL implements java.io.Serializable {
         return null;
     }
 
+    public URLConnection openConnection(Proxy proxy) throws IOException {
+        return openConnection();
+    }
+
     public URLConnection openConnection() throws IOException {
+        if ("https".equals(protocol)) {
+            // 보안 연결도 같은 까닭으로 이어지지 않는다.
+            return new javax.net.ssl.HttpsURLConnection(this) {
+                public void disconnect() {
+                }
+
+                public boolean usingProxy() {
+                    return false;
+                }
+
+                public void connect() throws IOException {
+                    throw new UnknownHostException(
+                            "Unable to resolve host \"" + URL.this.getHost() + "\"");
+                }
+
+                public String getCipherSuite() {
+                    throw new IllegalStateException("connection not yet open");
+                }
+
+                public java.security.cert.Certificate[] getLocalCertificates() {
+                    return null;
+                }
+
+                public java.security.cert.Certificate[] getServerCertificates()
+                        throws javax.net.ssl.SSLPeerUnverifiedException {
+                    throw new javax.net.ssl.SSLPeerUnverifiedException("connection not yet open");
+                }
+            };
+        }
         return new HttpURLConnection(this) {
             public void disconnect() {
             }

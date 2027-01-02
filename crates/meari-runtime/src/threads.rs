@@ -407,8 +407,13 @@ impl Runtime {
             match self.run_round() {
                 Ok(true) => continue,
                 Ok(false) => {}
-                Err(error) => {
-                    self.threads.list[me].blocker = None;
+                Err(mut error) => {
+                    self.give_up_waiting(me);
+                    // 다른 스레드의 자바 예외를 이 스레드의 자바 코드가 제 것인 줄 알고 받지
+                    // 못하게 종류를 바꾼다 (받으면 쥐지 않은 잠금을 놓으려다 끝없이 돈다).
+                    if let ErrorKind::Exception { class, message, .. } = error.kind {
+                        error.kind = ErrorKind::ThreadDied { class, message };
+                    }
                     return Err(error);
                 }
             }
@@ -416,10 +421,21 @@ impl Runtime {
             match self.next_wake() {
                 Some(when) => self.sleep_until(when),
                 None => {
-                    self.threads.list[me].blocker = None;
+                    self.give_up_waiting(me);
                     return Err(deadlock());
                 }
             }
+        }
+    }
+
+    /// 기다리다 오류로 그만둘 때: 기다림을 지우고, `wait`로 내려놓았던 잠금은 (남이 쥐고 있지
+    /// 않으면) 다시 쥔다. 오류가 지나가는 길의 `synchronized`가 제대로 풀리게.
+    fn give_up_waiting(&mut self, index: usize) {
+        if let Some(Blocker::Wait { object, count, .. }) = self.threads.list[index].blocker.take() {
+            self.threads
+                .monitors
+                .entry(object)
+                .or_insert((index, count));
         }
     }
 

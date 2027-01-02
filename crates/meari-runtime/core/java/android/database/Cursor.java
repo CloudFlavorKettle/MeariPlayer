@@ -79,6 +79,10 @@ public interface Cursor extends Closeable {
 
     boolean isClosed();
 
+    void registerContentObserver(ContentObserver observer);
+
+    void unregisterContentObserver(ContentObserver observer);
+
     void registerDataSetObserver(DataSetObserver observer);
 
     void unregisterDataSetObserver(DataSetObserver observer);

@@ -6,9 +6,22 @@ package java.lang;
 
 /** 값이 없음을 나타내는 자리 표시 클래스. 객체를 만들 수 없다. */
 public final class Void {
-    /** `void` 형을 나타내는 Class. 메아리에는 아직 없어서 null이다. */
-    public static final Class<Void> TYPE = null;
+    /** `void` 형을 나타내는 Class. */
+    @SuppressWarnings("unchecked")
+    public static final Class<Void> TYPE = lookupType();
 
     private Void() {
+    }
+
+    /** 돌려주는 것이 없는 메서드의 "돌려주는 형"이 void다. */
+    private static Class<Void> lookupType() {
+        try {
+            return (Class<Void>) Void.class.getDeclaredMethod("nothing").getReturnType();
+        } catch (Exception e) {
+            throw new AssertionError(e);
+        }
+    }
+
+    private static void nothing() {
     }
 }

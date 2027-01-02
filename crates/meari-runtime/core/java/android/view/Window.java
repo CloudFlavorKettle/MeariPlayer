@@ -92,7 +92,33 @@ public class Window {
         return false;
     }
 
+    // ---- 대화 상자의 창: 화면의 창과 따로인 자기 틀을 갖는다 ----
+
+    /** 대화 상자의 창일 때, 그 내용을 담는 틀 (처음 찾을 때 만든다). */
+    private ViewGroup dialogFrame;
+
+    private boolean ofDialog() {
+        return owner instanceof android.app.Dialog;
+    }
+
+    private ViewGroup dialogFrame() {
+        if (dialogFrame == null) {
+            android.app.Dialog dialog = (android.app.Dialog) owner;
+            dialogFrame = new android.widget.FrameLayout(dialog.getContext());
+            dialogFrame.setId(ID_ANDROID_CONTENT);
+            // 대화 상자에 이미 내용이 있으면 틀 안으로 옮긴다.
+            View already = dialog.windowContent(dialogFrame);
+            if (already != null) {
+                dialogFrame.addView(already);
+            }
+        }
+        return dialogFrame;
+    }
+
     public android.content.Context getContext() {
+        if (ofDialog()) {
+            return ((android.app.Dialog) owner).getContext();
+        }
         if (owner instanceof android.content.Context) {
             return (android.content.Context) owner;
         }
@@ -101,6 +127,9 @@ public class Window {
     }
 
     public View findViewById(int id) {
+        if (ofDialog()) {
+            return dialogFrame().findViewById(id);
+        }
         View decor = getDecorView();
         View found = decor == null ? null : decor.findViewById(id);
         // 화면을 담는 틀은 폰에서처럼 언제나 있다 (없으면 이때 만든다).
@@ -115,11 +144,19 @@ public class Window {
      * 부품(AppCompat)이 화면의 setContentView를 가로챈 뒤 자기 틀을 이리로 넣기 때문이다.
      */
     public void setContentView(View view) {
+        if (ofDialog()) {
+            ViewGroup frame = dialogFrame();
+            frame.removeAllViews();
+            if (view != null) {
+                frame.addView(view);
+            }
+            return;
+        }
         Host.setWindowContent(this, view);
     }
 
     public void setContentView(View view, ViewGroup.LayoutParams params) {
-        Host.setWindowContent(this, view);
+        setContentView(view);
     }
 
     public void setContentView(int layoutResID) {
@@ -148,14 +185,39 @@ public class Window {
     }
 
     /** 창의 맨 바깥 뷰. 메아리에서는 화면의 내용 뷰(없으면 빈 뷰)다. */
+    /** 창의 제목: 메아리의 앱 창 제목은 앱 이름 그대로 둔다 (받기만 한다). */
+    public void setTitle(CharSequence title) {
+    }
+
+    public void setTitleColor(int textColor) {
+    }
+
+    public WindowManager getWindowManager() {
+        return (WindowManager) dev.meari.android.Host.anyContext().getSystemService("window");
+    }
+
     public View getDecorView() {
+        if (ofDialog()) {
+            return dialogFrame();
+        }
         View decor = Host.decorView(this);
         // 아직 화면을 정하지 않았으면 화면을 담는 틀이 맨 바깥 뷰다.
         return decor != null ? decor : Host.contentFrame(this);
     }
 
     public View peekDecorView() {
+        if (ofDialog()) {
+            return dialogFrame;
+        }
         return Host.decorView(this);
+    }
+
+    public int getNavigationBarColor() {
+        return 0xFF000000;
+    }
+
+    public int getStatusBarColor() {
+        return 0xFF000000;
     }
 
     public void setNavigationBarColor(int color) {

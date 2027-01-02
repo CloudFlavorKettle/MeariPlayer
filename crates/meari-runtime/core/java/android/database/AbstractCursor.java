@@ -161,6 +161,13 @@ public abstract class AbstractCursor implements Cursor {
         return getColumnNames()[columnIndex];
     }
 
+    /** 자료가 바뀐 것을 지켜보기: 메아리의 커서는 바뀐 것을 알리지 않아 받기만 한다. */
+    public void registerContentObserver(ContentObserver observer) {
+    }
+
+    public void unregisterContentObserver(ContentObserver observer) {
+    }
+
     public void registerDataSetObserver(DataSetObserver observer) {
         observers.registerObserver(observer);
     }

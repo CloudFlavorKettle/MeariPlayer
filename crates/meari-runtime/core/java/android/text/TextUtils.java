@@ -11,6 +11,38 @@ public class TextUtils {
         START, MIDDLE, END, MARQUEE
     }
 
+    public interface EllipsizeCallback {
+        void ellipsized(int start, int end);
+    }
+
+    /**
+     * 글이 너비를 넘으면 줄임표를 넣어 줄인다. 글자 너비는 어림값이다 (Paint.measureText). 어디를
+     * 줄이라고 하든 끝을 줄인다.
+     */
+    public static CharSequence ellipsize(CharSequence text, android.text.TextPaint paint,
+            float avail, TruncateAt where) {
+        return ellipsize(text, paint, avail, where, false, null);
+    }
+
+    public static CharSequence ellipsize(CharSequence text, android.text.TextPaint paint,
+            float avail, TruncateAt where, boolean preserveLength, EllipsizeCallback callback) {
+        String all = text == null ? "" : text.toString();
+        if (paint.measureText(all) <= avail) {
+            if (callback != null) {
+                callback.ellipsized(0, 0);
+            }
+            return text;
+        }
+        int keep = all.length();
+        while (keep > 0 && paint.measureText(all.substring(0, keep) + "\u2026") > avail) {
+            keep--;
+        }
+        if (callback != null) {
+            callback.ellipsized(keep, all.length());
+        }
+        return all.substring(0, keep) + "\u2026";
+    }
+
     /** HTML에서 뜻이 있는 글자(<, >, &, 따옴표)를 글자 그대로 보이게 바꾼다. */
     public static String htmlEncode(String s) {
         StringBuilder out = new StringBuilder();
@@ -43,6 +75,11 @@ public class TextUtils {
     }
 
     /** null이거나 빈 글인가. */
+    /** 그 언어가 글을 쓰는 방향: 메아리는 언제나 왼쪽에서 오른쪽(0)이다. */
+    public static int getLayoutDirectionFromLocale(java.util.Locale locale) {
+        return 0;
+    }
+
     public static boolean isEmpty(CharSequence text) {
         return text == null || text.length() == 0;
     }

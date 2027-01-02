@@ -82,7 +82,8 @@ public class TypedArray {
         } else {
             outValue.type = android.util.TypedValue.TYPE_STRING;
             outValue.string = value.toString();
-            outValue.data = 0;
+            outValue.data = value.toString().hashCode();
+            outValue.assetCookie = 1;
         }
         return true;
     }
@@ -175,6 +176,15 @@ public class TypedArray {
 
     public int getLayoutDimension(int index, int defValue) {
         return getDimensionPixelSize(index, defValue);
+    }
+
+    /** 없으면 그 이름을 담은 오류다 (layout_width·height처럼 꼭 있어야 하는 값에 쓴다). */
+    public int getLayoutDimension(int index, String name) {
+        if (!hasValue(index)) {
+            throw new UnsupportedOperationException("Binary XML file"
+                    + ": You must supply a " + name + " attribute.");
+        }
+        return getDimensionPixelSize(index, 0);
     }
 
     public int getResourceId(int index, int defValue) {

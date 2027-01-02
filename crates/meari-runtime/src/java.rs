@@ -951,6 +951,9 @@ pub(crate) fn register(runtime: &mut Runtime) -> Result<()> {
 
     let system = runtime.define_class(
         NativeClass::new("Ljava/lang/System;", Some(OBJECT))
+            // 끝낼 때 마무리 메서드를 부르라는 말: 메아리는 finalize를 부르지 않는다.
+            .static_method("runFinalizersOnExit", "(Z)V", |_, _| Ok(None))
+            .static_method("runFinalization", "()V", |_, _| Ok(None))
             .static_method(
                 "arraycopy",
                 "(Ljava/lang/Object;ILjava/lang/Object;II)V",

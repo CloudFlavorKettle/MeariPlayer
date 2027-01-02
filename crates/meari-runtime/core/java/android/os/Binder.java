@@ -6,6 +6,9 @@ package android.os;
 
 /** 서비스가 자기에게 이어진 쪽에 건네는 것. 메아리에서는 같은 앱 안에서만 오간다. */
 public class Binder implements IBinder {
+    public static void flushPendingCommands() {
+    }
+
     public Binder() {
     }
 

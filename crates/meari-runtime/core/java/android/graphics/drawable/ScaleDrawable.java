@@ -8,13 +8,14 @@ import android.graphics.Canvas;
 import android.graphics.Rect;
 
 /** 단계(level, 0~10000)에 따라 다른 그릴 것의 크기를 줄여 그리는 것. 단계가 0이면 그리지 않는다. */
-public class ScaleDrawable extends Drawable {
+public class ScaleDrawable extends DrawableWrapper {
     private final Drawable inner;
     private final int gravity;
     private final float scaleWidth;
     private final float scaleHeight;
 
     public ScaleDrawable(Drawable drawable, int gravity, float scaleWidth, float scaleHeight) {
+        super(drawable);
         inner = drawable;
         this.gravity = gravity;
         this.scaleWidth = scaleWidth;

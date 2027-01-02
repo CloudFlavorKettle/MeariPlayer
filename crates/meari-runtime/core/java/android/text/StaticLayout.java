@@ -58,6 +58,10 @@ public class StaticLayout extends Layout {
             return this;
         }
 
+        public Builder setTextDirection(TextDirectionHeuristic textDir) {
+            return this;
+        }
+
         public Builder setIncludePad(boolean includePad) {
             return this;
         }

@@ -156,6 +156,12 @@ public abstract class ActionBar {
     public void setHomeButtonEnabled(boolean enabled) {
     }
 
+    public void setHomeActionContentDescription(int resId) {
+    }
+
+    public void setHomeActionContentDescription(CharSequence description) {
+    }
+
     public void setHomeAsUpIndicator(int resId) {
     }
 
@@ -180,6 +186,6 @@ public abstract class ActionBar {
     }
 
     public android.content.Context getThemedContext() {
-        return null;
+        return activity;
     }
 }

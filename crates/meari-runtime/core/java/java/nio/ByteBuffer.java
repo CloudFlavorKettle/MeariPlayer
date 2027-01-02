@@ -14,7 +14,7 @@ public class ByteBuffer extends Buffer implements Comparable<ByteBuffer> {
     private final int offset;
     private boolean big = true;
 
-    private ByteBuffer(byte[] data, int offset, int capacity) {
+    ByteBuffer(byte[] data, int offset, int capacity) {
         super(capacity);
         this.data = data;
         this.offset = offset;

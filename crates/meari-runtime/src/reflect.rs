@@ -163,13 +163,11 @@ fn wrap_thrown(runtime: &mut Runtime, error: crate::Error) -> Result<crate::Erro
 
 /// 타입 설명(`I`, `Ljava/lang/String;`, `V`)이 가리키는 `Class` 객체.
 fn type_mirror(runtime: &mut Runtime, kind: &str) -> Result<Value> {
-    let boxed = match kind {
-        "V" => Some("Ljava/lang/Void;"),
-        _ => BOXES
-            .iter()
-            .find(|(letter, ..)| *letter == kind)
-            .map(|&(_, boxed, _)| boxed),
-    };
+    // void는 곧바로 찾는다 (`Void.TYPE`이 이 길로 만들어진다).
+    let boxed = BOXES
+        .iter()
+        .find(|(letter, ..)| *letter == kind)
+        .map(|&(_, boxed, _)| boxed);
     match boxed {
         // 기본 타입은 싸는 클래스의 TYPE이 그 타입이다.
         Some(boxed) => {

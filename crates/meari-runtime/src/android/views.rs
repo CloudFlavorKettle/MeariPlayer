@@ -71,6 +71,11 @@ pub(crate) fn with_constructors(class: NativeClass, widget: fn() -> Widget) -> N
             "(Landroid/content/Context;Landroid/util/AttributeSet;I)V",
             init,
         )
+        .method(
+            "<init>",
+            "(Landroid/content/Context;Landroid/util/AttributeSet;II)V",
+            init,
+        )
 }
 
 /// `View`의 static 필드 가운데 모양 값을 읽고 쓰는 것들: (필드 이름, 모양 값의 이름).
@@ -221,6 +226,16 @@ const VIEW_GROUP_MORE: &str = "Landroid/view/ViewGroupMore;";
 
 /// 자식 뷰를 부모(자식을 담는 뷰)에 붙인다.
 pub(crate) fn add_child(runtime: &mut Runtime, parent: ObjRef, child: ObjRef) -> Result<()> {
+    add_child_with(runtime, parent, child, true)
+}
+
+/// `announce`가 거짓이면 부모에 알리지 않는다 (잠깐 떼었던 자식을 다시 붙일 때).
+fn add_child_with(
+    runtime: &mut Runtime,
+    parent: ObjRef,
+    child: ObjRef,
+    announce: bool,
+) -> Result<()> {
     if !matches!(view(runtime, parent)?.widget, Widget::Group { .. }) {
         return Err(ErrorKind::Unsupported(format!(
             "{}에 자식 뷰 넣기",
@@ -235,8 +250,10 @@ pub(crate) fn add_child(runtime: &mut Runtime, parent: ObjRef, child: ObjRef) ->
     }
     runtime.request_redraw();
     // 부모에 알린다 (`onViewAdded`와 맡겨 둔 `OnHierarchyChangeListener`).
-    let key = "childAdded(Landroid/view/ViewGroup;Landroid/view/View;)V";
-    runtime.call(VIEW_GROUP_MORE, key, &[parent.into(), child.into()])?;
+    if announce {
+        let key = "childAdded(Landroid/view/ViewGroup;Landroid/view/View;)V";
+        runtime.call(VIEW_GROUP_MORE, key, &[parent.into(), child.into()])?;
+    }
     Ok(())
 }
 
@@ -250,6 +267,17 @@ fn children_of(runtime: &Runtime, parent: ObjRef) -> Result<Vec<ObjRef>> {
 
 /// 자식 뷰를 부모에서 뗀다. 그 부모의 자식이 아니면 아무 일도 없다.
 fn remove_child(runtime: &mut Runtime, parent: ObjRef, child: ObjRef) -> Result<()> {
+    remove_child_with(runtime, parent, child, true)
+}
+
+/// `announce`가 거짓이면 잠깐 떼는 것이다: 부모에도 자식에게도 알리지 않는다 (폰에서도
+/// `detachViewFromParent`는 조용히 뗀다).
+fn remove_child_with(
+    runtime: &mut Runtime,
+    parent: ObjRef,
+    child: ObjRef,
+    announce: bool,
+) -> Result<()> {
     let mut removed = false;
     if let Widget::Group { children, .. } = &mut view_mut(runtime, parent)?.widget {
         let before = children.len();
@@ -259,9 +287,11 @@ fn remove_child(runtime: &mut Runtime, parent: ObjRef, child: ObjRef) -> Result<
     if removed {
         view_mut(runtime, child)?.parent = Parent::None;
         runtime.request_redraw();
-        super::announce_detached(runtime, child)?;
-        let key = "childRemoved(Landroid/view/ViewGroup;Landroid/view/View;)V";
-        runtime.call(VIEW_GROUP_MORE, key, &[parent.into(), child.into()])?;
+        if announce {
+            super::announce_detached(runtime, child)?;
+            let key = "childRemoved(Landroid/view/ViewGroup;Landroid/view/View;)V";
+            runtime.call(VIEW_GROUP_MORE, key, &[parent.into(), child.into()])?;
+        }
     }
     Ok(())
 }
@@ -464,6 +494,29 @@ fn adopt_params(runtime: &mut Runtime, parent: ObjRef, child: ObjRef) -> Result<
     if !runtime.is_subclass(class, base)
         || !(overridden(runtime, CHECK_PARAMS) || overridden(runtime, DEFAULT_PARAMS))
     {
+        // 메아리가 놓는 묶음: 자식이 다른 종류의 자리 값 객체를 달고 왔으면(부모 없이 있을 때
+        // 물어서 겹치기용으로 만들어진 것 등) 값만 남기고 객체는 버린다. 다음에 물을 때 이
+        // 묶음의 종류로 다시 만들어진다 (폰은 넣을 때 바꿔 단다).
+        let wanted = match &view(runtime, parent)?.widget {
+            Widget::Group {
+                kind: GroupKind::Linear { .. },
+                ..
+            } => Some("Landroid/widget/LinearLayout$LayoutParams;"),
+            Widget::Group {
+                kind: GroupKind::Relative,
+                ..
+            } => Some("Landroid/widget/RelativeLayout$LayoutParams;"),
+            _ => None,
+        };
+        if let (Some(wanted), Some(params)) = (wanted, view(runtime, child)?.layout_object) {
+            let wanted = runtime.find_class(wanted)?;
+            if !runtime.is_subclass(runtime.class_of(params), wanted) {
+                let layout = super::ui::layout_from_object(runtime, params);
+                let data = view_mut(runtime, child)?;
+                data.layout = Some(layout);
+                data.layout_object = None;
+            }
+        }
         return Ok(());
     }
     let data = view(runtime, child)?;
@@ -562,7 +615,17 @@ fn pan_to(runtime: &mut Runtime, object: ObjRef, to: (i32, i32)) -> Result<Optio
 
 /// 자식을 부모의 `index`번째 자리에 붙인다. 음수면 맨 뒤.
 fn add_child_at(runtime: &mut Runtime, parent: ObjRef, child: ObjRef, index: i32) -> Result<()> {
-    add_child(runtime, parent, child)?;
+    add_child_at_with(runtime, parent, child, index, true)
+}
+
+fn add_child_at_with(
+    runtime: &mut Runtime,
+    parent: ObjRef,
+    child: ObjRef,
+    index: i32,
+    announce: bool,
+) -> Result<()> {
+    add_child_with(runtime, parent, child, announce)?;
     if let Widget::Group { children, .. } = &mut view_mut(runtime, parent)?.widget {
         if let Ok(index) = usize::try_from(index) {
             if index < children.len() - 1 {
@@ -629,7 +692,8 @@ pub(crate) fn register(runtime: &mut Runtime) -> Result<()> {
     )?;
     let view_class = runtime.define_class(
         ignored(
-            with_constructors(NativeClass::new(VIEW, Some(OBJECT)), || Widget::Plain),
+            with_constructors(NativeClass::new(VIEW, Some(OBJECT)), || Widget::Plain)
+                .implements("Landroid/graphics/drawable/Drawable$Callback;"),
             "View",
             &[
                 ("setSystemUiVisibility", "(I)V"),
@@ -931,7 +995,17 @@ pub(crate) fn register(runtime: &mut Runtime) -> Result<()> {
         .method(
             "getLayoutParams",
             "()Landroid/view/ViewGroup$LayoutParams;",
-            |runtime, args| Ok(Some(layout_object(runtime, this(args))?.into())),
+            |runtime, args| {
+                // 폰에서처럼, 어디에도 넣지 않았고 자리 값을 정한 적도 없는 뷰에는 없다(null).
+                let data = view(runtime, this(args))?;
+                if data.layout_object.is_none()
+                    && data.layout.is_none()
+                    && !matches!(data.parent, Parent::View(_))
+                {
+                    return Ok(Some(Value::NULL));
+                }
+                Ok(Some(layout_object(runtime, this(args))?.into()))
+            },
         )
         .method(
             "setOnLongClickListener",
@@ -1804,7 +1878,7 @@ pub(crate) fn register(runtime: &mut Runtime) -> Result<()> {
                 .ok()
                 .and_then(|index| children.get(index))
             {
-                remove_child(runtime, this(args), child)?;
+                remove_child_with(runtime, this(args), child, false)?;
             }
             Ok(None)
         })
@@ -1813,19 +1887,25 @@ pub(crate) fn register(runtime: &mut Runtime) -> Result<()> {
             "(Landroid/view/View;)V",
             |runtime, args| {
                 if let Some(child) = reference(args, 1) {
-                    remove_child(runtime, this(args), child)?;
+                    remove_child_with(runtime, this(args), child, false)?;
                 }
                 Ok(None)
             },
         )
         .method("detachAllViewsFromParent", "()V", |runtime, args| {
             for child in children_of(runtime, this(args))? {
-                remove_child(runtime, this(args), child)?;
+                remove_child_with(runtime, this(args), child, false)?;
             }
             Ok(None)
         })
         .method("detachViewsFromParent", "(II)V", |runtime, args| {
-            remove_range(runtime, this(args), int(args, 1), int(args, 2))
+            let children = children_of(runtime, this(args))?;
+            let start = usize::try_from(int(args, 1)).unwrap_or(0);
+            let count = usize::try_from(int(args, 2)).unwrap_or(0);
+            for &child in children.iter().skip(start).take(count) {
+                remove_child_with(runtime, this(args), child, false)?;
+            }
+            Ok(None)
         })
         .method("removeViews", "(II)V", |runtime, args| {
             remove_range(runtime, this(args), int(args, 1), int(args, 2))
@@ -1841,7 +1921,7 @@ pub(crate) fn register(runtime: &mut Runtime) -> Result<()> {
                 if reference(args, 3).is_some() {
                     view_mut(runtime, child)?.layout_object = reference(args, 3);
                 }
-                add_child_at(runtime, this(args), child, int(args, 2))?;
+                add_child_at_with(runtime, this(args), child, int(args, 2), false)?;
                 Ok(None)
             },
         )

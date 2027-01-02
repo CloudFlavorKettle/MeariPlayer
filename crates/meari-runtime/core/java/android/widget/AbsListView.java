@@ -41,6 +41,18 @@ public abstract class AbsListView extends AdapterView<ListAdapter> {
         }
     }
 
+    /** 여러 개를 고르는 방식에서 고른 것이 바뀔 때 듣는 것. 메아리에는 그 방식이 없어 부르지 않는다. */
+    public interface MultiChoiceModeListener extends android.view.ActionMode.Callback {
+        void onItemCheckedStateChanged(android.view.ActionMode mode, int position, long id,
+                boolean checked);
+    }
+
+    public void setMultiChoiceModeListener(MultiChoiceModeListener listener) {
+        if (listener != null) {
+            dev.meari.android.Host.notice("AbsListView.setMultiChoiceModeListener");
+        }
+    }
+
     public interface OnScrollListener {
         int SCROLL_STATE_IDLE = 0;
         int SCROLL_STATE_TOUCH_SCROLL = 1;

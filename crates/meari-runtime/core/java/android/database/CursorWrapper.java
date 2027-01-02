@@ -144,6 +144,14 @@ public class CursorWrapper implements Cursor {
         return mCursor.requery();
     }
 
+    public void registerContentObserver(ContentObserver observer) {
+        mCursor.registerContentObserver(observer);
+    }
+
+    public void unregisterContentObserver(ContentObserver observer) {
+        mCursor.unregisterContentObserver(observer);
+    }
+
     public void registerDataSetObserver(DataSetObserver observer) {
         mCursor.registerDataSetObserver(observer);
     }

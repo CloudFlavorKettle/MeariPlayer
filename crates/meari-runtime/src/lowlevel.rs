@@ -195,6 +195,48 @@ pub(crate) fn register(runtime: &mut Runtime) {
         );
     }
 
+    // 읽고 나서 바꾸기·더하기 (요즘 라이브러리가 쓴다). 돌려주는 것은 바꾸기 전의 값이다.
+    for (name, letter) in [
+        ("getAndSetInt", "I"),
+        ("getAndSetLong", "J"),
+        ("getAndSetObject", "Ljava/lang/Object;"),
+    ] {
+        runtime.register_intrinsic(
+            UNSAFE,
+            name,
+            &format!("(Ljava/lang/Object;J{letter}){letter}"),
+            |runtime, args| {
+                let old = read(runtime, args)?;
+                write(runtime, args, args[3])?;
+                Ok(Some(old))
+            },
+        );
+    }
+    runtime.register_intrinsic(
+        UNSAFE,
+        "getAndAddInt",
+        "(Ljava/lang/Object;JI)I",
+        |runtime, args| {
+            let old = read(runtime, args)?;
+            if let (Value::Int(old), Value::Int(delta)) = (old, args[3]) {
+                write(runtime, args, Value::Int(old.wrapping_add(delta)))?;
+            }
+            Ok(Some(old))
+        },
+    );
+    runtime.register_intrinsic(
+        UNSAFE,
+        "getAndAddLong",
+        "(Ljava/lang/Object;JJ)J",
+        |runtime, args| {
+            let old = read(runtime, args)?;
+            if let (Value::Long(old), Value::Long(delta)) = (old, args[3]) {
+                write(runtime, args, Value::Long(old.wrapping_add(delta)))?;
+            }
+            Ok(Some(old))
+        },
+    );
+
     // 64비트 값도 잠금 없이 바꿀 수 있는가: 그렇다 (네이티브 메서드 도중에는 차례가 넘어가지 않는다).
     runtime.register_intrinsic(
         "Ljava/util/concurrent/atomic/AtomicLong;",

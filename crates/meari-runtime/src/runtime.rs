@@ -130,7 +130,8 @@ pub struct Runtime {
     /// 앱의 이름 (매니페스트의 label). 모르면 비어 있다.
     pub(crate) app_label: String,
     /// 매니페스트에 적힌 자료 창구들: (클래스 이름, 맡은 이름들).
-    pub(crate) providers: Vec<(String, String)>,
+    /// 매니페스트의 자료 창구들: [클래스 이름, 맡은 이름들, 열려 있는가, 잠깐 허락하는가].
+    pub(crate) providers: Vec<[String; 4]>,
     notices_taken: usize,
     /// 키보드 입력을 먼저 받는 뷰.
     pub(crate) focused_view: Option<ObjRef>,
@@ -180,6 +181,16 @@ fn default_properties() -> HashMap<String, String> {
         ("file.encoding", "UTF-8"),
         ("os.name", "Linux"),
         ("java.vendor", "Meari"),
+        // 안드로이드는 자바 버전을 0이라고 답한다 (없으면 버전을 읽는 라이브러리가 멈춘다).
+        ("java.version", "0"),
+        ("java.specification.version", "0.9"),
+        ("java.vm.name", "Meari"),
+        ("java.vm.version", "0"),
+        ("os.arch", "x86_64"),
+        ("os.version", "6.0"),
+        ("java.io.tmpdir", "/data/local/tmp"),
+        ("user.home", "/"),
+        ("user.name", "root"),
     ]
     .into_iter()
     .map(|(key, value)| (key.to_string(), value.to_string()))
@@ -1403,6 +1414,11 @@ impl Runtime {
                 message: Some(message),
                 ..
             } => self.string_value(*message),
+            // 설명 없이 다른 예외를 감싼 것(초기화 오류 등)은 감싼 예외를 설명으로 보여 준다.
+            Native::Throwable {
+                message: None,
+                cause: Some(cause),
+            } => Some(self.describe_cause(*cause, 0)),
             _ => None,
         };
         Error {
@@ -1413,6 +1429,27 @@ impl Runtime {
             },
             trace,
         }
+    }
+
+    /// 감싸인 예외를 "원인: 클래스: 설명" 꼴로 적는다 (그 속의 원인도 몇 겹까지).
+    fn describe_cause(&self, cause: ObjRef, depth: usize) -> String {
+        let name = binary_name(&self.class(self.class_of(cause)).descriptor);
+        let (message, inner) = match &self.object(cause).native {
+            Native::Throwable { message, cause } => (
+                message.and_then(|message| self.string_value(message)),
+                *cause,
+            ),
+            _ => (None, None),
+        };
+        let mut text = match message {
+            Some(message) => format!("원인: {name}: {message}"),
+            None => format!("원인: {name}"),
+        };
+        if let Some(inner) = inner.filter(|&inner| inner != cause && depth < 4) {
+            text.push_str(" ← ");
+            text.push_str(&self.describe_cause(inner, depth + 1));
+        }
+        text
     }
 
     // ---- 화면 ----

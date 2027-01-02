@@ -16,6 +16,7 @@ const USAGE: &str = "\
 사용법:
   meari manifest <apk>   패키지와 시작 Activity 출력
   meari resources <apk>  리소스(글자·색·파일 등) 목록 출력
+  meari resources <apk> <0x번호>  리소스 하나의 조건별 값 출력
   meari xml <apk> <파일> APK 안의 바이너리 XML(화면 등)을 글로 출력
   meari dex <apk>        클래스·메서드 목록 출력
   meari dex <apk> --code 명령어까지 출력
@@ -54,6 +55,7 @@ fn main() -> ExitCode {
     let result = match args.as_slice() {
         ["manifest", apk] => cmd_manifest(apk),
         ["resources", apk] => cmd_resources(apk),
+        ["resources", apk, id] => cmd_resource(apk, id),
         ["xml", apk, file] => cmd_xml(apk, file),
         ["icon", apk, out] => cmd_icon(apk, out),
         ["check", apk] => cmd_check(apk, false),
@@ -88,6 +90,36 @@ fn main() -> ExitCode {
             ExitCode::FAILURE
         }
     }
+}
+
+/// 리소스 하나를 자세히 보여 준다: 조건별 값마다 조건과 값, 묶음(스타일 등)이면 물려받는 것과
+/// 항목들. 번호는 16진수(`0x7f120001`)로 적는다.
+fn cmd_resource(path: &str, id: &str) -> Result<(), Box<dyn std::error::Error>> {
+    use meari_apk::ResValue;
+    let resources = Apk::open(path)?.resources()?;
+    let id = u32::from_str_radix(id.trim_start_matches("0x"), 16)
+        .map_err(|_| format!("리소스 번호를 읽을 수 없습니다: {id}"))?;
+    println!("{}", resources.describe(id));
+    for (config, value) in resources.variants(id) {
+        println!("조건: {config:?}");
+        match value {
+            ResValue::Bag { parent, items } => {
+                if *parent != 0 {
+                    println!("  물려받음: {}", resources.describe(*parent));
+                }
+                for (name, value) in items {
+                    let value = match value {
+                        ResValue::Reference(to) => format!("→ {}", resources.describe(*to)),
+                        other => format!("{other:?}"),
+                    };
+                    println!("  {} = {value}", resources.describe(*name));
+                }
+            }
+            ResValue::Reference(to) => println!("  → {}", resources.describe(*to)),
+            other => println!("  {other:?}"),
+        }
+    }
+    Ok(())
 }
 
 /// 리소스 표의 내용을 한 줄에 하나씩 보여 준다.

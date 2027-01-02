@@ -102,6 +102,19 @@ public final class Locale implements Cloneable, Serializable {
         return language;
     }
 
+    /** 언어 이름을 그 언어로: 메아리는 언어 이름을 모른다 (적힌 글자 그대로). */
+    public String getDisplayLanguage(Locale locale) {
+        return language;
+    }
+
+    public String getDisplayCountry(Locale locale) {
+        return country;
+    }
+
+    public String getDisplayName(Locale locale) {
+        return toString();
+    }
+
     public String getDisplayCountry() {
         return country;
     }
