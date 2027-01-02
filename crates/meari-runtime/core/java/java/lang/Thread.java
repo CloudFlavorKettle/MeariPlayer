@@ -31,7 +31,7 @@ public class Thread implements Runnable {
     private UncaughtExceptionHandler handler;
 
     public Thread() {
-        this(null, null);
+        this((Runnable) null, (String) null);
     }
 
     public Thread(Runnable target) {
@@ -39,7 +39,7 @@ public class Thread implements Runnable {
     }
 
     public Thread(String name) {
-        this(null, name);
+        this((Runnable) null, name);
     }
 
     public Thread(Runnable target, String name) {
@@ -53,8 +53,53 @@ public class Thread implements Runnable {
     ThreadLocal.Values localValues;
     ThreadLocal.Values inheritableValues;
 
-    ThreadGroup getThreadGroup() {
+    /** 스레드 묶음은 없다: 언제나 null. */
+    public final ThreadGroup getThreadGroup() {
         return null;
+    }
+
+    // 스레드 묶음과 스택 크기를 받는 생성자들: 둘 다 쓰지 않는다.
+
+    public Thread(ThreadGroup group, Runnable target) {
+        this(target, null);
+    }
+
+    public Thread(ThreadGroup group, String name) {
+        this((Runnable) null, name);
+    }
+
+    public Thread(ThreadGroup group, Runnable target, String name) {
+        this(target, name);
+    }
+
+    public Thread(ThreadGroup group, Runnable target, String name, long stackSize) {
+        this(target, name);
+    }
+
+    private ClassLoader contextClassLoader;
+
+    /** 클래스를 찾는 이는 앱 전체에 하나뿐이다. */
+    public ClassLoader getContextClassLoader() {
+        return contextClassLoader != null ? contextClassLoader : ClassLoader.getSystemClassLoader();
+    }
+
+    public void setContextClassLoader(ClassLoader loader) {
+        contextClassLoader = loader;
+    }
+
+    /**
+     * 스레드의 상태. 메아리는 시작 전·끝남·그 사이만 가린다: 도는 중에는 기다리고 있더라도
+     * RUNNABLE이라고 답한다.
+     */
+    public State getState() {
+        if (!hasBeenStarted) {
+            return State.NEW;
+        }
+        return isAlive() ? State.RUNNABLE : State.TERMINATED;
+    }
+
+    public final void join(long millis, int nanos) throws InterruptedException {
+        join(nanos > 0 ? millis + 1 : millis);
     }
 
     void resume() {
@@ -64,6 +109,52 @@ public class Thread implements Runnable {
     }
 
     void suspend() {
+    }
+
+    // 멈춰 두기 (LockSupport.park). 스레드마다 "깨워도 좋다"는 표가 하나 있다: unpark가 표를
+    // 주고, park는 표가 있으면 바로 돌아오고 없으면 표가 올 때까지 기다린다.
+    private final Object parkLock = new Object();
+    private boolean parkPermit;
+    /** LockSupport가 적어 두는 "무엇 때문에 멈췄는지". 필드 이름은 AOSP의 것과 같아야 한다. */
+    private volatile Object parkBlocker;
+
+    /** 이 스레드를 깨운다 (멈춰 있지 않으면 다음에 멈출 때 바로 돌아온다). */
+    public final void unpark() {
+        synchronized (parkLock) {
+            parkPermit = true;
+            parkLock.notifyAll();
+        }
+    }
+
+    /** 지금 스레드(이 객체)를 멈춰 둔다. nanos가 0이면 끝없이. */
+    public final void parkFor(long nanos) {
+        synchronized (parkLock) {
+            if (!parkPermit && !isInterrupted()) {
+                try {
+                    if (nanos == 0) {
+                        parkLock.wait();
+                    } else {
+                        parkLock.wait(Math.max(1, (nanos + 999999) / 1000000));
+                    }
+                } catch (InterruptedException e) {
+                    // 가로막힌 것은 표시만 남기고 돌아간다.
+                    interrupt();
+                }
+            }
+            parkPermit = false;
+        }
+    }
+
+    /** 그 시각(System.currentTimeMillis의 값)까지 멈춰 둔다. */
+    public final void parkUntil(long time) {
+        long delay = time - System.currentTimeMillis();
+        if (delay <= 0) {
+            synchronized (parkLock) {
+                parkPermit = false;
+            }
+        } else {
+            parkFor(delay * 1000000);
+        }
     }
 
     private native void nStart();

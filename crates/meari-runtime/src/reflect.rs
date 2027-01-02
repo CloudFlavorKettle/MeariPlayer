@@ -29,7 +29,7 @@ const BOXES: &[(&str, &str, &str)] = &[
     ("D", "Ljava/lang/Double;", "doubleValue"),
 ];
 
-fn mirror_class(runtime: &Runtime, mirror: ObjRef) -> Option<ClassId> {
+pub(crate) fn mirror_class(runtime: &Runtime, mirror: ObjRef) -> Option<ClassId> {
     match runtime.object(mirror).native {
         Native::Class(class) => Some(class),
         _ => None,
@@ -356,7 +356,10 @@ fn field_named(runtime: &mut Runtime, args: &[Value], inherited: bool) -> Result
 }
 
 /// `Field` 객체가 가리키는 곳: (선언한 클래스, `이름:타입`, 타입, static인가).
-fn field_target(runtime: &mut Runtime, field: ObjRef) -> Result<(ClassId, String, String, bool)> {
+pub(crate) fn field_target(
+    runtime: &mut Runtime,
+    field: ObjRef,
+) -> Result<(ClassId, String, String, bool)> {
     let text = |runtime: &Runtime, key: &str| -> Result<String> {
         Ok(match runtime.get_field(field, key)? {
             Value::Ref(Some(string)) => runtime.string_value(string).unwrap_or_default(),
@@ -467,6 +470,17 @@ fn register_field(runtime: &mut Runtime) {
             Ok(None)
         },
     );
+    // 접근 표시 (`Modifier`의 값들). 런타임이 Rust로 구현한 클래스의 필드는 public(과 static)이라고만 안다.
+    runtime.register_intrinsic(FIELD, "nModifiers", "()I", |runtime, args| {
+        let (class, key, _, is_static) = field_target(runtime, this(args))?;
+        let flags = match runtime.class(class).field_flags.get(&key) {
+            // 자바의 Modifier가 아는 것만 남긴다 (합성·enum 표시는 뺀다).
+            Some(&flags) => (flags & 0xdf) as i32,
+            None if is_static => 9,
+            None => 1,
+        };
+        Ok(Some(Value::Int(flags)))
+    });
     runtime.register_intrinsic(FIELD, "nType", "()Ljava/lang/Class;", |runtime, args| {
         let (_, _, kind, _) = field_target(runtime, this(args))?;
         // 기본 타입은 싸는 클래스의 TYPE이 그 타입이다.

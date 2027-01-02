@@ -71,6 +71,10 @@ pub struct Runtime {
     /// 마지막으로 catch 블록이 받은 예외와, 그때까지 지나온 위치들. 같은 예외를 다시
     /// 던지면(finally가 그렇게 한다) 처음 난 자리를 잃지 않도록 이어 붙인다.
     pub(crate) caught: Option<(ObjRef, Vec<String>)>,
+    /// 수집이 비운 약한 참조들 가운데 자바 쪽이 아직 가져가지 않은 것 (줄에 세울 것들).
+    pub(crate) cleared_references: Vec<ObjRef>,
+    /// 약한 참조가 하나라도 만들어졌는가 (없으면 수집 때 찾아보지 않는다).
+    pub(crate) has_weak_references: bool,
     /// 화면을 다시 그려야 하는 변화가 있었는가.
     redraw_requested: bool,
     /// 앱이 `System.out`·`System.err`에 쓴 글을 모아 두는 곳. `None`이면 이 프로그램의
@@ -244,6 +248,8 @@ impl Runtime {
             native_depth: 0,
             link_depth: 0,
             caught: None,
+            cleared_references: Vec::new(),
+            has_weak_references: false,
             redraw_requested: false,
             console: None,
             files: Default::default(),
@@ -290,6 +296,7 @@ impl Runtime {
         crate::files::register(&mut runtime)?;
         crate::threads::register(&mut runtime);
         crate::reflect::register(&mut runtime)?;
+        crate::lowlevel::register(&mut runtime);
         Ok(runtime)
     }
 
@@ -372,6 +379,7 @@ impl Runtime {
             fields: HashMap::new(),
             field_defaults,
             transient_fields: Vec::new(),
+            field_flags: HashMap::new(),
             static_fields: HashMap::new(),
             statics: Vec::new(),
             clinit,
@@ -447,6 +455,7 @@ impl Runtime {
                         fields: HashMap::new(),
                         field_defaults: Vec::new(),
                         transient_fields: Vec::new(),
+                        field_flags: HashMap::new(),
                         static_fields: HashMap::new(),
                         statics: Vec::new(),
                         clinit: None,
@@ -488,6 +497,16 @@ impl Runtime {
             .unwrap_or_default();
         let mut fields = HashMap::new();
         let mut transient_fields = Vec::new();
+        let mut field_flags = HashMap::new();
+        for field in definition
+            .instance_fields
+            .iter()
+            .chain(&definition.static_fields)
+        {
+            let id = &dex.fields()[field.field as usize];
+            let key = format!("{}:{}", text(id.name), type_of(id.type_));
+            field_flags.insert(key, field.access_flags);
+        }
         for field in &definition.instance_fields {
             let id = &dex.fields()[field.field as usize];
             let descriptor = type_of(id.type_);
@@ -612,6 +631,7 @@ impl Runtime {
             fields,
             field_defaults,
             transient_fields,
+            field_flags,
             static_fields,
             statics,
             clinit,

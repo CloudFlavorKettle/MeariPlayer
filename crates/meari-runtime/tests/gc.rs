@@ -186,6 +186,26 @@ fn finished_threads_make_room_for_new_ones() {
 
 /// `System.gc()`는 그 자리에서가 아니라 다음 조용한 때에 수집하게 한다.
 #[test]
+fn weak_references_are_cleared_when_nothing_else_holds_the_object() {
+    let storage = TempDir::new("weak");
+    let mut runtime = runtime(&storage);
+    runtime.call(CASES, "weakSetup()V", &[]).unwrap();
+    runtime.collect_garbage().expect("조용한 때다");
+    // 놓은 객체의 약한 참조는 비워져 줄에 서고, 쥐고 있는 객체의 것은 그대로다. 무른 참조는
+    // 비워지지 않는다. 약한 키의 표(WeakHashMap)에서는 놓은 키의 줄들이 사라진다.
+    let report = runtime.call(CASES, "weakReport()I", &[]).unwrap();
+    assert_eq!(report, Some(Value::Int(255)));
+    // 한 번 더 수집해도 쥐고 있는 것은 남는다.
+    runtime.collect_garbage().expect("조용한 때다");
+    let kept = runtime.call(CASES, "weakReport()I", &[]).unwrap();
+    let Some(Value::Int(bits)) = kept else {
+        panic!("{kept:?}")
+    };
+    // 줄은 이미 비웠으니 "둘이 줄에 섰다"(8)만 빠진다.
+    assert_eq!(bits, 255 - 8);
+}
+
+#[test]
 fn system_gc_asks_for_a_collection_soon() {
     // 수집을 기회마다 돌리는 검사 방식에서는 횟수를 셀 수 없다.
     if std::env::var_os("MEARI_GC_STRESS").is_some() {

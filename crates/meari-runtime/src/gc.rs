@@ -56,6 +56,10 @@ impl Runtime {
         }
 
         let marks = self.heap.mark(self.roots());
+        if self.has_weak_references {
+            let cleared = self.heap.clear_weak(&marks);
+            self.cleared_references.extend(cleared);
+        }
         self.threads.release_finished(&marks);
         Some(self.heap.sweep(&marks))
     }
@@ -75,6 +79,9 @@ impl Runtime {
             }
         }
         self.interned.values().for_each(|object| visit(*object));
+        self.cleared_references
+            .iter()
+            .for_each(|object| visit(*object));
         if let Some((object, _)) = self.caught {
             visit(object);
         }

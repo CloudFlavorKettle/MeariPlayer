@@ -11,6 +11,10 @@ byteStreams	14 14 [0, 30, 60, 90, 120, -106, -76, -46, -16, 14, 2, 3, 4, 5] 0 5 
 calendars	1706745598000 4 31 5 31|2024-2-29 3/1 0:0:1 6 4|1900 365 00|2023 7 32400000 0 123 falsetruetrue truefalse-1 86400000|Asia/Seoul 32400000 32400000 false 32400000 GMT-03:30 0
 characters	true true false false A q true 15 b a 8 65535 true 2
 collectionsHelpers	[2, 3, 1, 4] [4, 3, 1, 2] 4 1 0 [x] [ab, ab, ab] 1 UOE
+concurrentAtomics	4000 10005 truefalse7101 truetruefalse falsetrueyyz [0, 6, 9]3 [1099511627777, 2] true[p, q] true858993459211b8589934592 truet2
+concurrentCollections	907 900 299falsefalsetrue0null 899false0 abc[a, b, c, d]falsetrue truefalse1 01true[1, 2, 4]3 n[l, m] 210null truetruefalsefalse0[x, y] 122 2[0, 1] {apple=5, fig=3, kiwi=4, pear=4}apple{apple=5, fig=3}kiwipear [1, 3, 5, 9]51 giftfalse 3000,3,2000000000,48,9223372036854775807,120 true
+concurrentExecutors	91 boomtrue timeout truetrue cancelled aabbcc2 truetrue rejected 01234 42 20,40,60, true1 falserantrue 321
+concurrentLocks	55 2truefalsefalsefalse not owner true0true2 false 2falsetruetrue together 0
 dataStreams	45 12345678 -2 3.25 -1.5 -300 true 200 한 메아리 UTF EOF
 dateParsing	1709211909000 1709179500000 938995140000 994273736000 1710460800000 86400000 ParseException@0 27900000@8 1677801600000 없는날짜 yyyy-MM-dd
 dates	0 1700000000123 truetrue-1true -807048720|1970-01-01 00:00:00.000 +0000|2023-11-14 22:13:20.123 +0000|2023-11-15T07:13:20+0900|Wed, 15 Nov 2023 3:43 AM|Tuesday November 14 23 AD 318 46|1970.01.01 3:59 PM, 15 o'clock|1969-12-31 23:59:59|1900-01-01 Mon|2100-01-01 Fri
@@ -62,3 +66,4 @@ threadSynchronized	12000 false
 threadWaitNotify	1 4 9 16 25 36 needs lock
 timers	true fast slow cancelled 3
 treeMap	{apple=5, banana=6, kiwi=4, pear=4} apple 4 {apple=5, banana=6} banana [4, 3, 2, 1, 0] {pear=4, kiwi=4, banana=6, apple=5}
+weakReferences	truetruetruefalsefalse truetruefalsetruetrue nulltrue keptnull null 6v3v3nonetruev1false5 4true5

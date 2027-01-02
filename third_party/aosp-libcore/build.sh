@@ -72,7 +72,10 @@ if ! javac -nowarn -Xlint:none -encoding UTF-8 -source 8 -target 8 \
 fi
 find "$work/nested" -name '*$*.class' | sort >> "$work/classes.txt"
 
-java -cp "$R8_JAR" com.android.tools.r8.D8 --release --min-api 23 --no-desugaring \
+# --min-api 24: 가져온 인터페이스 가운데 돌려주는 타입을 좁힌 것(ConcurrentNavigableMap.keySet 등)은
+# javac이 인터페이스 안에 이어 주는 메서드를 만든다. D8은 그런 메서드를 이 수준부터 받는다
+# (메아리의 해석기는 인터페이스의 메서드 본문을 실행한다).
+java -cp "$R8_JAR" com.android.tools.r8.D8 --release --min-api 24 --no-desugaring \
     --output "$work/dex" @"$work/classes.txt"
 mkdir -p "$(dirname "$out")"
 cp "$work/dex/classes.dex" "$out"

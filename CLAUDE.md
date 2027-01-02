@@ -68,6 +68,7 @@ crates/
     gc.rs            쓰레기 수집: 언제 할지, 어디서부터 찾을지(뿌리)
     java.rs          런타임이 직접 구현하는 자바 클래스 (Object, Class, Throwable과 기본 예외,
                      Enum, System, ThreadLocal, java.lang.reflect.Array)
+    lowlevel.rs      자바 기본 부품의 맨 밑: 필드·배열 칸을 자리 번호로 읽고 쓰기(Unsafe), 약한 참조
     threads.rs       스레드(차례대로 조금씩 돌리기), 잠금(synchronized)·wait·notify, 시계,
                      메인 스레드의 할 일 줄(Handler가 맡긴 것)
     reflect.rs       이름으로 메서드 찾아 부르기 (Class.getMethod, Method.invoke), 필드 읽고 쓰기의 밑
@@ -359,7 +360,7 @@ ARM 번역, .so 로딩, OpenGL ES, 구글 플레이 서비스, 게임 호환, �
   끼우지 않은 네이티브 메서드는 이름을 담은 오류로 멈춘다.
 - AOSP 코드가 기계어 라이브러리(ICU, Unsafe)에 기대어 쓸 수 없는 클래스는 공개된 API
   설명에 맞춰 직접 쓴다: Rust로(서식 문자열, 실수 표기) 또는 자바로(`core/java/`의
-  `InputStreamReader`, `OutputStreamWriter`, `AtomicReference`, `Thread`). 안드로이드 6.0 뒤에 생긴
+  `InputStreamReader`, `OutputStreamWriter`, `Thread`). 안드로이드 6.0 뒤에 생긴
   기능(`Optional`, 스트림, `java.time` 등)도 원본이 GPL 계열이라 필요할 때 직접 쓴다.
 - 같은 이름의 클래스가 `core.dex`와 Rust 양쪽에 있으면 런타임을 만들 때 오류가 난다.
 - `System.out`·`System.err`은 이 프로그램의 표준 출력·표준 오류로 나간다. 테스트는
@@ -539,6 +540,71 @@ ARM 번역, .so 로딩, OpenGL ES, 구글 플레이 서비스, 게임 호환, �
     `View.measure`·`layout` 19, `Context.getApplicationInfo` 22.
   - 다음에 넓힌다면: `java.util.concurrent`와 약한 참조가 가장 많은 앱의 첫 걸림돌이다 (AndroidX를
     담아 온 앱은 거의 모두 여기서 멈춘다). 그다음이 리플렉션의 생성자, 색의 흐름, 움직임이다.
+
+### 동시에 돌리는 부품, 약한 참조 (완료)
+- 동시에 돌리는 부품 (`java.util.concurrent`): AOSP 6.0.1의 것 66개를 고치지 않고 가져왔다
+  (65개는 퍼블릭 도메인, 하나는 Apache. 가져온 파일은 242개가 됐다). 폰과 같은 코드다.
+  - 실행기: `Executor`·`ExecutorService`·`Executors`·`ThreadPoolExecutor`·
+    `ScheduledThreadPoolExecutor`, `Future`·`FutureTask`·`Callable`, `ExecutorCompletionService`.
+  - 잠금과 신호: `ReentrantLock`·`Condition`, `ReentrantReadWriteLock`, `Semaphore`,
+    `CountDownLatch`, `CyclicBarrier`, `LockSupport`.
+  - 값 하나씩: `AtomicInteger`·`AtomicLong`·`AtomicBoolean`·`AtomicReference`, 배열 셋,
+    필드 고치개 셋(`Atomic…FieldUpdater`), `AtomicStampedReference` 등.
+  - 모음: `ConcurrentHashMap`, `ConcurrentLinkedQueue`·`Deque`, `ConcurrentSkipListMap`·`Set`,
+    `CopyOnWriteArrayList`·`Set`, 기다리는 줄들(`LinkedBlockingQueue`, `ArrayBlockingQueue`,
+    `PriorityBlockingQueue`, `LinkedBlockingDeque`, `SynchronousQueue`, `DelayQueue`).
+  - `TimeUnit`, `ThreadLocalRandom`, 관련 예외들.
+  - 가져오지 않은 것: 일을 쪼개 나누는 부품(`ForkJoinPool`과 그 곁의 것들, `Phaser`,
+    `LinkedTransferQueue`, `Exchanger`). 안드로이드 6.0 뒤에 생긴 것(`CompletableFuture`,
+    `LongAdder`, `ConcurrentHashMap`의 `forEach`·`compute` 등)은 원본이 GPL 계열이라 없다.
+- 그 밑 (`lowlevel.rs`, 직접 썼다): 이 부품들은 잠금 없이 "지금 값이 이것이면 저것으로 바꾼다"는
+  연산(`sun.misc.Unsafe`의 compareAndSwap) 위에 지어져 있다. 메아리의 스레드는 한 번에 하나만
+  돌고 네이티브 메서드 도중에는 차례가 넘어가지 않으므로, 그 연산은 "읽고, 같으면 쓴다"로
+  충분하다. 자리 번호는 메아리만의 것이다 (객체는 필드의 번호, 배열은 칸의 번호). 메모리 주소를
+  다루는 메서드들은 없다. 스레드 멈춰 두기(`park`·`unpark`)는 `Thread`가 `wait`·`notify`로 한다.
+- 폰과 다른 점:
+  - 스레드가 많아도 한 번에 하나만 돈다 (`Runtime.availableProcessors()`는 1). 실행기에 일을
+    여럿 맡겨도 빨라지지 않는다. 결과와 순서의 규칙은 같다.
+  - 메인 스레드가 `Future.get()`·`latch.await()` 등으로 기다리면 그 자리에서 다른 스레드들을
+    돌린다. 깨워 줄 스레드가 없으면 멈춰 있지 않고 "서로를 기다리며…" 오류로 끝난다.
+  - 앱 창을 닫을 때 실행기의 스레드들을 기다리지 않는다.
+  - `Thread.getState()`는 시작 전·끝남·그 사이만 가린다 (기다리는 중에도 RUNNABLE).
+- 약한 참조 (`java.lang.ref`; 직접 썼다): `WeakReference`가 가리키는 객체는 자바 필드가 아니라
+  런타임이 따로 쥐고(`Native::Weak`), 쓰레기 수집은 그것을 따라가지 않는다. 표시가 끝난 뒤
+  다른 데서 닿지 않은 객체를 가리키던 참조를 비우고(`Heap::clear_weak`), 줄(`ReferenceQueue`)이
+  있으면 누가 줄을 들여다볼 때(`poll`·`remove`) 거기에 세운다.
+  - `SoftReference`(무른 참조)는 비워지지 않는다: 메아리에는 메모리 한도가 없다.
+  - `PhantomReference`는 `get()`이 언제나 null이고, 객체가 치워지면 줄에 선다.
+  - `WeakHashMap`은 AOSP 것이다: 키를 아무도 쥐지 않으면 다음 수집 뒤에 그 줄이 사라진다.
+  - `ReferenceQueue.remove()`로 기다리는 스레드는 50밀리초마다 깨어 다시 본다.
+  - 수집은 조용한 때에만 도므로, 참조가 비워지는 때는 폰보다 늦을 수 있다. `finalize()`는
+    여전히 부르지 않는다.
+- 함께 메운 것:
+  - `java.lang.Runtime`(직접 썼다): CPU 1개, 메모리 한도 없음(`maxMemory`는 가장 큰 수,
+    `totalMemory`는 지금 객체들의 크기, `freeMemory`는 0). 끝날 때 돌릴 스레드
+    (`addShutdownHook`)는 받아 두기만 하고 돌리지 않는다. 기계어 부품 읽기와 다른 프로그램
+    실행은 오류다.
+  - `java.lang.ClassLoader`(직접 썼다): 메아리에는 하나뿐이다. `loadClass`는 `Class.forName`과
+    같고, 앱이 만든 클래스 받아들이기(`defineClass`)와 클래스 곁의 파일(`getResource`)은 없다.
+    `Class.getClassLoader()`, `Thread.getContextClassLoader()`, `Class.forName(이름, 초기화, 로더)`.
+  - `Field.getModifiers()`가 진짜 표시(`private`, `volatile` 등)를 준다 (DEX에 적힌 것. 런타임이
+    Rust로 구현한 클래스의 필드는 여전히 public이라고만 안다). `java.lang.reflect.Modifier`(AOSP).
+  - `Thread`의 스레드 묶음을 받는 생성자들(묶음은 쓰지 않는다. `getThreadGroup()`은 null),
+    `join(밀리초, 나노초)`.
+  - `core.dex`를 만들 때 D8의 `--min-api`를 24로 올렸다 (가져온 인터페이스에 본문 있는 메서드가
+    생긴다).
+- 확인: 진짜 자바와 비교하는 검사 5개(`testapps/corelib`: 값 하나씩 바꾸기, 잠금과 신호,
+  실행기, 모음, 약한 참조. 검사는 69개가 됐다), 수집이 약한 참조를 비우고 줄에 세우는지와
+  `WeakHashMap`의 줄이 사라지는지(`tests/gc.rs`). 전체 테스트를 수집 방식 셋으로 돌렸다.
+- 이것으로 새로 되는 앱은 없다. 받아 둔 앱 가운데 요즘 방식(AndroidX)으로 만든 앱들이 여기서
+  멈추던 것이 그다음 걸림돌로 넘어갔다 (53개 가운데 없는 클래스가 줄어든 앱 33개. 예: 18→11,
+  36→21, 56→34, 98→75). 이제 그 앱들이 처음 멈추는 곳: `LayoutInflater.Factory2`(AndroidX 앱
+  9개가 여기서 멈춘다), 움직임(`Interpolator`, `ValueAnimator`, `Choreographer`),
+  `PopupMenu`(3), `TabActivity`(2), `android.os.Process`, `ContextThemeWrapper`,
+  `Settings.Secure`·`System`, `Class.getPackage`, `SecureRandom`.
+- 테스트 앱이 없어 확인하지 못한 것: 실제 앱이 쓰는 길에서 실행기와 약한 참조가 도는지
+  (AndroidX 앱들이 이 부품들을 지나 다음 걸림돌까지 간 것만 봤다), `DelayQueue`,
+  `ReentrantReadWriteLock`의 쓰는 쪽 기다림, 가로막기(`interrupt`)로 깨어나는 길.
 
 ### 글자 일부만 꾸미기, 그리기의 빈 곳 (완료)
 - 이때부터 부품마다 테스트 앱을 새로 만들지 않는다 (사용자의 결정: 부품을 먼저 만들고 앱은
@@ -1172,8 +1238,8 @@ ARM 번역, .so 로딩, OpenGL ES, 구글 플레이 서비스, 게임 호환, �
   같고, 닫은 화면의 뷰들은 지워진다.
 - Dodge: 30초쯤 하는 동안 객체 8천여 개가 쌓이던 것이 수집 뒤 천 개쯤으로 줄어든다.
   손으로 돌리는 시계에서 수집을 매번 돌린 실행과 한 번도 안 돌린 실행의 화면이 같다.
-- 아직 없는 것: `finalize()`(부르지 않는다), 약한 참조(`WeakReference` 등 `java.lang.ref`),
-  닫지 않고 버린 파일 스트림 닫아 주기(열린 채 남는다), `java.lang.Runtime`(`freeMemory` 등. `System.gc`는 있고, 다음 조용한 때에 수집한다),
+- 아직 없는 것: `finalize()`(부르지 않는다),
+  닫지 않고 버린 파일 스트림 닫아 주기(열린 채 남는다),
   메모리 한도(`OutOfMemoryError`는 스레드 수에만 난다), 그림(Bitmap)의 점들을 크기에
   넣어 세기, 세대별·점진적 수집(수집 한 번이 살아 있는 객체 전부를 훑는다).
 
@@ -1253,7 +1319,6 @@ ARM 번역, .so 로딩, OpenGL ES, 구글 플레이 서비스, 게임 호환, �
     `removeCallbacks`·`removeMessages`, `View.post`, `Activity.runOnUiThread`). 다른
     스레드에서 맡겨도 메인 스레드의 차례에 돈다.
   - 아직 없는 것: 다른 스레드의 `Looper`(`Looper.prepare`·`loop`, `HandlerThread`),
-    `java.util.concurrent`(잠금, 스레드 풀, `Atomic*` 대부분),
     데몬 스레드·우선순위의 실제 효과, `Thread.getStackTrace`, 여러 CPU 쓰기(스레드가
     많아도 한 번에 하나만 돈다).
 - 화면과 입력 (`android/screens.rs`):
@@ -1342,7 +1407,7 @@ ARM 번역, .so 로딩, OpenGL ES, 구글 플레이 서비스, 게임 호환, �
   적는다), 리플렉션의 대부분(`Class.getMethod`·`forName`, `Method.invoke`, 필드 읽고 쓰기만 있다),
   런타임이 속을 따로 쥔 객체(뷰, 그림 등)의 `clone()`.
 - 자바 기본 부품에서 아직 없는 것: `RandomAccessFile`, 파일 채널, `Locale`의 언어별 동작(이름만 담는다), `Charset` 객체,
-  `java.util.concurrent`, `java.text`의 나머지(`MessageFormat` 등), `java.nio`, `Character`의 유니코드
+  `java.text`의 나머지(`MessageFormat` 등), `java.nio`, `Character`의 유니코드
   분류 일부, 16진 실수 읽기, 서식의 `%g`·`%a`·날짜(`%t`). 글자 인코딩은 UTF-8, US-ASCII,
   ISO-8859-1(문자열 변환은 UTF-16도)만 안다. 없는 클래스·메서드를 부르면 자바 예외가
   아니라 이름을 담은 런타임 오류로 멈추고, 앱이 catch할 수 없다.

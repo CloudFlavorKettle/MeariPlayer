@@ -237,6 +237,29 @@ pub(crate) fn register(runtime: &mut Runtime) -> Result<()> {
             })
             // 꾸러미와 바깥 클래스의 이름을 뗀 이름. 배열은 뒤에 "[]"가 붙는다.
             // (이름 없는 클래스는 자바에서는 빈 글이지만 여기서는 번호가 남는다.)
+            // 클래스를 찾는 이는 앱 전체에 하나뿐이다.
+            .method(
+                "getClassLoader",
+                "()Ljava/lang/ClassLoader;",
+                |runtime, _| {
+                    runtime.call(
+                        "Ljava/lang/ClassLoader;",
+                        "getSystemClassLoader()Ljava/lang/ClassLoader;",
+                        &[],
+                    )
+                },
+            )
+            .static_method(
+                "forName",
+                "(Ljava/lang/String;ZLjava/lang/ClassLoader;)Ljava/lang/Class;",
+                |runtime, args| {
+                    runtime.call(
+                        "Ljava/lang/Class;",
+                        "forName(Ljava/lang/String;)Ljava/lang/Class;",
+                        &args[..1],
+                    )
+                },
+            )
             // 인자 없는 생성자로 새 객체를 만든다.
             .method("newInstance", "()Ljava/lang/Object;", |runtime, args| {
                 let class = class_of_mirror(runtime, this(args))?;
@@ -790,6 +813,12 @@ pub(crate) fn register(runtime: &mut Runtime) -> Result<()> {
             )
             // 지금은 수집할 수 없다 (이 부품을 부른 자바 코드가 돌고 있다). 다음 조용한
             // 때에 하도록 적어 둔다.
+            // 보안 관리자는 없다 (안드로이드에도 없다).
+            .static_method(
+                "getSecurityManager",
+                "()Ljava/lang/SecurityManager;",
+                |_, _| Ok(Some(Value::NULL)),
+            )
             .static_method("gc", "()V", |runtime, _| {
                 runtime.heap.request_collection();
                 Ok(None)

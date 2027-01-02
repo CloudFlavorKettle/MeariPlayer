@@ -1866,4 +1866,596 @@ public class Cases {
         System.err.println("오류 쪽");
         System.out.print("줄바꿈 없음");
     }
+
+    // ---- 동시에 돌리는 부품 (java.util.concurrent) ----
+
+    static class Updated {
+        volatile int count;
+        volatile String label = "a";
+        volatile long total;
+    }
+
+    public static String concurrentAtomics() throws InterruptedException {
+        StringBuilder out = new StringBuilder();
+        final java.util.concurrent.atomic.AtomicInteger counter =
+                new java.util.concurrent.atomic.AtomicInteger();
+        final java.util.concurrent.atomic.AtomicLong sum =
+                new java.util.concurrent.atomic.AtomicLong(5);
+        Thread[] threads = new Thread[4];
+        for (int i = 0; i < threads.length; i++) {
+            final int step = i + 1;
+            threads[i] = new Thread() {
+                @Override
+                public void run() {
+                    for (int n = 0; n < 1000; n++) {
+                        counter.incrementAndGet();
+                        sum.addAndGet(step);
+                        if (n % 100 == 0) Thread.yield();
+                    }
+                }
+            };
+        }
+        for (Thread thread : threads) thread.start();
+        for (Thread thread : threads) thread.join();
+        out.append(counter.get()).append(' ').append(sum.get()).append(' ');
+        out.append(counter.compareAndSet(4000, 7)).append(counter.compareAndSet(4000, 8))
+                .append(counter.getAndAdd(3)).append(counter.getAndSet(1)).append(counter)
+                .append(' ');
+        java.util.concurrent.atomic.AtomicBoolean flag =
+                new java.util.concurrent.atomic.AtomicBoolean();
+        out.append(flag.compareAndSet(false, true)).append(flag.getAndSet(false)).append(flag)
+                .append(' ');
+        java.util.concurrent.atomic.AtomicReference<String> ref =
+                new java.util.concurrent.atomic.AtomicReference<String>("x");
+        String other = new String("x");
+        out.append(ref.compareAndSet(other, "y")).append(ref.compareAndSet("x", "y"))
+                .append(ref.get()).append(ref.getAndSet("z")).append(ref).append(' ');
+        java.util.concurrent.atomic.AtomicIntegerArray array =
+                new java.util.concurrent.atomic.AtomicIntegerArray(3);
+        array.set(1, 5);
+        array.incrementAndGet(1);
+        array.compareAndSet(2, 0, 9);
+        out.append(array).append(array.length()).append(' ');
+        java.util.concurrent.atomic.AtomicLongArray longs =
+                new java.util.concurrent.atomic.AtomicLongArray(new long[] {1L << 40, 2});
+        longs.addAndGet(0, 1);
+        out.append(longs).append(' ');
+        java.util.concurrent.atomic.AtomicReferenceArray<String> refs =
+                new java.util.concurrent.atomic.AtomicReferenceArray<String>(2);
+        refs.set(0, "p");
+        out.append(refs.compareAndSet(1, null, "q")).append(refs).append(' ');
+        Updated target = new Updated();
+        java.util.concurrent.atomic.AtomicIntegerFieldUpdater<Updated> ints =
+                java.util.concurrent.atomic.AtomicIntegerFieldUpdater.newUpdater(
+                        Updated.class, "count");
+        java.util.concurrent.atomic.AtomicReferenceFieldUpdater<Updated, String> labels =
+                java.util.concurrent.atomic.AtomicReferenceFieldUpdater.newUpdater(
+                        Updated.class, String.class, "label");
+        java.util.concurrent.atomic.AtomicLongFieldUpdater<Updated> totals =
+                java.util.concurrent.atomic.AtomicLongFieldUpdater.newUpdater(
+                        Updated.class, "total");
+        ints.incrementAndGet(target);
+        ints.addAndGet(target, 10);
+        out.append(labels.compareAndSet(target, "a", "b")).append(totals.addAndGet(target, 1L << 33));
+        out.append(target.count).append(target.label).append(target.total).append(' ');
+        java.util.concurrent.atomic.AtomicStampedReference<String> stamped =
+                new java.util.concurrent.atomic.AtomicStampedReference<String>("s", 1);
+        out.append(stamped.compareAndSet("s", "t", 1, 2)).append(stamped.getReference())
+                .append(stamped.getStamp());
+        return out.toString();
+    }
+
+    public static String concurrentLocks() throws Exception {
+        final StringBuilder out = new StringBuilder();
+        final java.util.concurrent.locks.ReentrantLock lock =
+                new java.util.concurrent.locks.ReentrantLock();
+        final java.util.concurrent.locks.Condition notEmpty = lock.newCondition();
+        final java.util.ArrayList<Integer> box = new java.util.ArrayList<Integer>();
+        final int[] taken = new int[1];
+        Thread consumer = new Thread() {
+            @Override
+            public void run() {
+                for (int n = 0; n < 5; n++) {
+                    lock.lock();
+                    try {
+                        while (box.isEmpty()) {
+                            notEmpty.awaitUninterruptibly();
+                        }
+                        taken[0] += box.remove(0);
+                    } finally {
+                        lock.unlock();
+                    }
+                }
+            }
+        };
+        consumer.start();
+        for (int n = 1; n <= 5; n++) {
+            lock.lock();
+            try {
+                box.add(n * n);
+                notEmpty.signal();
+            } finally {
+                lock.unlock();
+            }
+            Thread.yield();
+        }
+        consumer.join();
+        out.append(taken[0]).append(' ');
+        lock.lock();
+        lock.lock();
+        out.append(lock.getHoldCount()).append(lock.isHeldByCurrentThread());
+        final boolean[] got = new boolean[2];
+        Thread other = new Thread() {
+            @Override
+            public void run() {
+                got[0] = lock.tryLock();
+                try {
+                    got[1] = lock.tryLock(20, java.util.concurrent.TimeUnit.MILLISECONDS);
+                } catch (InterruptedException e) {
+                    got[1] = true;
+                }
+            }
+        };
+        other.start();
+        other.join();
+        lock.unlock();
+        lock.unlock();
+        out.append(got[0]).append(got[1]).append(lock.isLocked()).append(' ');
+        try {
+            lock.unlock();
+        } catch (IllegalMonitorStateException e) {
+            out.append("not owner ");
+        }
+
+        final java.util.concurrent.CountDownLatch latch =
+                new java.util.concurrent.CountDownLatch(3);
+        final java.util.concurrent.Semaphore permits = new java.util.concurrent.Semaphore(2);
+        final java.util.concurrent.atomic.AtomicInteger most =
+                new java.util.concurrent.atomic.AtomicInteger();
+        final java.util.concurrent.atomic.AtomicInteger inside =
+                new java.util.concurrent.atomic.AtomicInteger();
+        for (int i = 0; i < 3; i++) {
+            new Thread() {
+                @Override
+                public void run() {
+                    permits.acquireUninterruptibly();
+                    int now = inside.incrementAndGet();
+                    if (now > most.get()) most.set(now);
+                    Thread.yield();
+                    inside.decrementAndGet();
+                    permits.release();
+                    latch.countDown();
+                }
+            }.start();
+        }
+        out.append(latch.await(5, java.util.concurrent.TimeUnit.SECONDS)).append(latch.getCount())
+                .append(most.get() <= 2).append(permits.availablePermits()).append(' ');
+        out.append(new java.util.concurrent.CountDownLatch(1)
+                .await(10, java.util.concurrent.TimeUnit.MILLISECONDS)).append(' ');
+
+        final java.util.concurrent.locks.ReentrantReadWriteLock rw =
+                new java.util.concurrent.locks.ReentrantReadWriteLock();
+        rw.readLock().lock();
+        rw.readLock().lock();
+        out.append(rw.getReadLockCount()).append(rw.writeLock().tryLock());
+        rw.readLock().unlock();
+        rw.readLock().unlock();
+        out.append(rw.writeLock().tryLock()).append(rw.isWriteLocked());
+        rw.writeLock().unlock();
+        out.append(' ');
+
+        final java.util.concurrent.CyclicBarrier barrier =
+                new java.util.concurrent.CyclicBarrier(2, new Runnable() {
+                    @Override
+                    public void run() {
+                        out.append("together ");
+                    }
+                });
+        Thread partner = new Thread() {
+            @Override
+            public void run() {
+                try {
+                    barrier.await();
+                } catch (Exception e) {
+                    out.append(e);
+                }
+            }
+        };
+        partner.start();
+        barrier.await();
+        partner.join();
+        out.append(barrier.getNumberWaiting());
+        return out.toString();
+    }
+
+    public static String concurrentExecutors() throws Exception {
+        StringBuilder out = new StringBuilder();
+        java.util.concurrent.ExecutorService pool =
+                java.util.concurrent.Executors.newFixedThreadPool(3);
+        java.util.ArrayList<java.util.concurrent.Future<Integer>> futures =
+                new java.util.ArrayList<java.util.concurrent.Future<Integer>>();
+        for (int i = 1; i <= 6; i++) {
+            final int n = i;
+            futures.add(pool.submit(new java.util.concurrent.Callable<Integer>() {
+                @Override
+                public Integer call() throws Exception {
+                    Thread.sleep(n % 3);
+                    return n * n;
+                }
+            }));
+        }
+        int total = 0;
+        for (java.util.concurrent.Future<Integer> future : futures) total += future.get();
+        out.append(total).append(' ');
+        java.util.concurrent.Future<String> failing =
+                pool.submit(new java.util.concurrent.Callable<String>() {
+                    @Override
+                    public String call() {
+                        throw new IllegalStateException("boom");
+                    }
+                });
+        try {
+            failing.get();
+        } catch (java.util.concurrent.ExecutionException e) {
+            out.append(e.getCause().getMessage()).append(failing.isDone()).append(' ');
+        }
+        java.util.concurrent.Future<?> slow = pool.submit(new Runnable() {
+            @Override
+            public void run() {
+                try {
+                    Thread.sleep(60000);
+                } catch (InterruptedException e) {
+                    // 취소되면 끝난다.
+                }
+            }
+        });
+        try {
+            slow.get(10, java.util.concurrent.TimeUnit.MILLISECONDS);
+        } catch (java.util.concurrent.TimeoutException e) {
+            out.append("timeout ");
+        }
+        out.append(slow.cancel(true)).append(slow.isCancelled());
+        try {
+            slow.get();
+        } catch (java.util.concurrent.CancellationException e) {
+            out.append(" cancelled ");
+        }
+        java.util.ArrayList<java.util.concurrent.Callable<String>> calls =
+                new java.util.ArrayList<java.util.concurrent.Callable<String>>();
+        for (final String word : new String[] {"a", "b", "c"}) {
+            calls.add(new java.util.concurrent.Callable<String>() {
+                @Override
+                public String call() {
+                    return word + word;
+                }
+            });
+        }
+        for (java.util.concurrent.Future<String> done : pool.invokeAll(calls)) {
+            out.append(done.get());
+        }
+        out.append(pool.invokeAny(calls).length()).append(' ');
+        pool.shutdown();
+        out.append(pool.awaitTermination(5, java.util.concurrent.TimeUnit.SECONDS))
+                .append(pool.isTerminated());
+        try {
+            pool.execute(new Runnable() {
+                @Override
+                public void run() {
+                }
+            });
+        } catch (java.util.concurrent.RejectedExecutionException e) {
+            out.append(" rejected ");
+        }
+
+        final StringBuffer order = new StringBuffer();
+        java.util.concurrent.ExecutorService single =
+                java.util.concurrent.Executors.newSingleThreadExecutor();
+        for (int i = 0; i < 5; i++) {
+            final int n = i;
+            single.execute(new Runnable() {
+                @Override
+                public void run() {
+                    order.append(n);
+                }
+            });
+        }
+        single.shutdown();
+        single.awaitTermination(5, java.util.concurrent.TimeUnit.SECONDS);
+        out.append(order).append(' ');
+
+        final StringBuffer timed = new StringBuffer();
+        java.util.concurrent.ScheduledExecutorService scheduler =
+                java.util.concurrent.Executors.newScheduledThreadPool(1);
+        int[] delays = {60, 20, 40};
+        for (final int delay : delays) {
+            scheduler.schedule(new Runnable() {
+                @Override
+                public void run() {
+                    timed.append(delay).append(',');
+                }
+            }, delay, java.util.concurrent.TimeUnit.MILLISECONDS);
+        }
+        java.util.concurrent.ScheduledFuture<Integer> answer =
+                scheduler.schedule(new java.util.concurrent.Callable<Integer>() {
+                    @Override
+                    public Integer call() {
+                        return 42;
+                    }
+                }, 80, java.util.concurrent.TimeUnit.MILLISECONDS);
+        out.append(answer.get()).append(' ').append(timed).append(' ');
+        final int[] ticks = new int[1];
+        final java.util.concurrent.CountDownLatch three = new java.util.concurrent.CountDownLatch(3);
+        java.util.concurrent.ScheduledFuture<?> ticking =
+                scheduler.scheduleAtFixedRate(new Runnable() {
+                    @Override
+                    public void run() {
+                        ticks[0]++;
+                        three.countDown();
+                    }
+                }, 0, 10, java.util.concurrent.TimeUnit.MILLISECONDS);
+        three.await();
+        ticking.cancel(false);
+        out.append(ticks[0] >= 3).append(scheduler.shutdownNow().size());
+
+        java.util.concurrent.FutureTask<String> task =
+                new java.util.concurrent.FutureTask<String>(new java.util.concurrent.Callable<String>() {
+                    @Override
+                    public String call() {
+                        return "ran";
+                    }
+                });
+        out.append(' ').append(task.isDone());
+        task.run();
+        out.append(task.get()).append(task.isDone());
+
+        java.util.concurrent.ExecutorService cached =
+                java.util.concurrent.Executors.newCachedThreadPool();
+        java.util.concurrent.CompletionService<Integer> completion =
+                new java.util.concurrent.ExecutorCompletionService<Integer>(cached);
+        for (int i = 1; i <= 3; i++) {
+            final int n = i;
+            completion.submit(new java.util.concurrent.Callable<Integer>() {
+                @Override
+                public Integer call() throws Exception {
+                    Thread.sleep(40 - n * 10);
+                    return n;
+                }
+            });
+        }
+        out.append(' ');
+        for (int i = 0; i < 3; i++) out.append(completion.take().get());
+        cached.shutdown();
+        return out.toString();
+    }
+
+    public static String concurrentCollections() throws Exception {
+        StringBuilder out = new StringBuilder();
+        final java.util.concurrent.ConcurrentHashMap<String, Integer> map =
+                new java.util.concurrent.ConcurrentHashMap<String, Integer>();
+        Thread[] threads = new Thread[3];
+        for (int i = 0; i < threads.length; i++) {
+            final int id = i;
+            threads[i] = new Thread() {
+                @Override
+                public void run() {
+                    for (int n = 0; n < 300; n++) {
+                        map.put("k" + (n * 3 + id), n);
+                        String shared = "s" + (n % 7);
+                        while (true) {
+                            Integer old = map.get(shared);
+                            if (old == null ? map.putIfAbsent(shared, 1) == null
+                                    : map.replace(shared, old, old + 1)) {
+                                break;
+                            }
+                        }
+                        if (n % 50 == 0) Thread.yield();
+                    }
+                }
+            };
+        }
+        for (Thread thread : threads) thread.start();
+        for (Thread thread : threads) thread.join();
+        int shared = 0;
+        for (int i = 0; i < 7; i++) shared += map.get("s" + i);
+        out.append(map.size()).append(' ').append(shared).append(' ')
+                .append(map.get("k899")).append(map.containsKey("k900"))
+                .append(map.remove("k0", 5)).append(map.remove("k0", 0))
+                .append(map.putIfAbsent("k1", 99)).append(map.replace("nope", 1)).append(' ');
+        int keys = 0;
+        for (java.util.Map.Entry<String, Integer> entry : map.entrySet()) {
+            if (entry.getKey().startsWith("k")) keys++;
+        }
+        out.append(keys).append(map.isEmpty());
+        map.clear();
+        out.append(map.size()).append(' ');
+
+        java.util.concurrent.CopyOnWriteArrayList<String> list =
+                new java.util.concurrent.CopyOnWriteArrayList<String>(
+                        java.util.Arrays.asList("a", "b", "c"));
+        for (String item : list) {
+            if (item.equals("b")) list.add("d");
+            out.append(item);
+        }
+        out.append(list).append(list.addIfAbsent("a")).append(list.addIfAbsent("e")).append(' ');
+        java.util.concurrent.CopyOnWriteArraySet<Integer> set =
+                new java.util.concurrent.CopyOnWriteArraySet<Integer>();
+        out.append(set.add(1)).append(set.add(1)).append(set.size()).append(' ');
+
+        java.util.concurrent.ConcurrentLinkedQueue<Integer> linked =
+                new java.util.concurrent.ConcurrentLinkedQueue<Integer>();
+        for (int i = 0; i < 5; i++) linked.offer(i);
+        out.append(linked.poll()).append(linked.peek()).append(linked.remove(3)).append(linked)
+                .append(linked.size()).append(' ');
+        java.util.concurrent.ConcurrentLinkedDeque<String> deque =
+                new java.util.concurrent.ConcurrentLinkedDeque<String>();
+        deque.addFirst("m");
+        deque.addLast("n");
+        deque.addFirst("l");
+        out.append(deque.pollLast()).append(deque).append(' ');
+
+        final java.util.concurrent.LinkedBlockingQueue<Integer> queue =
+                new java.util.concurrent.LinkedBlockingQueue<Integer>(2);
+        final int[] received = new int[1];
+        Thread taker = new Thread() {
+            @Override
+            public void run() {
+                try {
+                    while (true) {
+                        int value = queue.take();
+                        if (value < 0) return;
+                        received[0] += value;
+                    }
+                } catch (InterruptedException e) {
+                    received[0] = -1;
+                }
+            }
+        };
+        taker.start();
+        for (int i = 1; i <= 20; i++) queue.put(i);
+        queue.put(-1);
+        taker.join();
+        out.append(received[0]).append(queue.poll(5, java.util.concurrent.TimeUnit.MILLISECONDS))
+                .append(' ');
+        java.util.concurrent.ArrayBlockingQueue<String> bounded =
+                new java.util.concurrent.ArrayBlockingQueue<String>(2);
+        out.append(bounded.offer("x")).append(bounded.offer("y")).append(bounded.offer("z"))
+                .append(bounded.offer("z", 5, java.util.concurrent.TimeUnit.MILLISECONDS))
+                .append(bounded.remainingCapacity()).append(bounded).append(' ');
+        java.util.concurrent.PriorityBlockingQueue<Integer> priority =
+                new java.util.concurrent.PriorityBlockingQueue<Integer>();
+        for (int value : new int[] {5, 1, 4, 2}) priority.add(value);
+        out.append(priority.take()).append(priority.take()).append(priority.size()).append(' ');
+        java.util.concurrent.LinkedBlockingDeque<Integer> both =
+                new java.util.concurrent.LinkedBlockingDeque<Integer>();
+        both.putFirst(1);
+        both.putLast(2);
+        both.putFirst(0);
+        out.append(both.takeLast()).append(both).append(' ');
+        java.util.concurrent.ConcurrentSkipListMap<String, Integer> sorted =
+                new java.util.concurrent.ConcurrentSkipListMap<String, Integer>();
+        for (String word : new String[] {"pear", "apple", "kiwi", "fig"}) {
+            sorted.put(word, word.length());
+        }
+        out.append(sorted).append(sorted.firstKey()).append(sorted.headMap("g"))
+                .append(sorted.ceilingKey("g")).append(sorted.descendingMap().firstKey())
+                .append(' ');
+        java.util.concurrent.ConcurrentSkipListSet<Integer> numbers =
+                new java.util.concurrent.ConcurrentSkipListSet<Integer>(
+                        java.util.Arrays.asList(5, 3, 9, 1));
+        out.append(numbers).append(numbers.higher(3)).append(numbers.pollFirst()).append(' ');
+        final java.util.concurrent.SynchronousQueue<String> handoff =
+                new java.util.concurrent.SynchronousQueue<String>();
+        Thread giver = new Thread() {
+            @Override
+            public void run() {
+                try {
+                    handoff.put("gift");
+                } catch (InterruptedException e) {
+                    // 끝.
+                }
+            }
+        };
+        giver.start();
+        out.append(handoff.take()).append(handoff.offer("nobody")).append(' ');
+        giver.join();
+
+        java.util.concurrent.TimeUnit seconds = java.util.concurrent.TimeUnit.SECONDS;
+        out.append(seconds.toMillis(3)).append(',')
+                .append(java.util.concurrent.TimeUnit.MILLISECONDS.toSeconds(3999)).append(',')
+                .append(java.util.concurrent.TimeUnit.NANOSECONDS.convert(2, seconds)).append(',')
+                .append(java.util.concurrent.TimeUnit.DAYS.toHours(2)).append(',')
+                .append(java.util.concurrent.TimeUnit.MICROSECONDS.toNanos(Long.MAX_VALUE))
+                .append(',').append(java.util.concurrent.TimeUnit.valueOf("MINUTES").toSeconds(2));
+        java.util.concurrent.ThreadLocalRandom random =
+                java.util.concurrent.ThreadLocalRandom.current();
+        int picked = random.nextInt(10, 20);
+        out.append(' ').append(picked >= 10 && picked < 20);
+        return out.toString();
+    }
+
+    // ---- 약한 참조 (java.lang.ref). 수집이 언제 도는지에 기대지 않는 것만 본다 ----
+
+    public static String weakReferences() throws Exception {
+        StringBuilder out = new StringBuilder();
+        Object held = new Object();
+        String text = new String("kept");
+        java.lang.ref.ReferenceQueue<Object> queue = new java.lang.ref.ReferenceQueue<Object>();
+        java.lang.ref.WeakReference<Object> weak = new java.lang.ref.WeakReference<Object>(held);
+        java.lang.ref.WeakReference<Object> queued =
+                new java.lang.ref.WeakReference<Object>(text, queue);
+        out.append(weak.get() == held).append(queued.get() == text).append(queue.poll() == null)
+                .append(weak.isEnqueued()).append(weak.enqueue()).append(' ');
+        out.append(queued.enqueue()).append(queued.isEnqueued()).append(queued.enqueue())
+                .append(queue.poll() == queued).append(queue.poll() == null)
+                .append(' ');
+        weak.clear();
+        out.append(weak.get()).append(queue.remove(5) == null).append(' ');
+        java.lang.ref.SoftReference<String> soft = new java.lang.ref.SoftReference<String>(text);
+        java.lang.ref.PhantomReference<String> phantom =
+                new java.lang.ref.PhantomReference<String>(text, new java.lang.ref.ReferenceQueue<String>());
+        out.append(soft.get()).append(phantom.get()).append(' ');
+        soft.clear();
+        out.append(soft.get()).append(' ');
+
+        java.util.WeakHashMap<Object, String> map = new java.util.WeakHashMap<Object, String>();
+        Object[] keys = new Object[5];
+        for (int i = 0; i < keys.length; i++) {
+            keys[i] = new Integer(1000 + i);
+            map.put(keys[i], "v" + i);
+        }
+        map.put(null, "none");
+        out.append(map.size()).append(map.get(keys[3])).append(map.get(new Integer(1003)))
+                .append(map.get(null)).append(map.containsKey(keys[0])).append(map.remove(keys[1]))
+                .append(map.containsValue("v1")).append(map.size()).append(' ');
+        int seen = 0;
+        for (java.util.Map.Entry<Object, String> entry : map.entrySet()) {
+            if (entry.getValue().startsWith("v")) seen++;
+        }
+        out.append(seen);
+        map.clear();
+        out.append(map.isEmpty()).append(keys.length);
+        return out.toString();
+    }
+
+    // 아래 둘은 수집이 도는 때에 기대므로 진짜 자바와 비교하지 않는다 (글을 돌려주지 않아서
+    // 검사 목록에 들지 않는다). 메아리의 테스트가 사이에 수집을 돌리고 부른다.
+    static java.lang.ref.WeakReference<Object> weakDropped;
+    static java.lang.ref.WeakReference<Object> weakKept;
+    static java.lang.ref.SoftReference<Object> softDropped;
+    static java.lang.ref.PhantomReference<Object> phantomDropped;
+    static java.lang.ref.ReferenceQueue<Object> weakQueue;
+    static java.util.WeakHashMap<Object, String> weakMap;
+    static Object weakHeld;
+
+    public static void weakSetup() {
+        weakQueue = new java.lang.ref.ReferenceQueue<Object>();
+        weakHeld = new int[] {1, 2, 3};
+        weakDropped = new java.lang.ref.WeakReference<Object>(new int[100], weakQueue);
+        weakKept = new java.lang.ref.WeakReference<Object>(weakHeld, weakQueue);
+        softDropped = new java.lang.ref.SoftReference<Object>(new int[100]);
+        phantomDropped = new java.lang.ref.PhantomReference<Object>(new int[100], weakQueue);
+        weakMap = new java.util.WeakHashMap<Object, String>();
+        weakMap.put(weakHeld, "held");
+        for (int i = 0; i < 10; i++) {
+            weakMap.put(new Integer(5000 + i), "gone" + i);
+        }
+    }
+
+    /** 맞는 것마다 비트 하나. 모두 맞으면 255. */
+    public static int weakReport() {
+        int bits = 0;
+        if (weakDropped.get() == null) bits |= 1;
+        if (weakKept.get() == weakHeld) bits |= 2;
+        if (softDropped.get() != null) bits |= 4;
+        java.lang.ref.Reference<?> first = weakQueue.poll();
+        java.lang.ref.Reference<?> second = weakQueue.poll();
+        boolean both = (first == weakDropped && second == phantomDropped)
+                || (first == phantomDropped && second == weakDropped);
+        if (both) bits |= 8;
+        if (weakQueue.poll() == null) bits |= 16;
+        if (weakMap.size() == 1) bits |= 32;
+        if ("held".equals(weakMap.get(weakHeld))) bits |= 64;
+        if (!weakDropped.isEnqueued() && !weakKept.isEnqueued()) bits |= 128;
+        return bits;
+    }
 }

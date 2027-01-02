@@ -51,6 +51,9 @@ pub enum Native {
     Path(Box<crate::android::graphics::PathData>),
     /// `android.app.Activity`의 상태.
     Activity(ActivityData),
+    /// `java.lang.ref.Reference`가 가리키는 객체. 수집은 이것을 따라가지 않고, 다른 데서 닿지
+    /// 않는 객체이면 비운다 (약한 참조).
+    Weak(Option<ObjRef>),
 }
 
 /// 배열의 내용. 원소 타입별로 따로 둔다.
@@ -116,6 +119,7 @@ impl Object {
             Native::StringBuilder(units) => units.capacity() * 2,
             Native::Array(data) => data.byte_size(),
             Native::ThreadLocal(values) => values.len() * 16,
+            Native::Weak(_) => 8,
             Native::View(_) => 256,
             Native::Canvas(_) | Native::Path(_) => 128,
             // 그림은 여러 객체가 함께 쥘 수 있어 여기서 세지 않는다.
@@ -153,7 +157,9 @@ impl Native {
             | Native::Attributes(_)
             | Native::Pixmap(_)
             | Native::Canvas(_)
-            | Native::Path(_) => {}
+            | Native::Path(_)
+            // 약한 참조는 가리키는 객체를 살려 두지 않는다.
+            | Native::Weak(_) => {}
             Native::Array(data) => {
                 if let ArrayData::Ref(elements) = data {
                     elements.iter().for_each(maybe);
@@ -427,6 +433,27 @@ impl Heap {
             });
         }
         marks
+    }
+
+    /// 살아남을 약한 참조 가운데 가리키는 객체가 표시되지 않은 것을 비운다. 비운 참조 객체들을
+    /// 돌려준다. 표시한 뒤, 쓸어 내기 전에 부른다.
+    pub(crate) fn clear_weak(&mut self, marks: &Marks) -> Vec<ObjRef> {
+        let mut cleared = Vec::new();
+        for (index, slot) in self.slots.iter_mut().enumerate() {
+            let Slot::Live(object) = slot else { continue };
+            if !marks.0[index] {
+                continue;
+            }
+            if let Native::Weak(referent) = &mut object.native {
+                if referent.is_some_and(|referent| !marks.is_set(referent)) {
+                    *referent = None;
+                    if let Some(number) = std::num::NonZeroU32::new(index as u32 + 1) {
+                        cleared.push(ObjRef(number));
+                    }
+                }
+            }
+        }
+        cleared
     }
 
     /// 표시되지 않은 객체를 쓸어 낸다. 쓸어 낸 수를 돌려준다.

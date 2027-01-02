@@ -6,8 +6,8 @@ package java.lang.reflect;
 
 /**
  * 클래스의 필드 하나를 가리키는 것 (Class.getDeclaredFields 등이 준다). 값을 읽고 쓴다.
- * 메아리의 것은 접근 제한(private 등)을 가리지 않고, 필드에 붙은 주석과 제네릭 타입은
- * 알려 주지 못한다. getModifiers는 static인지만 맞다 (나머지는 언제나 public이라고 답한다).
+ * 메아리의 것은 접근 제한(private 등)을 가리지 않고 (읽고 쓰기는 언제나 된다), 필드에 붙은
+ * 주석과 제네릭 타입은 알려 주지 못한다.
  */
 public final class Field {
     private final Class<?> declaringClass;
@@ -41,8 +41,10 @@ public final class Field {
         return nType();
     }
 
+    private native int nModifiers();
+
     public int getModifiers() {
-        return isStatic ? 9 : 1;
+        return nModifiers();
     }
 
     public boolean isAccessible() {
