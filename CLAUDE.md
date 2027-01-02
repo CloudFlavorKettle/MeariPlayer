@@ -444,6 +444,29 @@ ARM 번역, .so 로딩, OpenGL ES, 구글 플레이 서비스, 게임 호환, �
   Noir Gym 0/10 (켜지지만 여전히 내용이 나오지 않는다), Geological Time Scale 8/62, Box
   Breathing 12/75 (알림·서비스, `PowerManager`, `ByteBuffer`), Cat Hunt 23/125, Minos 24/97.
 
+- 2027-01-02에 F-Droid의 작은 앱 25개를 더 조사했다 (260KB 이하, 기계어 부품 없는 것, 화면이
+  있는 종류: 게임·시계·메모·계산 등. 저장소에 넣지 않는다). 앱이 쓰는 바깥 클래스 가운데 없는
+  것이 0개인 앱 2, 1개 3, 4~7개 3, 14~66개 13, 88개 이상 4 (뒤의 것들은 AndroidX 없이도 요즘
+  API를 넓게 쓴다).
+  - 여럿이 함께 찾는 것 (25개 가운데 앱 수): 권한 묻기 `Activity.requestPermissions`(13),
+    `PendingIntent`(13), `BroadcastReceiver`(11), 알림 `Notification`·`NotificationManager`·
+    `NotificationChannel`(9), `Icon`(9), `Context.getSystemService(Class)`(9), `AlarmManager`(8),
+    `Service`(8), `ContentProvider`(8), `Parcelable`(8)·`Parcel`(7), 글자 꾸미기
+    `SpannableString`(7), 주석(`java.lang.annotation`, 7), `SecurityException`(7),
+    `ContentResolver.query`(6), `java.lang.reflect.Field`(6), `java.util.concurrent`의
+    `Executor`(6), `Environment`·`UUID`·`BitSet`·`Base64`·`java.net.URL`(5씩).
+  - 값이 싼 것: 권한 묻기("허락됨"이라고 답하기), `getSystemService(Class)`, `SecurityException`,
+    주석, `UUID`·`BitSet`·`Base64`, `Environment`, `CountDownTimer`, `NumberPicker`.
+    큰 일: 알림·알람·서비스·방송 받기(한 묶음이다), `Parcelable`, 글자 꾸미기,
+    `java.util.concurrent`.
+  - 거의 다 된 앱을 돌려 본 것: Hayago(`com.biotstoiq.hayago`, 바둑 시계)는 화면이 뜬다
+    (`NumberPicker`가 없어 설정은 안 될 것이다. 단추의 기호 셋이 네모로 나온다). VitoshaPokerOdds
+    (`eu.veldsoft.vitosha.poker.odds`)는 첫 화면의 그림이 뜬다 (그 뒤는 보지 않았다).
+    Block'Buster(`org.asafonov.blockbuster`)는 없는 클래스가 0개인데 화면이 틀리다: 숨겨져
+    있어야 할 것("Game over" 등)까지 한꺼번에 보이고 "Start"를 눌러도 바뀌지 않는다 (까닭은
+    아직 모른다). FS Assist는 `requestPermissions`에서, Balance the Ball은 리소스 번호
+    `0x7f010001`을 찾지 못해 멈춘다.
+
 ### 창 가장자리, 그리기 직전 알림, 글꼴 치수, 진동 (완료)
 - 목표였던 두 앱이 된다 (둘 다 F-Droid의 오픈소스 앱. 저장소에 넣지 않는다). 폰 모양 창
   (360×640)의 Wine에서 눌러 확인했다:
