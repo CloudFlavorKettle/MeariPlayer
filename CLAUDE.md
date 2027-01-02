@@ -49,6 +49,8 @@ Wine처럼 앱의 요청을 가로채 윈도우 기능으로 대답한다.
 - 앱의 파일은 `%LOCALAPPDATA%\Meari\<패키지 이름>\`에 둔다 (윈도우 밖에서는
   `$XDG_DATA_HOME/meari` 또는 `~/.local/share/meari`. 환경 변수 `MEARI_DATA_DIR`로 바꿀 수
   있다). 앱은 이 폴더를 폰에서처럼 `/data/data/<패키지 이름>/`으로 본다.
+- 공유 저장소(폰의 "내 파일")는 앱마다 따로 둔다: 그 폴더 안의 `sdcard`. 앱은 이 컴퓨터의
+  다른 파일과 다른 앱의 파일을 보지 못한다.
 - 자바 기본 부품은 안드로이드 6.0(API 23)의 AOSP 소스에서 가져온다. 이 버전의 부품은
   Apache-2.0 계열이라 메아리 전체가 한 라이선스로 유지된다. 요즘 버전의 부품은
   OpenJDK에서 온 GPL v2 + Classpath 예외라서 쓰지 않는다. 가져오는 파일은 하나씩
@@ -482,7 +484,8 @@ ARM 번역, .so 로딩, OpenGL ES, 구글 플레이 서비스, 게임 호환, �
   - FS Assistant(`ru.henridellal.fsassist`): 목록이 뜬다. 항목을 눌러도 바뀌는 것이 없었다
     (공유 저장소의 파일을 읽으려는 앱으로 보인다. 확인하지 않았다).
   - Numeric riddle generator(`com.trianguloy.numericriddlegenerator`): 숫자 바퀴 넷과 안내
-    대화 상자가 뜬다. 공유 저장소의 폴더를 쓰는 앱이라 그 뒤는 되지 않는다.
+    대화 상자가 뜬다. 공유 저장소에 자기 폴더를 만들고 거기에 사용자가 넣은 파일을 읽는 앱이다
+    (파일을 넣어 보지는 않았다).
   - Balance the Ball(`com.jeffliu.balancetheball`): 게임판이 뜨지만 기울여서 하는 게임이라
     (센서 없음) 할 수 없다.
 - 권한 묻기 (`Activity.requestPermissions`): 사용자에게 묻지 않고, 폰에서처럼 메인 스레드의
@@ -490,9 +493,13 @@ ARM 번역, .so 로딩, OpenGL ES, 구글 플레이 서비스, 게임 호환, �
   폴더 안에 가둬 두고 권한이 지키는 것들(연락처, 위치, 카메라 등)이 아예 없어서다 (`checkSelfPermission`도
   전부터 허락됨이라고 답했다). 그래서 허락받은 앱이 그 기능을 쓰면 그 자리에서 "없는 기능"으로
   멈추거나 빈 결과를 받는다. `shouldShowRequestPermissionRationale`은 false.
-- 공유 저장소 (`android.os.Environment`): 여전히 잇지 않았다. 상태를 물으면 "없음"(`removed`)
-  이라고 답하고, 경로는 폰의 것(`/storage/emulated/0`)을 주지만 그곳은 비어 있고 쓸 수 없다.
-  윈도우의 어느 폴더에 이을지는 정하지 않았다.
+- 공유 저장소 (폰의 "내 파일". `android.os.Environment`, `Context.getExternalFilesDir`·
+  `getExternalCacheDir`·`getObbDir`): 앱마다 따로 둔다. 앱 폴더 안의 `sdcard` 폴더가 그 앱의
+  공유 저장소이고, 앱은 그것을 폰의 경로(`/storage/emulated/0`, `/sdcard`, `/mnt/sdcard`)로
+  본다. 그래서 앱은 이 컴퓨터의 다른 파일도, 다른 앱이 둔 파일도 보지 못한다 (폰과 다른 점:
+  앱끼리 파일을 나누지 못한다). 사용자가 앱에 파일을 주려면 그 폴더에 넣는다 (관리 창의
+  "저장 폴더 열기" → `sdcard`). 저장 폴더 없이 연 앱(테스트 등)에는 "없음"(`removed`)과
+  null로 답한다. Numeric riddle generator가 이것으로 자기 폴더와 안내 파일을 만든다.
 - 안드로이드 자체의 색 (`@android:color/…`, `android.R.color`의 28가지): 번호로 값을 안다
   (`meari-apk`의 `resources.rs`). 상태에 따라 달라지는 글자색은 평소의 색 하나로 답한다.
 - `Context.getSystemService(Class)`: 아는 서비스 일곱 가지를 종류로 찾는다. 나머지는 null과 알림.
@@ -510,8 +517,8 @@ ARM 번역, .so 로딩, OpenGL ES, 구글 플레이 서비스, 게임 호환, �
   붙어 있는 주석을 읽는 리플렉션(`getAnnotation`)은 없다.
 - 확인: 진짜 자바와 비교하는 검사 1개(`testapps/corelib`의 `smallUtilities`: 고유 번호,
   Base64, 비트 묶음 등. 검사는 63개가 됐다), `testapps/extras`와
-  `crates/meari-runtime/tests/extras.rs`(6개: 서비스·색·저장소·Base64, `<view class>`와 그린
-  색, 권한 답이 다음 차례에 오는지, 타이머의 박자와 멈춤, 숫자 고르기, 어댑터 대화 상자).
+  `crates/meari-runtime/tests/extras.rs`(8개: 서비스·색·저장소·Base64, `<view class>`와 그린
+  색, 공유 저장소가 앱 폴더 안에만 생기는지, 권한 답이 다음 차례에 오는지, 타이머의 박자와 멈춤, 숫자 고르기, 어댑터 대화 상자).
 
 ### 창 가장자리, 그리기 직전 알림, 글꼴 치수, 진동 (완료)
 - 목표였던 두 앱이 된다 (둘 다 F-Droid의 오픈소스 앱. 저장소에 넣지 않는다). 폰 모양 창
@@ -974,7 +981,7 @@ ARM 번역, .so 로딩, OpenGL ES, 구글 플레이 서비스, 게임 호환, �
 - 앱은 안드로이드식 경로를 그대로 본다. 런타임이 `/data/data/<패키지>`(와
   `/data/user/0/<패키지>`)를 이 컴퓨터의 앱 폴더에 잇고(`Runtime::mount`), 파일을 다룰
   때마다 경로를 바꾼다 (`files.rs`). 경로의 `.`·`..`을 먼저 정리하므로 앱 폴더 밖으로
-  나갈 수 없고, 이어지지 않은 경로(`/sdcard`, 다른 앱의 폴더, 이 컴퓨터의 진짜 경로)는
+  나갈 수 없고, 이어지지 않은 경로(다른 앱의 폴더, 이 컴퓨터의 진짜 경로)는
   없는 파일로 보이며 쓸 수 없다. 윈도우에서 다른 뜻이 되는 이름(`:`, `\` 등이 든 것)도
   받지 않는다. 패키지 이름이 폴더 이름으로 위험하면 폴더를 잇지 않는다.
 - 폴더는 앱이 처음 저장할 때 생긴다. 파일을 쓰지 않는 앱은 아무것도 남기지 않는다.
@@ -986,7 +993,8 @@ ARM 번역, .so 로딩, OpenGL ES, 구글 플레이 서비스, 게임 호환, �
   보는 테스트, `counter.apk`를 두 번 실행해 숫자가 이어지는지 보는 테스트
   (`crates/meari-player/tests/cli.rs`. 윈도우 CI에서는 진짜 창을 거친다). Wine에서
   `AppData\Local\Meari\dev.meari.counter\files\count.txt`가 생기는 것도 확인했다.
-- 아직 없는 것: 공유 저장소(`/sdcard`, `getExternalFilesDir`), 남은 용량 묻기, `deleteOnExit`, 심볼릭 링크.
+- 공유 저장소는 그 뒤에 이었다 (위 "자잘한 부품 한 묶음").
+- 아직 없는 것: 남은 용량 묻기, `deleteOnExit`, 심볼릭 링크.
 
 ### 첫 진짜 앱: Dodge (됨)
 - 목표: F-Droid의 오픈소스 게임 Dodge(`com.dozingcatsoftware.dodge`, GPL-3.0)를 고치지

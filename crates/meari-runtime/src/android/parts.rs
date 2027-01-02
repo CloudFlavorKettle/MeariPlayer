@@ -1259,18 +1259,28 @@ pub(crate) fn context_methods(class: NativeClass) -> NativeClass {
                 &[],
             )
         })
-        // 공유 저장소(SD 카드)는 잇지 않았다: 폰에 저장소가 없을 때처럼 null이다.
+        // 공유 저장소 안의 이 앱 자리: 폰과 같은 경로(Android/data/<패키지>/…)다.
         .method(
             "getExternalFilesDir",
             "(Ljava/lang/String;)Ljava/io/File;",
-            |runtime, _| {
-                runtime.notice("Context.getExternalFilesDir (공유 저장소 없음)");
-                Ok(Some(Value::NULL))
+            |runtime, args| {
+                let package = super::package(runtime)?;
+                let mut sub = format!("Android/data/{package}/files");
+                if let Some(kind) = reference(args, 1).and_then(|kind| runtime.string_value(kind)) {
+                    sub = format!("{sub}/{kind}");
+                }
+                super::shared_dir(runtime, &sub, "Context.getExternalFilesDir")
             },
         )
         .method("getExternalCacheDir", "()Ljava/io/File;", |runtime, _| {
-            runtime.notice("Context.getExternalCacheDir (공유 저장소 없음)");
-            Ok(Some(Value::NULL))
+            let package = super::package(runtime)?;
+            let sub = format!("Android/data/{package}/cache");
+            super::shared_dir(runtime, &sub, "Context.getExternalCacheDir")
+        })
+        .method("getObbDir", "()Ljava/io/File;", |runtime, _| {
+            let package = super::package(runtime)?;
+            let sub = format!("Android/obb/{package}");
+            super::shared_dir(runtime, &sub, "Context.getObbDir")
         })
         // 권한을 묻는 것: 메아리는 앱을 앱 폴더 안에 가둬 두고, 권한이 지키는 것들(연락처,
         // 위치 등)은 아예 없다. 허락됐다고 대답한다.
@@ -1534,6 +1544,10 @@ pub(crate) fn register_app_info(runtime: &mut Runtime) {
             string_or_null(runtime, name)
         },
     );
+    // 공유 저장소의 뿌리. 이어져 있으면 폴더를 만들어 두고 그 File을, 아니면 null을 준다.
+    runtime.register_intrinsic(HOST, "sharedStorage", "()Ljava/io/File;", |runtime, _| {
+        super::shared_dir(runtime, "", "Environment.getExternalStorageDirectory")
+    });
     runtime.register_intrinsic(HOST, "versionCode", "()I", |runtime, _| {
         Ok(Some(Value::Int(runtime.app_version.0)))
     });

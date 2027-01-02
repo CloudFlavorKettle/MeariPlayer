@@ -50,19 +50,23 @@ fn click(app: &mut App, label: &str) {
     app.click(x + 2, y + 2).unwrap();
 }
 
+/// 화면의 글자를 빈칸 없이 이은 것 (긴 글은 너비에 따라 어디서든 접히므로).
+fn squeezed(app: &mut App) -> String {
+    joined(app).replace(' ', "")
+}
+
 #[test]
-fn services_colors_storage_and_base64() {
+fn services_colors_and_base64() {
     let mut app = open();
-    let all = joined(&mut app);
+    let all = squeezed(&mut app);
     // 종류로 찾은 서비스 셋은 있고, 서비스가 아닌 것은 null이다. 안드로이드 자체의 색.
+    assert!(all.contains("truetruetruetrueffffffffff99cc000"), "{all}");
+    // Base64의 표준·웹용 글자, 되돌린 길이와 끝의 줄 바꿈, 새 번호, Intent에 적은 것,
+    // 권한 설명은 필요 없다.
     assert!(
-        all.contains("truetruetruetrue ffffffff ff99cc00 0"),
+        all.contains("+/8AAQI=-_8AAQI5true1true다른.앱2false"),
         "{all}"
     );
-    // 공유 저장소는 없다고 답하고 쓸 수 없다. Base64의 표준·웹용 글자.
-    assert!(all.contains("removed 못씀false +/8AAQI= -_8AAQI"), "{all}");
-    // 되돌린 길이와 끝의 줄 바꿈, 새 번호, Intent에 적은 것, 권한 설명은 필요 없다.
-    assert!(all.contains("5true 1true 다른.앱2 false"), "{all}");
     let notices = app.take_notices();
     assert!(
         notices
@@ -74,6 +78,44 @@ fn services_colors_storage_and_base64() {
         !notices.iter().any(|notice| notice.contains("속성 class")),
         "{notices:?}"
     );
+}
+
+#[test]
+fn without_a_data_folder_there_is_no_shared_storage() {
+    let mut app = open();
+    let all = squeezed(&mut app);
+    // 없다고 답하고, 쓸 수 없고, 앱의 자리도 null이다.
+    assert!(all.contains("removed못씀falsefalsenullfalse"), "{all}");
+}
+
+#[test]
+fn shared_storage_is_a_folder_of_this_app_only() {
+    let root = std::env::temp_dir().join(format!("meari-extras-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&root);
+    {
+        let mut app = App::open_with_manual_clock(EXTRAS_APK, Some(&root)).unwrap();
+        let all = squeezed(&mut app);
+        // 있다고 답하고, 쓴 파일이 폰의 두 경로(/storage/emulated/0, /sdcard) 모두에서 보인다.
+        assert!(all.contains("mounted써짐truetrue"), "{all}");
+        assert!(
+            all.contains("/storage/emulated/0/Android/data/dev.meari.extras/files/Picturestrue"),
+            "{all}"
+        );
+    }
+    // 이 컴퓨터에서는 앱 폴더 안의 sdcard 폴더다.
+    let shared = root.join("dev.meari.extras/sdcard");
+    assert!(shared.join("meari.txt").is_file());
+    assert!(shared
+        .join("Android/data/dev.meari.extras/files/Pictures")
+        .is_dir());
+    assert!(shared.join("Android/data/dev.meari.extras/cache").is_dir());
+    // 앱 폴더 밖에는 아무것도 생기지 않았다.
+    let made: Vec<_> = std::fs::read_dir(&root)
+        .unwrap()
+        .map(|entry| entry.unwrap().file_name())
+        .collect();
+    assert_eq!(made, ["dev.meari.extras"]);
+    let _ = std::fs::remove_dir_all(&root);
 }
 
 #[test]

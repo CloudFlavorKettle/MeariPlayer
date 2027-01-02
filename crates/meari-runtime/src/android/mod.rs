@@ -471,6 +471,32 @@ fn app_dir(runtime: &mut Runtime, name: &str) -> Result<Option<Value>> {
     Ok(Some(crate::files::new_file(runtime, &path)?.into()))
 }
 
+/// 앱이 공유 저장소(폰의 "내 파일")를 부르는 경로들. 첫째가 대표 경로다.
+pub const SHARED_STORAGE_PATHS: &[&str] = &[
+    "/storage/emulated/0",
+    "/sdcard",
+    "/mnt/sdcard",
+    "/storage/self/primary",
+];
+
+/// 공유 저장소 안의 폴더(`sub`가 비었으면 저장소 자체)를 만들고 그 `java.io.File`을 돌려준다.
+/// 저장소가 이 컴퓨터에 이어져 있지 않으면(저장 폴더 없이 연 앱) 폰에 저장소가 없을 때처럼
+/// null이다.
+pub(crate) fn shared_dir(runtime: &mut Runtime, sub: &str, asked: &str) -> Result<Option<Value>> {
+    let root = SHARED_STORAGE_PATHS[0];
+    let path = if sub.is_empty() {
+        root.to_string()
+    } else {
+        format!("{root}/{sub}")
+    };
+    let Some(host) = runtime.host_path(&path) else {
+        runtime.notice(format!("{asked} (공유 저장소 없음)"));
+        return Ok(Some(Value::NULL));
+    };
+    let _ = std::fs::create_dir_all(host);
+    Ok(Some(crate::files::new_file(runtime, &path)?.into()))
+}
+
 /// `openFileInput` 등에 준 파일 이름. 폴더 구분자가 들어 있으면 안 된다.
 fn file_name(runtime: &mut Runtime, args: &[Value], index: usize) -> Result<String> {
     let Some(name) = reference(args, index).and_then(|name| runtime.string_value(name)) else {

@@ -168,6 +168,11 @@ impl App {
             let host = root.join(&manifest.package);
             runtime.mount(&virtual_dir, &host);
             runtime.mount(&format!("/data/user/0/{}", manifest.package), &host);
+            // 공유 저장소(폰의 "내 파일")는 앱마다 따로 둔다: 앱 폴더 안의 sdcard 폴더.
+            // 앱은 이 컴퓨터의 다른 파일도, 다른 앱의 파일도 보지 못한다.
+            for shared in android::SHARED_STORAGE_PATHS {
+                runtime.mount(shared, host.join("sdcard"));
+            }
         }
         runtime.set_property("java.io.tmpdir", &format!("{virtual_dir}/cache"));
         let dex_names = apk.dex_file_names();

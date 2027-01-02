@@ -136,7 +136,7 @@ public class MainActivity extends Activity {
         out.append(' ').append(Integer.toHexString(getResources().getColor(android.R.color.white)))
                 .append(' ').append(Integer.toHexString(getResources().getColor(R.color.leaf)))
                 .append(' ').append(getResources().getColor(android.R.color.transparent));
-        // 공유 저장소는 없다: 없다고 답하고, 그 자리에는 쓸 수 없다.
+        // 공유 저장소: 저장 폴더 없이 열렸으면 없다고 답하고 쓸 수 없다. 있으면 앱만의 자리다.
         out.append(' ').append(Environment.getExternalStorageState());
         File shared = new File(Environment.getExternalStorageDirectory(), "meari.txt");
         try {
@@ -146,6 +146,9 @@ public class MainActivity extends Activity {
             out.append(" 못씀");
         }
         out.append(shared.exists());
+        File sdcard = new File("/sdcard/meari.txt");
+        out.append(sdcard.exists()).append(' ').append(getExternalFilesDir("Pictures"))
+                .append(' ').append(getExternalCacheDir() != null);
         // Base64.
         byte[] bytes = {(byte) 0xfb, (byte) 0xff, 0, 1, 2};
         out.append(' ').append(Base64.encodeToString(bytes, Base64.NO_WRAP))

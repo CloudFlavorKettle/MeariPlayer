@@ -185,6 +185,9 @@ public final class Host {
     /** 앱을 켤 때 여는 화면의 클래스 이름. */
     public static native String launcherActivity();
 
+    /** 공유 저장소의 뿌리 폴더. 이 컴퓨터에 이어져 있지 않으면 null. */
+    public static native java.io.File sharedStorage();
+
     /** 매니페스트에 적힌 화면의 값들 (이름, 종류 "s"·"i"·"b", 값이 차례로). 그런 화면이 없으면 null. */
     public static native String[] activityMetaData(String className);
 
