@@ -67,6 +67,8 @@ enum Exit {
     Return(Option<Value>),
     /// 바이트코드 메서드를 부른다. 인자는 검사를 마친 상태다.
     Call(MethodId, Vec<Value>),
+    /// 바이트코드 메서드를 부른다. 호출 기록까지 만들어 둔 상태다 (지름길).
+    Enter(Frame),
     /// 스레드가 잠시 멈춘다. 기록은 그대로 두었다가 나중에 이어 간다.
     Pause,
 }
@@ -83,8 +85,10 @@ impl Frame {
             return Err(invalid("바이트코드가 없는 메서드를 해석기에 넘겼습니다"));
         };
         let (class, ret, dex, code) = (info.class, info.ret, dex.clone(), code.clone());
-        let decoded = runtime.exec_cache.decoded(method, code.insns.len());
-        let cache = runtime.exec_cache.dex(dex.uid);
+        let decoded = runtime
+            .exec_cache
+            .decoded(method, code.insns.len(), dex.uid);
+        let cache = decoded.cache;
         let (registers_size, ins_size) = (code.registers_size, code.ins_size);
         let mut registers = runtime.exec_cache.spare_registers.pop().unwrap_or_default();
         registers.clear();
@@ -389,6 +393,16 @@ fn drive(
                     Err(error) => error,
                 }
             }
+            Ok(Exit::Enter(frame)) => {
+                spin_check(runtime, frames);
+                match runtime.enter_frame() {
+                    Ok(()) => {
+                        frames.push(frame);
+                        continue;
+                    }
+                    Err(error) => error,
+                }
+            }
             Ok(Exit::Pause) => return Ok(Progress::Paused),
             Err(error) => error,
         };
@@ -545,8 +559,40 @@ fn run(runtime: &mut Runtime, frame: &mut Frame, pausable: bool) -> Result<Exit>
         }
         let pc = frame.pc;
         let q = decoded.quick(&code.insns, pc);
-        if q.kind == super::cache::quick::FIELD && quick_field(runtime, frame, q) {
-            continue;
+        match q.kind {
+            super::cache::quick::FIELD => {
+                if quick_field(runtime, frame, q) {
+                    continue;
+                }
+            }
+            super::cache::quick::ARRAY => {
+                if quick_array(runtime, frame, q).is_some() {
+                    continue;
+                }
+            }
+            super::cache::quick::STATIC => {
+                if quick_static(runtime, frame, q).is_some() {
+                    continue;
+                }
+            }
+            super::cache::quick::MOVE_RESULT => {
+                if quick_move_result(frame, q) {
+                    continue;
+                }
+            }
+            super::cache::quick::RETURN => {
+                if let Some(value) = quick_return(frame, q) {
+                    return Ok(Exit::Return(value));
+                }
+            }
+            super::cache::quick::INVOKE => {
+                if let Ok(insn) = decoded.get(&code.insns, pc) {
+                    if let Some(callee) = quick_call(runtime, frame, &insn) {
+                        return Ok(Exit::Enter(callee));
+                    }
+                }
+            }
+            _ => {}
         }
         let insn = decoded
             .get(&code.insns, pc)
@@ -763,6 +809,220 @@ fn quick_field(runtime: &mut Runtime, frame: &mut Frame, q: Quick) -> bool {
     }
     frame.pc += q.size as usize;
     true
+}
+
+/// 지름길: 배열의 길이, 원소 읽기, 원소 쓰기 (long·double과 객체 쓰기는 빼고). [`quick_run`]처럼
+/// 평범하지 않으면(null, 범위 밖, 종류가 다름) 아무것도 바꾸지 않고 `None`을 돌려준다.
+fn quick_array(runtime: &mut Runtime, frame: &mut Frame, q: Quick) -> Option<()> {
+    let (a, b, c) = (q.a as usize, q.b as usize, q.c as usize);
+    let &Slot::Ref(array) = frame.registers.get(b)? else {
+        return None;
+    };
+    if q.op == 0x21 {
+        let length = runtime.array(array)?.len();
+        *frame.registers.get_mut(a)? = Slot::Int(length as i32);
+        frame.pc += q.size as usize;
+        return Some(());
+    }
+    let &Slot::Int(index) = frame.registers.get(c)? else {
+        return None;
+    };
+    let index = usize::try_from(index).ok()?;
+    if q.op <= 0x4a {
+        let value = match (q.op, runtime.array(array)?) {
+            (0x44, ArrayData::Int(v)) => Slot::Int(*v.get(index)?),
+            (0x44, ArrayData::Float(v)) => Slot::Int(v.get(index)?.to_bits() as i32),
+            (0x46, ArrayData::Ref(v)) => v.get(index)?.map_or(Slot::Int(0), Slot::Ref),
+            (0x47 | 0x48, ArrayData::Boolean(v)) => Slot::Int(*v.get(index)? as i32),
+            (0x47 | 0x48, ArrayData::Byte(v)) => Slot::Int(*v.get(index)? as i32),
+            (0x49, ArrayData::Char(v)) => Slot::Int(*v.get(index)? as i32),
+            (0x4a, ArrayData::Short(v)) => Slot::Int(*v.get(index)? as i32),
+            _ => return None,
+        };
+        *frame.registers.get_mut(a)? = value;
+    } else {
+        let &Slot::Int(value) = frame.registers.get(a)? else {
+            return None;
+        };
+        match (q.op, runtime.array_mut(array)?) {
+            (0x4b, ArrayData::Int(v)) => *v.get_mut(index)? = value,
+            (0x4b, ArrayData::Float(v)) => *v.get_mut(index)? = f32::from_bits(value as u32),
+            (0x4e | 0x4f, ArrayData::Boolean(v)) => *v.get_mut(index)? = value as u8,
+            (0x4e | 0x4f, ArrayData::Byte(v)) => *v.get_mut(index)? = value as i8,
+            (0x50, ArrayData::Char(v)) => *v.get_mut(index)? = value as u16,
+            (0x51, ArrayData::Short(v)) => *v.get_mut(index)? = value as i16,
+            _ => return None,
+        }
+    }
+    frame.pc += q.size as usize;
+    Some(())
+}
+
+/// 지름길: 전에 찾아 둔(그래서 클래스의 초기화가 끝난) static 필드를 읽고 쓴다
+/// (long·double은 빼고).
+fn quick_static(runtime: &mut Runtime, frame: &mut Frame, q: Quick) -> Option<()> {
+    let a = q.a as usize;
+    let statics = &runtime.exec_cache.dexes[frame.cache as usize].statics;
+    let (class, slot) = peek(statics, q.b as u32)?;
+    let current = *runtime.class(class).statics.get(slot as usize)?;
+    if q.op <= 0x66 {
+        let value = match (q.op, current) {
+            (0x60 | 0x63..=0x66, Value::Int(value)) => Slot::Int(value),
+            (0x60, Value::Float(value)) => Slot::Int(value.to_bits() as i32),
+            (0x62, Value::Ref(value)) => value.map_or(Slot::Int(0), Slot::Ref),
+            _ => return None,
+        };
+        *frame.registers.get_mut(a)? = value;
+    } else {
+        let value = match (q.op, current, *frame.registers.get(a)?) {
+            (0x67 | 0x6a..=0x6d, Value::Int(_), Slot::Int(value)) => Value::Int(value),
+            (0x67, Value::Float(_), Slot::Int(bits)) => Value::Float(f32::from_bits(bits as u32)),
+            (0x69, Value::Ref(_), Slot::Ref(value)) => Value::Ref(Some(value)),
+            (0x69, Value::Ref(_), Slot::Int(0)) => Value::NULL,
+            _ => return None,
+        };
+        runtime.set_static_field(class, slot as usize, value);
+    }
+    frame.pc += q.size as usize;
+    Some(())
+}
+
+/// 지름길: 방금 부른 메서드의 반환값을 받는다 (long·double은 빼고).
+fn quick_move_result(frame: &mut Frame, q: Quick) -> bool {
+    let value = match (q.op, frame.result) {
+        (0x0a, Some(Value::Int(value))) => Slot::Int(value),
+        (0x0a, Some(Value::Float(value))) => Slot::Int(value.to_bits() as i32),
+        (0x0c, Some(Value::Ref(value))) => value.map_or(Slot::Int(0), Slot::Ref),
+        _ => return false,
+    };
+    let Some(place) = frame.registers.get_mut(q.a as usize) else {
+        return false;
+    };
+    *place = value;
+    frame.result = None;
+    frame.pc += q.size as usize;
+    true
+}
+
+/// 지름길: 메서드를 끝낸다 (long·double은 빼고). 돌려줄 값(`Some(None)`은 void).
+fn quick_return(frame: &Frame, q: Quick) -> Option<Option<Value>> {
+    let slot = frame.registers.get(q.a as usize);
+    match (q.op, frame.ret, slot) {
+        (0x0e, None, _) => Some(None),
+        (0x0f, Some(Kind::Int), Some(&Slot::Int(value))) => Some(Some(Value::Int(value))),
+        (0x0f, Some(Kind::Float), Some(&Slot::Int(bits))) => {
+            Some(Some(Value::Float(f32::from_bits(bits as u32))))
+        }
+        (0x11, Some(Kind::Ref), Some(&Slot::Ref(object))) => Some(Some(Value::Ref(Some(object)))),
+        (0x11, Some(Kind::Ref), Some(&Slot::Int(0))) => Some(Some(Value::NULL)),
+        _ => None,
+    }
+}
+
+/// 지름길: 전에 찾아 둔 바이트코드 메서드를 부를 호출 기록을 만든다. 인자를 값 목록으로
+/// 바꾸지 않고 부르는 쪽의 레지스터에서 불리는 쪽의 레지스터로 바로 옮긴다.
+///
+/// 처음 부르는 메서드이거나 조금이라도 평범하지 않으면(null인 객체, 종류가 다른 인자, 아직
+/// 초기화되지 않은 클래스, 네이티브 메서드) `None`: 보통 길([`resolve_call`])이 처음부터 다시
+/// 하며 제대로 된 오류를 낸다.
+fn quick_call(runtime: &mut Runtime, frame: &Frame, insn: &Instruction) -> Option<Frame> {
+    const STATIC: u8 = 3;
+    const DIRECT: u8 = 2;
+    let op = insn.opcode.0;
+    let kind = if op >= 0x74 { op - 0x74 } else { op - 0x6e };
+    let dex_cache = &runtime.exec_cache.dexes[frame.cache as usize];
+    let receiver = match kind {
+        STATIC => None,
+        _ => match frame.registers.get(insn.arg_registers().next()? as usize) {
+            Some(&Slot::Ref(object)) => Some(object),
+            _ => return None,
+        },
+    };
+    let target = match (kind, receiver) {
+        (STATIC, _) => peek(&dex_cache.direct, insn.b)?.0,
+        (DIRECT, Some(object)) => {
+            let (target, named) = peek(&dex_cache.direct, insn.b)?;
+            if !runtime.is_subclass(runtime.class_of(object), named) {
+                return None;
+            }
+            target
+        }
+        (_, Some(object)) => *dex_cache
+            .virtuals
+            .get(&(runtime.class_of(object).0, insn.b))?,
+        _ => return None,
+    };
+
+    let mut registers = runtime.exec_cache.spare_registers.pop().unwrap_or_default();
+    let info = runtime.method(target);
+    let filled = (|| {
+        let Body::Bytecode { dex, code } = &info.body else {
+            return None;
+        };
+        if info.is_static() != (kind == STATIC) || insn.a != code.ins_size as u32 {
+            return None;
+        }
+        if info.is_static() && !matches!(runtime.class(info.class).init, InitState::Done) {
+            return None;
+        }
+        registers.clear();
+        registers.resize(code.registers_size as usize, Slot::Int(0));
+        let first = (code.registers_size as usize).checked_sub(code.ins_size as usize)?;
+        let mut sources = insn.arg_registers();
+        let mut at = first;
+        if receiver.is_some() {
+            // 위에서 이미 객체인 것을 확인했다.
+            *registers.get_mut(at)? = *frame.registers.get(sources.next()? as usize)?;
+            at += 1;
+        }
+        for &param in &info.params {
+            let words = if matches!(param, Kind::Long | Kind::Double) {
+                2
+            } else {
+                1
+            };
+            for _ in 0..words {
+                let slot = *frame.registers.get(sources.next()? as usize)?;
+                let fits = match (param, slot) {
+                    (Kind::Ref, Slot::Ref(_) | Slot::Int(0)) => true,
+                    (Kind::Ref, _) => false,
+                    (_, Slot::Int(_)) => true,
+                    (_, Slot::Ref(_)) => false,
+                };
+                if !fits {
+                    return None;
+                }
+                *registers.get_mut(at)? = slot;
+                at += 1;
+            }
+        }
+        if sources.next().is_some() {
+            return None;
+        }
+        Some((info.class, info.ret, dex.clone(), code.clone()))
+    })();
+    let Some((class, ret, dex, code)) = filled else {
+        recycle(runtime, registers);
+        return None;
+    };
+    let decoded = runtime
+        .exec_cache
+        .decoded(target, code.insns.len(), dex.uid);
+    let cache = decoded.cache;
+    Some(Frame {
+        method: target,
+        class,
+        ret,
+        dex,
+        code,
+        decoded,
+        cache,
+        registers,
+        pc: 0,
+        result: None,
+        exception: None,
+        call_pc: 0,
+    })
 }
 
 /// 타입 번호가 가리키는 클래스. 한 번 찾은 것은 기억해 둔다.
@@ -1541,7 +1801,7 @@ mod tests {
         let mut frame = Frame::new(&mut runtime, method, &[Value::Int(0)])?;
         frame.ret = Some(ret);
         frame.registers = vec![Slot::Int(0); 320];
-        frame.decoded = Rc::new(Decoded::new(insns.len()));
+        frame.decoded = Rc::new(Decoded::new(insns.len(), frame.cache));
         frame.code = Rc::new(Code {
             registers_size: 320,
             ins_size: 0,
@@ -1551,7 +1811,7 @@ mod tests {
         });
         match run(&mut runtime, &mut frame, false)? {
             Exit::Return(value) => Ok((runtime, value)),
-            Exit::Call(..) | Exit::Pause => panic!("호출이나 멈춤이 없어야 한다"),
+            Exit::Call(..) | Exit::Enter(..) | Exit::Pause => panic!("호출이나 멈춤이 없어야 한다"),
         }
     }
 

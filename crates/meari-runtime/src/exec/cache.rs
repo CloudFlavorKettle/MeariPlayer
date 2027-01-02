@@ -81,6 +81,16 @@ pub(crate) mod quick {
     pub(crate) const RSUB: u8 = 36;
     /// 인스턴스 필드 읽고 쓰기 (long·double은 빼고).
     pub(crate) const FIELD: u8 = 37;
+    /// move-result, move-result-object.
+    pub(crate) const MOVE_RESULT: u8 = 38;
+    /// return-void, return, return-object.
+    pub(crate) const RETURN: u8 = 39;
+    /// invoke-virtual·direct·static·interface (과 /range).
+    pub(crate) const INVOKE: u8 = 40;
+    /// 배열의 길이, 원소 읽기, 원소 쓰기 (long·double과 객체 쓰기는 빼고).
+    pub(crate) const ARRAY: u8 = 41;
+    /// static 필드 읽고 쓰기 (long·double은 빼고).
+    pub(crate) const STATIC: u8 = 42;
 }
 
 impl Quick {
@@ -106,8 +116,15 @@ impl Quick {
         let (kind, a, b, c) = match op {
             0x01..=0x03 => (quick::MOVE, insn.a, insn.b, 0),
             0x07..=0x09 => (quick::MOVE_OBJECT, insn.a, insn.b, 0),
+            0x0a | 0x0c => (quick::MOVE_RESULT, insn.a, 0, 0),
+            0x0e | 0x0f | 0x11 => (quick::RETURN, insn.a, 0, 0),
             0x12..=0x15 => (quick::CONST, insn.a, 0, 0),
+            // 인자 레지스터는 작은 모양에 담기지 않는다: 쓸 때 온전한 명령어를 다시 본다.
+            0x6e | 0x70..=0x72 | 0x74 | 0x76..=0x78 => (quick::INVOKE, 0, 0, 0),
+            0x21 => (quick::ARRAY, insn.a, insn.b, 0),
             0x28..=0x2a => (quick::GOTO, 0, 0, 0),
+            0x44 | 0x46..=0x4b | 0x4e..=0x51 => (quick::ARRAY, insn.a, insn.b, insn.c),
+            0x60 | 0x62..=0x67 | 0x69..=0x6d => (quick::STATIC, insn.a, insn.b, 0),
             0x32..=0x37 => (quick::IF + (op - 0x32), insn.a, insn.b, 0),
             0x38..=0x3d => (quick::IFZ + (op - 0x38), insn.a, 0, 0),
             0x52 | 0x54..=0x59 | 0x5b..=0x5f => (quick::FIELD, insn.a, insn.b, insn.c),
@@ -128,7 +145,13 @@ impl Quick {
             _ => (quick::SLOW, 0, 0, 0),
         };
         let fits = a <= 0xffff && b <= 0xffff && c <= 0xffff;
-        match i32::try_from(insn.literal) {
+        // invoke의 literal 칸은 쓰지 않는다.
+        let literal = if kind == quick::INVOKE {
+            0
+        } else {
+            insn.literal
+        };
+        match i32::try_from(literal) {
             Ok(literal) if fits => Quick {
                 kind,
                 op,
@@ -153,11 +176,14 @@ pub(crate) struct Decoded {
     list: RefCell<Vec<Instruction>>,
     /// 코드의 단위마다: 거기서 시작하는 명령어의 지름길 모양.
     quick: Vec<Cell<Quick>>,
+    /// 이 메서드가 든 DEX의 기억 자리 번호.
+    pub(crate) cache: u32,
 }
 
 impl Decoded {
-    pub(crate) fn new(units: usize) -> Decoded {
+    pub(crate) fn new(units: usize, cache: u32) -> Decoded {
         Decoded {
+            cache,
             index: vec![Cell::new(u32::MAX); units],
             list: RefCell::new(Vec::new()),
             quick: vec![Cell::new(Quick::EMPTY); units],
@@ -271,14 +297,24 @@ impl ExecCache {
         at
     }
 
-    pub(crate) fn decoded(&mut self, method: MethodId, units: usize) -> Rc<Decoded> {
+    /// 이 메서드의 풀어 둔 명령어들. `units`는 코드의 단위 수, `uid`는 메서드가 든 DEX의 번호.
+    #[inline]
+    pub(crate) fn decoded(&mut self, method: MethodId, units: usize, uid: usize) -> Rc<Decoded> {
+        if let Some(Some(known)) = self.decoded.get(method.0 as usize) {
+            return known.clone();
+        }
+        self.decode_new(method, units, uid)
+    }
+
+    #[cold]
+    fn decode_new(&mut self, method: MethodId, units: usize, uid: usize) -> Rc<Decoded> {
         let at = method.0 as usize;
         if self.decoded.len() <= at {
             self.decoded.resize(at + 1, None);
         }
-        self.decoded[at]
-            .get_or_insert_with(|| Rc::new(Decoded::new(units)))
-            .clone()
+        let decoded = Rc::new(Decoded::new(units, self.dex(uid)));
+        self.decoded[at] = Some(decoded.clone());
+        decoded
     }
 
     /// 이미 준비된 클래스의 메서드가 바뀌었다: 메서드를 찾아 둔 것을 모두 잊는다.
