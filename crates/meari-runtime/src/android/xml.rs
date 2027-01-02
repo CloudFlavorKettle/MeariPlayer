@@ -70,8 +70,27 @@ fn text_of(value: &XmlValue) -> String {
         ResValue::Reference(id) => format!("@{id}"),
         ResValue::Null => String::new(),
         ResValue::Other { data_type: 2, data } => format!("?{data}"),
+        ResValue::Other { data_type: 6, data } => fraction_text(data),
         ResValue::Other { data, .. } => data.to_string(),
         ResValue::Bag { .. } => String::new(),
+    }
+}
+
+/// 몫으로 적힌 값("50%", 부모의 몫은 "50%p")을 글로. 값은 24비트 수에 소수점 자리 네 가지
+/// 가운데 하나가 붙은 모양이다.
+fn fraction_text(data: u32) -> String {
+    let mantissa = (data as i32) >> 8;
+    let scale = match (data >> 4) & 3 {
+        0 => 1.0,
+        1 => 1.0 / 128.0,
+        2 => 1.0 / 32_768.0,
+        _ => 1.0 / 8_388_608.0,
+    };
+    let percent = mantissa as f64 * scale * 100.0;
+    let percent = (percent * 1000.0).round() / 1000.0;
+    match data & 0xF {
+        1 => format!("{percent:?}%p"),
+        _ => format!("{percent:?}%"),
     }
 }
 
@@ -473,5 +492,9 @@ mod tests {
         assert_eq!(as_resource(Some(&link)), Some(0x7f01_0002));
         assert_eq!(as_resource(Some(&number)), None);
         assert_eq!(text_of(&link.value), "@2130771970");
+
+        // 몫: 50% (소수점 아래 23비트 꼴)와 부모의 -100% (정수 꼴).
+        assert_eq!(fraction_text((0x40_0000 << 8) | 0x30), "50.0%");
+        assert_eq!(fraction_text(((-1i32 as u32) << 8) | 0x01), "-100.0%p");
     }
 }

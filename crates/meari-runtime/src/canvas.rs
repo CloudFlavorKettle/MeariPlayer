@@ -109,6 +109,27 @@ pub trait Canvas {
 
     /// `(x, y)`를 왼쪽 위로 해서 글자를 그린다.
     fn draw_text(&mut self, text: &str, x: i32, y: i32, font_px: i32, color: Color);
+
+    /// 돌리거나 비치게 한 글자 (뷰의 모양 값이 걸린 글자). `(x, y)`는 글자의 왼쪽 위 귀퉁이가
+    /// 놓일 곳이고, 글자는 그 점을 가운데로 시계 방향으로 `degrees`만큼 돈다. `alpha`가 255면
+    /// 다 보인다. 따로 구현하지 않은 캔버스는 돌리지도 비치게도 하지 않고, 거의 다 비치면
+    /// (4분의 1도 안 보이면) 그리지 않는다.
+    #[allow(clippy::too_many_arguments)]
+    fn draw_text_shaped(
+        &mut self,
+        text: &str,
+        x: i32,
+        y: i32,
+        font_px: i32,
+        color: Color,
+        degrees: f32,
+        alpha: u8,
+    ) {
+        let _ = degrees;
+        if alpha >= 64 {
+            self.draw_text(text, x, y, font_px, color);
+        }
+    }
 }
 
 /// [`HeadlessCanvas`]가 기록한 그리기 명령.

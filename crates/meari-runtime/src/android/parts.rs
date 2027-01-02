@@ -161,9 +161,7 @@ pub(crate) fn resource_file(runtime: &Runtime, id: u32) -> Option<(String, u16)>
                 .iter()
                 .filter(|(config, _)| config.language.is_empty())
         };
-        let (config, value) = variants
-            .iter()
-            .find(|(config, _)| config.is_default)
+        let (config, value) = meari_apk::resources::base_variant(variants)
             .or_else(|| {
                 plain()
                     .filter(|(config, _)| {

@@ -206,6 +206,9 @@ impl Native {
                     min_size: _,
                     measure_hook: _,
                     shape: _,
+                    pivot: _,
+                    motion: _,
+                    animation,
                     animator,
                     layout_hook: _,
                     measure_ask: _,
@@ -221,6 +224,7 @@ impl Native {
                 } = &**view;
                 maybe(observer);
                 maybe(animator);
+                maybe(animation);
                 maybe(on_insets);
                 maybe(tag);
                 maybe(backdrop);

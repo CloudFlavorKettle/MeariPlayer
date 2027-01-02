@@ -13,6 +13,7 @@ mod html;
 pub mod inflate;
 pub mod parts;
 pub mod screens;
+mod shaped;
 mod sound;
 pub mod ui;
 mod views;
@@ -131,8 +132,15 @@ pub struct ViewData {
     /// 앱의 클래스가 `onMeasure`를 재정의했다 (크기를 스스로 정하는 뷰).
     pub measure_hook: bool,
     /// 앱이 정한 모양 값: 비침(1이 다 보임), 옮긴 만큼(가로, 세로), 늘인 배수(가로, 세로),
-    /// 돌린 각도. 비침이 0인 뷰를 그리지 않는 것 말고는 아직 그리기에 쓰지 않는다.
+    /// 돌린 각도(시계 방향). 그릴 때와 눌린 자리를 찾을 때 쓴다 (`ui::shape_of`).
     pub shape: [f32; 6],
+    /// 늘이고 돌릴 때의 가운데 (뷰의 왼쪽 위에서 잰다). 없으면 뷰의 한가운데.
+    pub pivot: Option<(f32, f32)>,
+    /// 옛 방식의 움직임(`Animation`)이 지금 걸어 둔 것: 비침과, 뷰의 왼쪽 위를 원점으로 한
+    /// 변환. 뷰의 자리와 모양 값은 그대로 두고 그릴 때만 덧입힌다.
+    pub motion: Option<(f32, [f32; 6])>,
+    /// 지금 이 뷰에서 돌고 있는(또는 맡겨 둔) 옛 방식의 움직임.
+    pub animation: Option<ObjRef>,
     /// `animate()`가 내준 것. 뷰마다 하나다.
     pub animator: Option<ObjRef>,
     /// 앱의 클래스가 `onLayout`을 재정의했는가. 그러면 자리를 잡을 때마다 부른다.
@@ -471,6 +479,9 @@ impl ViewData {
             measure_hook: false,
             shape: [1.0, 0.0, 0.0, 1.0, 1.0, 0.0],
             animator: None,
+            pivot: None,
+            motion: None,
+            animation: None,
             layout_hook: false,
             measure_ask: None,
             backdrop: None,
@@ -775,6 +786,46 @@ fn register_host(runtime: &mut Runtime) {
         }
         Ok(None)
     });
+    // 옛 방식의 움직임이 박자마다 거는 모양: [비침, a, b, c, d, e, f].
+    runtime.register_intrinsic(
+        HOST,
+        "setMotion",
+        "(Landroid/view/View;[F)V",
+        |runtime, args| {
+            let (Some(target), Some(shape)) = (reference(args, 0), reference(args, 1)) else {
+                return Ok(None);
+            };
+            let motion = match runtime.array_mut(shape) {
+                Some(crate::ArrayData::Float(slots)) if slots.len() >= 7 => {
+                    let matrix: [f32; 6] = std::array::from_fn(|index| slots[index + 1]);
+                    (slots[0], matrix)
+                }
+                _ => return Ok(None),
+            };
+            let sound = motion.0.is_finite() && motion.1.iter().all(|value| value.is_finite());
+            let data = view_mut(runtime, target)?;
+            let wanted = sound.then_some(motion);
+            if data.motion != wanted {
+                data.motion = wanted;
+                runtime.request_redraw();
+            }
+            Ok(None)
+        },
+    );
+    runtime.register_intrinsic(
+        HOST,
+        "clearMotion",
+        "(Landroid/view/View;)V",
+        |runtime, args| {
+            if let Some(target) = reference(args, 0) {
+                let data = view_mut(runtime, target)?;
+                if data.motion.take().is_some() {
+                    runtime.request_redraw();
+                }
+            }
+            Ok(None)
+        },
+    );
     runtime.register_intrinsic(HOST, "uptimeMillis", "()J", |runtime, _| {
         Ok(Some(Value::Long((runtime.now_nanos() / 1_000_000) as i64)))
     });

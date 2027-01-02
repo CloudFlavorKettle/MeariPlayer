@@ -868,8 +868,8 @@ unsafe fn paint(hwnd: HWND, state: &RefCell<State>) -> bool {
 /// GDI로 그리는 캔버스. 테스트와 진단을 위해 받은 명령도 기록한다.
 struct GdiCanvas {
     dc: HDC,
-    /// 글자 높이별로 만들어 둔 글꼴.
-    fonts: HashMap<i32, HFONT>,
+    /// 글자 높이와 돌린 각도(0.1도 단위, 시계 반대 방향)별로 만들어 둔 글꼴.
+    fonts: HashMap<(i32, i32), HFONT>,
     /// 우리 글꼴을 고르기 전에 DC에 있던 글꼴. 끝날 때 되돌린다.
     original_font: Option<HGDIOBJ>,
     commands: Vec<DrawCommand>,
@@ -900,12 +900,70 @@ impl GdiCanvas {
         std::mem::take(&mut self.commands)
     }
 
+    /// 비치는 글자. 글자가 놓일 자리의 화면을 베끼고, 그 위에 글자를 쓴 다음, 그것을 제자리에
+    /// `alpha`만큼 덧칠한다 (글자 없는 곳은 같은 것을 덧칠하니 그대로다).
+    fn draw_faint_text(
+        &mut self,
+        text: &str,
+        x: i32,
+        y: i32,
+        font_px: i32,
+        color: Color,
+        alpha: u8,
+    ) {
+        let size = self.text_size(text, font_px);
+        let (width, height) = (size.width, size.height);
+        if width > 0 && height > 0 {
+            let font = self.fonts.get(&(font_px, 0)).copied();
+            let units: Vec<u16> = text.encode_utf16().collect();
+            // SAFETY: 글자 크기의 그림을 만들어 쓰고, 만든 것은 모두 지운다. units는 이 호출
+            // 동안 살아 있다.
+            unsafe {
+                let copy = CreateCompatibleDC(self.dc);
+                let bitmap = CreateCompatibleBitmap(self.dc, width, height);
+                let old = SelectObject(copy, bitmap);
+                BitBlt(copy, 0, 0, width, height, self.dc, x, y, SRCCOPY);
+                let old_font = font.map(|font| SelectObject(copy, font));
+                SetBkMode(copy, TRANSPARENT as _);
+                SetTextColor(copy, colorref(color));
+                TextOutW(copy, 0, 0, units.as_ptr(), units.len() as i32);
+                let blend = BLENDFUNCTION {
+                    BlendOp: AC_SRC_OVER as u8,
+                    BlendFlags: 0,
+                    SourceConstantAlpha: alpha,
+                    AlphaFormat: 0,
+                };
+                AlphaBlend(
+                    self.dc, x, y, width, height, copy, 0, 0, width, height, blend,
+                );
+                if let Some(old_font) = old_font {
+                    SelectObject(copy, old_font);
+                }
+                SelectObject(copy, old);
+                DeleteObject(bitmap);
+                DeleteDC(copy);
+            }
+        }
+        self.commands.push(DrawCommand::Text {
+            text: text.to_string(),
+            x,
+            y,
+            font_px,
+            color,
+        });
+    }
+
     /// 주어진 높이의 글꼴을 DC에 고른다.
     fn select_font(&mut self, font_px: i32) {
+        self.select_turned_font(font_px, 0);
+    }
+
+    /// 주어진 높이의, `tenths`(0.1도 단위, 시계 반대 방향)만큼 돌린 글꼴을 DC에 고른다.
+    fn select_turned_font(&mut self, font_px: i32, tenths: i32) {
         let font = *self
             .fonts
-            .entry(font_px)
-            .or_insert_with(|| make_font(font_px));
+            .entry((font_px, tenths))
+            .or_insert_with(|| make_font(font_px, tenths));
         // SAFETY: dc는 이 캔버스가 쓰이는 동안 유효하고, font는 위에서 만든 것이다.
         let previous = unsafe { SelectObject(self.dc, font) };
         self.original_font.get_or_insert(previous);
@@ -913,15 +971,15 @@ impl GdiCanvas {
 }
 
 /// 주어진 높이의 화면 글꼴을 만든다.
-fn make_font(font_px: i32) -> HFONT {
+fn make_font(font_px: i32, tenths: i32) -> HFONT {
     let face = wide(FONT_FACE);
     // SAFETY: face는 이 호출 동안 살아 있는 널 종료 문자열이다.
     unsafe {
         CreateFontW(
             font_px,
             0,
-            0,
-            0,
+            tenths,
+            tenths,
             FW_NORMAL as _,
             0,
             0,
@@ -978,7 +1036,7 @@ impl TextMeasure for GdiMeasure {
             .fonts
             .borrow_mut()
             .entry(font_px)
-            .or_insert_with(|| make_font(font_px));
+            .or_insert_with(|| make_font(font_px, 0));
         let units: Vec<u16> = text.encode_utf16().collect();
         let mut size = SIZE { cx: 0, cy: 0 };
         // SAFETY: dc와 font는 이 잣대가 사는 동안 유효하고, units와 size는 이 호출 동안 살아 있다.
@@ -1145,6 +1203,52 @@ impl Canvas for GdiCanvas {
 
     fn draw_text(&mut self, text: &str, x: i32, y: i32, font_px: i32, color: Color) {
         self.select_font(font_px);
+        let units: Vec<u16> = text.encode_utf16().collect();
+        // SAFETY: units는 이 호출 동안 살아 있다.
+        unsafe {
+            SetBkMode(self.dc, TRANSPARENT as _);
+            SetTextColor(self.dc, colorref(color));
+            TextOutW(self.dc, x, y, units.as_ptr(), units.len() as i32);
+        }
+        self.commands.push(DrawCommand::Text {
+            text: text.to_string(),
+            x,
+            y,
+            font_px,
+            color,
+        });
+    }
+
+    // 돌린 글자: 글꼴을 그 각도로 만들어 그린다 (글자의 왼쪽 위가 (x, y)에 놓이고 그 점을
+    // 가운데로 돈다). 비치는 글자: 그 자리의 화면을 베껴 그 위에 글자를 쓰고, 그것을 비치게
+    // 덧칠한다. 돌리면서 비치는 글자는 그 길이 없어서, 많이 비치면 그리지 않는다.
+    fn draw_text_shaped(
+        &mut self,
+        text: &str,
+        x: i32,
+        y: i32,
+        font_px: i32,
+        color: Color,
+        degrees: f32,
+        alpha: u8,
+    ) {
+        if alpha == 0 || !degrees.is_finite() {
+            return;
+        }
+        // GDI의 각도는 시계 반대 방향, 0.1도 단위다.
+        let tenths = (-(degrees.rem_euclid(360.0)) * 10.0).round() as i32 % 3600;
+        if tenths == 0 {
+            if alpha == 255 {
+                self.draw_text(text, x, y, font_px, color);
+            } else {
+                self.draw_faint_text(text, x, y, font_px, color, alpha);
+            }
+            return;
+        }
+        if alpha < 64 {
+            return;
+        }
+        self.select_turned_font(font_px, tenths);
         let units: Vec<u16> = text.encode_utf16().collect();
         // SAFETY: units는 이 호출 동안 살아 있다.
         unsafe {

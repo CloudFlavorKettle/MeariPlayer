@@ -9,6 +9,7 @@
 //! - 대화 상자와 잠깐 뜨는 알림(Toast)은 화면 위에 덧그린다.
 //! - 화면의 뿌리 뷰는 창 전체를 차지한다.
 
+use super::shaped;
 use super::views::default_layout;
 use super::Dim;
 use super::{view, view_mut, GroupKind, LayoutParams, Parent, Visibility, Widget};
@@ -1903,6 +1904,77 @@ pub(crate) fn place_children(runtime: &mut Runtime, object: ObjRef, depth: usize
     Ok(())
 }
 
+/// 뷰의 모양 값과 걸려 있는 움직임을 합친 것: 화면의 자리에 걸 변환과 비침(1이 다 보임).
+/// 아무것도 걸리지 않았으면 `None`.
+pub(crate) fn shape_of(data: &super::ViewData) -> Option<(shaped::Matrix, f32)> {
+    let [alpha, dx, dy, sx, sy, degrees] = data.shape;
+    let plain = alpha == 1.0 && dx == 0.0 && dy == 0.0 && sx == 1.0 && sy == 1.0 && degrees == 0.0;
+    if plain && data.motion.is_none() {
+        return None;
+    }
+    let frame = data.frame;
+    let (pivot_x, pivot_y) = data
+        .pivot
+        .unwrap_or((frame.width as f32 / 2.0, frame.height as f32 / 2.0));
+    // 뷰의 왼쪽 위를 원점으로: 가운데를 잡고 늘이고 돌린 뒤 옮긴다.
+    let mut local = shaped::concat(
+        shaped::translation(dx, dy),
+        shaped::turn_about(pivot_x, pivot_y, sx, sy, degrees),
+    );
+    let mut alpha = alpha;
+    if let Some((fade, motion)) = data.motion {
+        local = shaped::concat(motion, local);
+        alpha *= fade;
+    }
+    let (x, y) = (frame.x as f32, frame.y as f32);
+    let matrix = shaped::concat(
+        shaped::translation(x, y),
+        shaped::concat(local, shaped::translation(-x, -y)),
+    );
+    let sound = matrix.iter().all(|value| value.is_finite()) && alpha.is_finite();
+    sound.then_some((matrix, alpha.clamp(0.0, 1.0)))
+}
+
+/// 눌린 자리 `(x, y)`를 이 뷰가 보는 자리로 바꾼다 (모양 값이 걸린 뷰는 보이는 곳이 자리와
+/// 다르다). 넓이가 없게 찌그러진 뷰는 눌리지 않는다.
+fn seen_from(data: &super::ViewData, (x, y): (i32, i32)) -> Option<(i32, i32)> {
+    match shape_of(data) {
+        None => Some((x, y)),
+        Some((matrix, _)) => {
+            let back = shaped::invert(matrix)?;
+            let (x, y) = shaped::apply(back, (x as f32 + 0.5, y as f32 + 0.5));
+            Some((x.floor() as i32, y.floor() as i32))
+        }
+    }
+}
+
+/// 화면의 점 `(x, y)`가 이 뷰의 자리로는 어디인가: 이 뷰와 그 위의 뷰들에 걸린 모양 값을
+/// 바깥부터 차례로 되돌린다. 돌려준 것은 (늘 그렇듯) 화면 기준의 자리다.
+pub(crate) fn point_seen_by(runtime: &Runtime, object: ObjRef, point: (i32, i32)) -> (i32, i32) {
+    let mut chain = Vec::new();
+    let mut at = Some(object);
+    while let Some(current) = at {
+        let Ok(data) = view(runtime, current) else {
+            break;
+        };
+        chain.push(current);
+        if chain.len() > MAX_DEPTH {
+            break;
+        }
+        at = match data.parent {
+            Parent::View(parent) => Some(parent),
+            _ => None,
+        };
+    }
+    let mut point = point;
+    for &current in chain.iter().rev() {
+        if let Ok(data) = view(runtime, current) {
+            point = seen_from(data, point).unwrap_or(point);
+        }
+    }
+    point
+}
+
 /// 뷰와 그 아래를 그린다. `clip`은 지금 그릴 수 있는 곳 (ScrollView 안에서만 있다).
 fn draw(
     runtime: &Runtime,
@@ -1915,13 +1987,31 @@ fn draw(
         return Err(too_deep());
     }
     let data = view(runtime, object)?;
-    // 다 비치는 뷰는 보이지 않는다 (앱이 서서히 나타나게 하려고 0으로 둔 것).
-    if data.shape[0] <= 0.0 {
-        return Ok(());
-    }
     if data.visibility != Visibility::Visible {
         return Ok(());
     }
+    match shape_of(data) {
+        None => draw_plain(runtime, canvas, object, clip, depth),
+        // 다 비치는 뷰는 보이지 않는다 (앱이 서서히 나타나게 하려고 0으로 둔 것).
+        Some((_, alpha)) if alpha <= 0.0 => Ok(()),
+        Some((matrix, alpha)) => {
+            // 모양 값이 걸린 뷰: 제자리에 그리되 캔버스가 자리와 크기를 바꾼다. 안쪽에서는
+            // "그릴 수 있는 곳"을 따지지 않는다 (밖으로 나간 것은 바깥 캔버스가 잘라 낸다).
+            let mut shaped = shaped::Shaped::new(canvas, matrix, alpha, clip);
+            draw_plain(runtime, &mut shaped, object, None, depth)
+        }
+    }
+}
+
+/// [`draw`]의 본체: 모양 값을 보지 않고 뷰의 자리에 그대로 그린다.
+fn draw_plain(
+    runtime: &Runtime,
+    canvas: &mut dyn Canvas,
+    object: ObjRef,
+    clip: Option<Rect>,
+    depth: usize,
+) -> Result<()> {
+    let data = view(runtime, object)?;
     let frame = data.frame;
     // 보이는 곳 밖으로 완전히 나간 뷰는 그리지 않는다.
     if clip.is_some_and(|clip| clip.intersect(frame).is_empty()) {
@@ -2126,7 +2216,13 @@ pub(crate) fn view_at(
         return Err(too_deep());
     }
     let data = view(runtime, object)?;
-    if data.visibility != Visibility::Visible || !data.frame.contains(x, y) {
+    if data.visibility != Visibility::Visible {
+        return Ok(None);
+    }
+    let Some((x, y)) = seen_from(data, (x, y)) else {
+        return Ok(None);
+    };
+    if !data.frame.contains(x, y) {
         return Ok(None);
     }
     if let Widget::Group { children, .. } = &data.widget {
@@ -2153,7 +2249,13 @@ pub(crate) fn views_at(runtime: &Runtime, root: ObjRef, x: i32, y: i32) -> Resul
             return Err(too_deep());
         }
         let data = view(runtime, object)?;
-        if data.visibility != Visibility::Visible || !data.frame.contains(point.0, point.1) {
+        if data.visibility != Visibility::Visible {
+            return Ok(());
+        }
+        let Some(point) = seen_from(data, point) else {
+            return Ok(());
+        };
+        if !data.frame.contains(point.0, point.1) {
             return Ok(());
         }
         if let Widget::Group { children, .. } = &data.widget {

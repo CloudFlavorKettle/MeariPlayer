@@ -111,6 +111,7 @@ crates/
       graphics.rs      앱이 직접 그리는 길: Canvas·Bitmap·Path의 Rust 구현, SurfaceView의
                        그릴 곳, onDraw 부르기
       ui.rs            뷰 트리의 측정·배치, 그리기, 눌린 뷰·키 받을 뷰 찾기
+      shaped.rs        뷰의 모양 값(옮기기·늘이기·돌리기·비침)을 그리기에 입히는 캔버스
       screens.rs       화면(Activity) 쌓기와 생명주기, 다른 화면 열고 닫기, 터치·키·휠 전달,
                        화면 위에 뜨는 대화 상자와 잠깐 뜨는 알림(Toast)
     canvas.rs        Canvas 트레이트(그리기 인터페이스) + 기록용 HeadlessCanvas
@@ -545,6 +546,56 @@ ARM 번역, .so 로딩, OpenGL ES, 구글 플레이 서비스, 게임 호환, �
   - 다음에 넓힌다면: `java.util.concurrent`와 약한 참조가 가장 많은 앱의 첫 걸림돌이다 (AndroidX를
     담아 온 앱은 거의 모두 여기서 멈춘다). 그다음이 리플렉션의 생성자, 색의 흐름, 움직임이다.
 
+### 움직임을 실제로 보이게 하기 (완료)
+- 뷰의 모양 값이 이제 화면에 보인다: 비침(`setAlpha`), 옮기기(`setTranslationX`·`Y`, `setX`·`Y`),
+  늘이기(`setScaleX`·`Y`), 돌리기(`setRotation`), 그 가운데 정하기(`setPivotX`·`Y`. 정하지 않으면
+  뷰의 한가운데), 화면 XML의 `alpha`·`translationX`·`scaleX`·`rotation`·`transformPivotX` 등.
+  그래서 `ViewPropertyAnimator`(`View.animate()`)와 `ObjectAnimator`로 뷰를 움직이는 것이 보인다.
+  뷰의 자리와 크기(`getLeft`, `getWidth` 등)는 폰에서처럼 그대로이고 그려지는 모양만 달라진다.
+- 하는 방법 (`android/shaped.rs`): 모양 값을 가진 뷰는 자기와 자식들을 "모양을 입히는 캔버스"에
+  그린다. 이 캔버스가 자리·크기·비침을 바꿔 진짜 캔버스에 넘기므로 창(GDI)과 기록용 캔버스가
+  똑같이 동작하고, 겹쳐 쓸 수 있다 (움직이는 뷰 안의 움직이는 뷰).
+  - 네모(바탕)와 그림: 옮기고 늘이기만 했으면 그대로 옮겨 그리고, 비스듬히 돌렸으면 점으로 된
+    그림으로 바꿔 넘긴다 (그림은 가장 가까운 점을 쓴다: 부드럽게 하지 않는다).
+  - 글자: 창은 글꼴을 그 각도로 만들어 그린다 (`Canvas::draw_text_shaped`). 비치는 글자는 그
+    자리의 화면을 베껴 그 위에 글자를 쓰고 그것을 비치게 덧칠한다. 돌리면서 비치는 글자는 그
+    길이 없어 그대로 그리고, 4분의 1도 안 보일 만큼 비치면 그리지 않는다. 가로와 세로를 다르게
+    늘인 글자는 세로 배수만 따른다 (글자 너비는 글꼴 그대로다).
+  - 누른 자리: 뷰를 찾을 때와 터치를 건넬 때 모양 값을 거꾸로 풀어, 보이는 곳을 눌러야 눌린다
+    (뒤집힌 시계는 뒤집힌 자리로 터치를 받는다).
+- 옛 방식의 움직임 (`android.view.animation`; 자바로 다시 썼다): `AlphaAnimation`·
+  `TranslateAnimation`·`ScaleAnimation`·`RotateAnimation`·`AnimationSet`이 16밀리초마다 지금의
+  모양을 셈해 뷰에 걸어 둔다 (`ViewData.motion`. 뷰의 모양 값과 따로이고 그릴 때 합친다).
+  미루는 시간, 되풀이·뒤집기, 빠르기 곡선(정하지 않으면 폰에서처럼 천천히 시작해 천천히 끝난다),
+  끝난 뒤 남기기(`fillAfter`), 자기·부모 크기의 몫으로 적은 길이. 끝나면 모양을 거두고 알린다.
+  `View.clearAnimation`·`getAnimation`. `AnimationUtils.loadAnimation`이 `res/anim`의 XML
+  (`alpha`·`translate`·`scale`·`rotate`·`set`)을 읽는다.
+- 안드로이드 버전별로 따로 둔 파일 (`layout-v17`, `drawable-v21` 등): 조건 없는 것과 "버전 N
+  이상"뿐인 것들 가운데 메아리의 버전(API 23)에 맞는 가장 새 것을 고른다 (폰과 같다). 화면 XML에
+  `rotation`처럼 나중에 생긴 속성을 적으면 빌드 도구가 그 속성을 버전별 파일에만 남기기 때문에,
+  이것이 없으면 그런 속성이 아예 읽히지 않는다. 파일(화면, 그림, 색 등)만 이렇게 고르고, 값
+  (스타일, 크기 등)은 지금처럼 조건 없는 것을 쓴다: 새 버전용 스타일은 안드로이드 자체의 스타일에
+  기대는데 메아리에는 그것이 없다 (해 보니 AppCompat의 위쪽 띠가 납작해졌다).
+- 확인:
+  - 실제 앱 (폰 모양 창의 Wine): Simple Chess Clock과 Hayago의 위쪽 시계가 뒤집혀 나오고
+    (마주 앉은 사람이 보게 돌려 둔 것), 뒤집힌 시계를 누르면 그쪽이 눌린다. Box Breathing의 흐린
+    "Reset"과 Cat Hunt의 흐린 톱니가 흐리게 나온다.
+  - 받아 둔 앱 가운데 움직임을 실제로 쓰는 장면을 찾지 못해, 저장소에 넣지 않는 시험용 화면을
+    하나 만들어 돌려 봤다 (옮기며 나타나기, 서서히 사라졌다 돌아오기, 끝없이 돌기, 늘인 단추
+    누르기, `animate()`). 창 없이 시각별 자리와 비침·알림의 차례를 보고, Wine 창에서 연속 캡처로
+    도는 네모와 그 안의 글자를 봤다.
+  - Rust 단위 테스트: 모양을 입히는 캔버스(옮기고 늘인 자리, 비침, 돌린 네모가 그림이 되는지,
+    거꾸로 풀기와 잘라 내는 곳), 몫으로 적힌 값 읽기.
+  - 받아 둔 97개를 다시 켜 봐서 전에 켜지던 62개가 그대로 켜지고, 달라진 화면은 위의 것뿐이다.
+- 확인하지 못한 것: 진짜 윈도우에서 돌린 글자가 어떻게 보이는지 (Wine에서만 봤다), 실제 앱이
+  쓰는 움직임 (위의 시험용 화면으로만 봤다), `AnimationSet` 안에 묶음이 또 든 경우, 움직임 XML의
+  나머지 속성.
+- 아직 없는 것: 3차원 돌리기(`setRotationX`·`Y`: 받기만 한다), 움직임 XML의 빠르기 곡선
+  (`interpolator` 속성)과 묶음의 `shareInterpolator`, 화면이 넘어갈 때의 움직임
+  (`overridePendingTransition`), 배치가 바뀔 때의 움직임(`LayoutTransition`), 뷰의 `Property`
+  상수(`View.ALPHA` 등), 밀어 볼 수 있는 곳 안에서 옮겨진 뷰가 보이는 곳 밖인지 따지기(자리로만
+  따진다), 부모 밖으로 나간 부분 잘라 내기.
+
 ### XML 읽기, 앱이 직접 놓는 뷰 묶음, 움직임, 색의 흐름 (완료)
 - 이것으로 **요즘 방식(AndroidX)으로 만든 앱이 처음으로 된다.** F-Droid의 오픈소스 앱이고
   저장소에 넣지 않는다. 폰 모양 창의 Wine에서 눌러 봤다:
@@ -587,11 +638,8 @@ ARM 번역, .so 로딩, OpenGL ES, 구글 플레이 서비스, 게임 호환, �
   바꾼다. 되풀이·뒤집기·멈춤), `ObjectAnimator`(뷰의 값은 바로, 다른 객체는 setter를 이름으로
   찾아 부른다), `AnimatorSet`, `AnimatorListenerAdapter`, `PropertyValuesHolder`, 값 셈하는 것
   셋, `View.animate()`(`ViewPropertyAnimator`).
-  - 뷰의 투명도·옮김·늘임·돌림 값(`setAlpha`, `setTranslationX`, `setScaleX`, `setRotation` 등)은
-    기억만 한다: **보이는 모양은 달라지지 않는다.** 투명도가 0이면 그리지 않는 것 하나만 한다.
-    그래서 움직임은 보이지 않고, 끝나는 때와 끝난 뒤의 알림만 맞는다.
-  - 옛 방식의 움직임(`android.view.animation`의 `Animation`, `AlphaAnimation` 등)은 그려지지 않고,
-    시작·끝 알림만 제때 온다. `AnimationUtils.loadAnimation`은 빈 움직임을 준다.
+  - 뷰의 투명도·옮김·늘임·돌림 값과 옛 방식의 움직임(`android.view.animation`)은 이때는 기억만
+    했고 보이지 않았다. 그 뒤에 보이게 됐다 (아래 "움직임을 실제로 보이게 하기").
 - 색의 흐름 (`Shader`: `LinearGradient`·`RadialGradient`·`SweepGradient`, `Paint.setShader`):
   도형을 칠할 때 점마다 색을 셈한다 (`pixmap.rs`의 `fill_polygons_shaded`). 끝을 넘은 곳의 세
   방식, 흐름에 건 변환(`setLocalMatrix`). 글자와 그림(`drawBitmap`)에는 걸리지 않고,
@@ -1226,7 +1274,7 @@ ARM 번역, .so 로딩, OpenGL ES, 구글 플레이 서비스, 게임 호환, �
 - 목표였던 Simple Chess Clock(`com.chessclock.android`, GPL-3.0. 저장소에 넣지 않는다)이
   된다: 두 시계가 번갈아 흐르고, 멈추고, "Reset both clocks?" 대화 상자로 되돌리고, 설정
   화면에서 시간·방식 등을 바꾸면 저장되고, "About" 대화 상자를 밀어 가며 읽는다. Wine의
-  창에서 직접 눌러 확인했다. 안 되는 것: 진동, 화면을 돌려 놓는 `rotation` 속성(위쪽 시계가 뒤집히지 않는다).
+  창에서 직접 눌러 확인했다. 안 되는 것: 진동. (위쪽 시계를 뒤집어 놓는 `rotation` 속성은 그 뒤에 됐다.)
 - Dodge의 "Preferences"도 열리고 값이 저장된다. "Select Background..."(사진 고르기)는
   다른 앱을 여는 일이라 알림만 남긴다.
 - 대화 상자 (`android.app.Dialog`, `AlertDialog`와 `Builder`; 자바로 썼다): 내용은 보통
@@ -1579,7 +1627,8 @@ ARM 번역, .so 로딩, OpenGL ES, 구글 플레이 서비스, 게임 호환, �
   XML로 적고, 읽을 때는 자기가 쓴 모양만 알아듣는다. `core.dex`를 만들 때 android.jar가
   필요해졌다 (Rust로 구현한 클래스의 모양을 컴파일 때 읽는다. 결과물에는 들어가지 않는다).
 - 리소스에서 아직 없는 것: 언어·화면 밀도에 맞춰 고르기(지금은 조건 없는 기본값, 없으면
-  밀도가 가장 높은 것. 그림 파일만 화면 밀도를 본다), 복수형의 언어별 규칙(하나와 그
+  밀도가 가장 높은 것. 그림 파일만 화면 밀도를 본다. 안드로이드 버전별로 따로 둔 파일은 그 뒤에
+  고르게 됐다: "움직임을 실제로 보이게 하기"), 복수형의 언어별 규칙(하나와 그
   밖으로만 나눈다), 안드로이드 자체 리소스(`@android:...`, 번호가 `0x01`로 시작. 목록의
   줄 모양 몇 가지만 비슷하게 만들어 준다), 테마 속성(`?attr/...`).
 - 확인: `testapps/label`(리소스 테스트 앱)과 `crates/meari-apk/tests/label_apk.rs`(깨진

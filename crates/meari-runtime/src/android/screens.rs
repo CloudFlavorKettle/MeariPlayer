@@ -553,10 +553,12 @@ fn deliver(
 ) -> Result<bool> {
     let data = super::view(runtime, target)?;
     let (frame, listener) = (data.frame, data.on_touch);
+    // 옮기거나 늘인 뷰는 보이는 곳이 자리와 다르다: 뷰가 보는 자리로 바꿔서 건넨다.
+    let (seen_x, seen_y) = super::ui::point_seen_by(runtime, target, (x, y));
     let event = motion_event(
         runtime,
         action,
-        (x - frame.x, y - frame.y),
+        (seen_x - frame.x, seen_y - frame.y),
         (x, y),
         down_time,
     )?;

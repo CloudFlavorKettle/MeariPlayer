@@ -37,6 +37,9 @@ const ATTR_PADDING: u32 = 0x0101_00d5;
 const ATTR_PADDING_LEFT: u32 = 0x0101_00d6;
 const ATTR_PADDING_BOTTOM: u32 = 0x0101_00d9;
 const ATTR_VISIBILITY: u32 = 0x0101_00dc;
+/// 모양 값들: alpha, transformPivotX·Y, translationX·Y, scaleX·Y, rotation이 차례로 이어진다.
+const ATTR_ALPHA: u32 = 0x0101_031f;
+const ATTR_ROTATION: u32 = 0x0101_0326;
 const ATTR_ENABLED: u32 = 0x0101_000e;
 const ATTR_LAYOUT_WIDTH: u32 = 0x0101_00f4;
 const ATTR_LAYOUT_HEIGHT: u32 = 0x0101_00f5;
@@ -150,6 +153,14 @@ const NAMES: &[(&str, u32)] = &[
     ("paddingRight", ATTR_PADDING_LEFT + 2),
     ("paddingBottom", ATTR_PADDING_BOTTOM),
     ("visibility", ATTR_VISIBILITY),
+    ("alpha", ATTR_ALPHA),
+    ("transformPivotX", ATTR_ALPHA + 1),
+    ("transformPivotY", ATTR_ALPHA + 2),
+    ("translationX", ATTR_ALPHA + 3),
+    ("translationY", ATTR_ALPHA + 4),
+    ("scaleX", ATTR_ALPHA + 5),
+    ("scaleY", ATTR_ALPHA + 6),
+    ("rotation", ATTR_ROTATION),
     ("enabled", ATTR_ENABLED),
     ("layout_width", ATTR_LAYOUT_WIDTH),
     ("layout_height", ATTR_LAYOUT_HEIGHT),
@@ -941,6 +952,27 @@ fn apply_view(data: &mut super::ViewData, id: u32, value: &ResValue) -> Option<(
             ResValue::Bool(enabled) => data.enabled = *enabled,
             _ => return None,
         },
+        ATTR_ALPHA..=ATTR_ROTATION => {
+            // 옮기는 만큼과 가운데는 크기로, 나머지는 그냥 수로 적는다.
+            let number = match value {
+                ResValue::Float(number) => *number,
+                ResValue::Int(number) => *number as f32,
+                other => pixels(other)? as f32,
+            };
+            if !number.is_finite() {
+                return None;
+            }
+            match id - ATTR_ALPHA {
+                0 => data.shape[0] = number.clamp(0.0, 1.0),
+                1 => data.pivot = Some((number, data.pivot.map_or(0.0, |pivot| pivot.1))),
+                2 => data.pivot = Some((data.pivot.map_or(0.0, |pivot| pivot.0), number)),
+                3 => data.shape[1] = number,
+                4 => data.shape[2] = number,
+                5 => data.shape[3] = number,
+                6 => data.shape[4] = number,
+                _ => data.shape[5] = number,
+            }
+        }
         ATTR_BACKGROUND => data.background = Some(color(value)?),
         ATTR_FOCUSABLE => match value {
             ResValue::Bool(focusable) => data.focusable = *focusable,

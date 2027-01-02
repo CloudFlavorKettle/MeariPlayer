@@ -83,6 +83,20 @@ pub struct Config {
     pub language: String,
     /// 화면 밀도 (dpi). 0이면 상관없음.
     pub density: u16,
+    /// 조건이 "안드로이드 버전이 이 수 이상"(`-v21` 등) 하나뿐일 때 그 수. 아니면 0.
+    pub version: u16,
+}
+
+/// 메아리가 앱에 알려 주는 안드로이드 버전 (API 23). 이보다 새 버전용 값은 고르지 않는다.
+pub const PLATFORM_VERSION: u16 = 23;
+
+/// 조건별 값 가운데 평소에 쓸 것: 조건 없는 기본값과 "버전 N 이상"뿐인 것들 가운데, 메아리의
+/// 버전에 맞는 가장 새 것 (폰이 고르는 방식과 같다). 그런 것이 없으면 `None`.
+pub fn base_variant<T>(values: &[(Config, T)]) -> Option<&(Config, T)> {
+    values
+        .iter()
+        .filter(|(config, _)| config.is_default || (1..=PLATFORM_VERSION).contains(&config.version))
+        .max_by_key(|(config, _)| config.version)
 }
 
 #[derive(Debug, Clone)]
@@ -362,9 +376,14 @@ impl Resources {
             return framework_color(id).or_else(|| framework_string(id));
         };
         let values = &entry.values;
-        values
-            .iter()
-            .find(|(config, _)| config.is_default)
+        // 버전별로 따로 둔 것은 파일(화면, 그림 등)일 때만 새 것을 고른다. 값(스타일, 크기
+        // 등)은 새 버전용이 안드로이드 자체의 스타일에 기대는데 메아리에는 그것이 없다.
+        let is_file =
+            |value: &ResValue| matches!(value, ResValue::String(path) if path.starts_with("res/"));
+        base_variant(values)
+            .filter(|(config, value)| config.version == 0 || is_file(value))
+            .or_else(|| values.iter().find(|(config, _)| config.is_default))
+            .or_else(|| base_variant(values))
             .or_else(|| {
                 // 기본값이 없으면 (밀도별 그림 등) 언어 조건이 없는 것 가운데 밀도가 가장
                 // 높은 것. 그것도 없으면 처음 나온 것.
@@ -432,10 +451,24 @@ fn read_config(body: &[u8], at: usize) -> Result<Config> {
         Some(&[a, b]) => u16::from_le_bytes([a, b]),
         _ => 0,
     };
+    // 버전 칸(24~25번째 바이트)만 차 있고 나머지가 모두 0이면 버전 조건뿐이다.
+    let version = match bytes.get(24..26) {
+        Some(&[a, b])
+            if bytes
+                .iter()
+                .enumerate()
+                .skip(4)
+                .all(|(index, &byte)| byte == 0 || index == 24 || index == 25) =>
+        {
+            u16::from_le_bytes([a, b])
+        }
+        _ => 0,
+    };
     Ok(Config {
         is_default,
         language,
         density,
+        version,
     })
 }
 

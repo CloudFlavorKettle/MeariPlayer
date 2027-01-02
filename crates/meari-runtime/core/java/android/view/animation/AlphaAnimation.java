@@ -4,12 +4,34 @@
  */
 package android.view.animation;
 
-/** 비침을 바꾸는 움직임. 메아리는 옛 방식의 움직임을 그리지 않는다: 알림만 제때 온다. */
+/** 서서히 나타나거나 사라지는 움직임. */
 public class AlphaAnimation extends Animation {
+    private float from = 1;
+    private float to = 1;
+
     public AlphaAnimation(android.content.Context context, android.util.AttributeSet attrs) {
         super(context, attrs);
+        if (attrs != null) {
+            from = attrs.getAttributeFloatValue(null, "fromAlpha", 1.0f);
+            to = attrs.getAttributeFloatValue(null, "toAlpha", 1.0f);
+        }
     }
 
     public AlphaAnimation(float fromAlpha, float toAlpha) {
+        from = fromAlpha;
+        to = toAlpha;
+    }
+
+    protected void shapeAt(float time, float[] shape, int width, int height, int parentWidth,
+            int parentHeight) {
+        shape[0] *= Math.max(0, Math.min(1, from + (to - from) * time));
+    }
+
+    public boolean willChangeTransformationMatrix() {
+        return false;
+    }
+
+    public boolean willChangeBounds() {
+        return false;
     }
 }

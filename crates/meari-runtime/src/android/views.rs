@@ -72,8 +72,21 @@ pub(crate) fn with_constructors(class: NativeClass, widget: fn() -> Widget) -> N
         )
 }
 
-/// 뷰의 모양 값(비침, 옮기기, 늘이기, 돌리기)을 읽고 쓰는 메서드들. 값은 기억하지만, 비침이
-/// 0인 뷰를 그리지 않는 것 말고는 아직 그리기에 쓰지 않는다.
+/// 뷰에 걸린 옛 방식의 움직임을 그만두게 하고 그 모양을 거둔다.
+fn stop_animation(runtime: &mut Runtime, target: ObjRef) -> Result<()> {
+    let data = view_mut(runtime, target)?;
+    let old = data.animation.take();
+    if data.motion.take().is_some() {
+        runtime.request_redraw();
+    }
+    if let Some(old) = old {
+        runtime.call_virtual(old, "cancel()V", &[])?;
+    }
+    Ok(())
+}
+
+/// 뷰의 모양 값(비침, 옮기기, 늘이기, 돌리기)을 읽고 쓰는 메서드들. 그릴 때와 눌린 자리를
+/// 찾을 때 쓰인다 (`ui::shape_of`).
 fn shape_methods(mut class: NativeClass) -> NativeClass {
     const NAMES: [(&str, &str, usize); 6] = [
         ("setAlpha", "getAlpha", 0),
@@ -90,12 +103,7 @@ fn shape_methods(mut class: NativeClass) -> NativeClass {
                 let data = view_mut(runtime, this(args))?;
                 if data.shape[slot] != value {
                     data.shape[slot] = value;
-                    // 보이는 것이 달라질 때만 다시 그린다 (지금은 비침이 0을 넘나들 때뿐이다).
-                    if slot == 0 {
-                        runtime.request_redraw();
-                    } else {
-                        runtime.notice(format!("View.{setter} (모양은 바뀌지 않습니다)"));
-                    }
+                    runtime.request_redraw();
                 }
                 Ok(None)
             })
@@ -111,6 +119,7 @@ fn shape_methods(mut class: NativeClass) -> NativeClass {
                 let base = if slot == 1 { offset.0 } else { offset.1 };
                 let value = crate::native::float(args, 1) - base as f32;
                 view_mut(runtime, this(args))?.shape[slot] = value;
+                runtime.request_redraw();
                 Ok(None)
             })
             .method(getter, "()F", move |runtime, args| {
@@ -120,9 +129,44 @@ fn shape_methods(mut class: NativeClass) -> NativeClass {
                 Ok(Some(Value::Float(base as f32 + moved)))
             });
     }
+    // 늘이고 돌릴 때의 가운데. 정하지 않았으면 뷰의 한가운데다.
+    for (setter, getter, horizontal) in [
+        ("setPivotX", "getPivotX", true),
+        ("setPivotY", "getPivotY", false),
+    ] {
+        class = class
+            .method(setter, "(F)V", move |runtime, args| {
+                let value = crate::native::float(args, 1);
+                let data = view_mut(runtime, this(args))?;
+                let middle = (
+                    data.frame.width as f32 / 2.0,
+                    data.frame.height as f32 / 2.0,
+                );
+                let mut pivot = data.pivot.unwrap_or(middle);
+                if horizontal {
+                    pivot.0 = value;
+                } else {
+                    pivot.1 = value;
+                }
+                data.pivot = Some(pivot);
+                runtime.request_redraw();
+                Ok(None)
+            })
+            .method(getter, "()F", move |runtime, args| {
+                let data = view(runtime, this(args))?;
+                let middle = (
+                    data.frame.width as f32 / 2.0,
+                    data.frame.height as f32 / 2.0,
+                );
+                let pivot = data.pivot.unwrap_or(middle);
+                Ok(Some(Value::Float(if horizontal {
+                    pivot.0
+                } else {
+                    pivot.1
+                })))
+            });
+    }
     for getter in [
-        "getPivotX",
-        "getPivotY",
         "getElevation",
         "getTranslationZ",
         "getRotationX",
@@ -561,12 +605,7 @@ pub(crate) fn register(runtime: &mut Runtime) -> Result<()> {
                 ("setTranslationZ", "(F)V"),
                 ("setRotationX", "(F)V"),
                 ("setRotationY", "(F)V"),
-                ("setPivotX", "(F)V"),
-                ("setPivotY", "(F)V"),
                 ("setCameraDistance", "(F)V"),
-                ("setAnimation", "(Landroid/view/animation/Animation;)V"),
-                ("getAnimation", "()Landroid/view/animation/Animation;"),
-                ("clearAnimation", "()V"),
                 ("requestFocusFromTouch", "()Z"),
                 ("onSaveInstanceState", "()Landroid/os/Parcelable;"),
                 ("onRestoreInstanceState", "(Landroid/os/Parcelable;)V"),
@@ -1135,13 +1174,43 @@ pub(crate) fn register(runtime: &mut Runtime) -> Result<()> {
             "startAnimation",
             "(Landroid/view/animation/Animation;)V",
             |runtime, args| {
+                let target = this(args);
+                stop_animation(runtime, target)?;
                 if let Some(animation) = reference(args, 1) {
-                    runtime.notice("View.startAnimation (움직임은 보이지 않습니다)");
-                    runtime.call_virtual(animation, "begin()V", &[])?;
+                    view_mut(runtime, target)?.animation = Some(animation);
+                    let key = "begin(Landroid/view/View;)V";
+                    runtime.call_virtual(animation, key, &[target.into()])?;
                 }
                 Ok(None)
             },
         )
+        // 폰에서는 다음에 그릴 때 시작한다. 메아리는 맡기는 그 자리에서 시작한다.
+        .method(
+            "setAnimation",
+            "(Landroid/view/animation/Animation;)V",
+            |runtime, args| {
+                let target = this(args);
+                stop_animation(runtime, target)?;
+                if let Some(animation) = reference(args, 1) {
+                    view_mut(runtime, target)?.animation = Some(animation);
+                    let key = "begin(Landroid/view/View;)V";
+                    runtime.call_virtual(animation, key, &[target.into()])?;
+                }
+                Ok(None)
+            },
+        )
+        .method(
+            "getAnimation",
+            "()Landroid/view/animation/Animation;",
+            |runtime, args| {
+                let animation = view(runtime, this(args))?.animation;
+                Ok(Some(Value::Ref(animation)))
+            },
+        )
+        .method("clearAnimation", "()V", |runtime, args| {
+            stop_animation(runtime, this(args))?;
+            Ok(None)
+        })
         .method(
             "animate",
             "()Landroid/view/ViewPropertyAnimator;",
@@ -1298,6 +1367,7 @@ pub(crate) fn register(runtime: &mut Runtime) -> Result<()> {
             "ViewGroup",
             &[
                 ("setClipChildren", "(Z)V"),
+                ("setScrollContainer", "(Z)V"),
                 ("setClipToPadding", "(Z)V"),
                 ("setDescendantFocusability", "(I)V"),
                 (

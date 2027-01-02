@@ -60,6 +60,12 @@ public final class Host {
     /** 받아 주기만 하고 하는 일이 없는 기능의 이름을 적어 둔다. */
     public static native void notice(String what);
 
+    /** 뷰에 옛 방식 움직임의 지금 모양을 건다: shape[0]은 비침, [1..7]은 변환. */
+    public static native void setMotion(android.view.View view, float[] shape);
+
+    /** 뷰에 걸린 움직임의 모양을 거둔다. */
+    public static native void clearMotion(android.view.View view);
+
     /** 앱이 시작한 뒤 흐른 시간(밀리초). */
     public static native long uptimeMillis();
 
