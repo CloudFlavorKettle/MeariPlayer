@@ -307,6 +307,17 @@ pub(crate) fn register(runtime: &mut Runtime) -> Result<()> {
                 runtime.call(&descriptor, "<init>()V", &[object.into()])?;
                 Ok(Some(object.into()))
             })
+            .method(
+                "getResourceAsStream",
+                "(Ljava/lang/String;)Ljava/io/InputStream;",
+                |runtime, args| {
+                    runtime.call(
+                        "Ljava/lang/ClassLoader;",
+                        "classResource(Ljava/lang/Class;Ljava/lang/String;)Ljava/io/InputStream;",
+                        args,
+                    )
+                },
+            )
             .method("getSimpleName", "()Ljava/lang/String;", |runtime, args| {
                 let class = class_of_mirror(runtime, this(args))?;
                 let descriptor = runtime.class(class).descriptor.clone();

@@ -4,10 +4,45 @@
  */
 package java.util.function;
 
-/**
- * 람다로 쓰는 인터페이스. 메서드는 하나뿐이다: 요즘 자바에 있는 덧붙은 메서드(andThen 등)는
- * 없다.
- */
+/** 값 하나를 받아 값 하나를 내는 것. 람다로 쓴다. */
 public interface Function<T, R> {
     R apply(T t);
+
+    /** before를 먼저 하고 그 결과에 이것을 한다. */
+    default <V> Function<V, R> compose(final Function<? super V, ? extends T> before) {
+        if (before == null) {
+            throw new NullPointerException();
+        }
+        final Function<T, R> self = this;
+        return new Function<V, R>() {
+            @Override
+            public R apply(V v) {
+                return self.apply(before.apply(v));
+            }
+        };
+    }
+
+    /** 이것을 먼저 하고 그 결과에 after를 한다. */
+    default <V> Function<T, V> andThen(final Function<? super R, ? extends V> after) {
+        if (after == null) {
+            throw new NullPointerException();
+        }
+        final Function<T, R> self = this;
+        return new Function<T, V>() {
+            @Override
+            public V apply(T t) {
+                return after.apply(self.apply(t));
+            }
+        };
+    }
+
+    /** 받은 것을 그대로 내는 것. */
+    static <T> Function<T, T> identity() {
+        return new Function<T, T>() {
+            @Override
+            public T apply(T t) {
+                return t;
+            }
+        };
+    }
 }

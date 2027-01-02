@@ -4,10 +4,20 @@
  */
 package java.util.function;
 
-/**
- * 람다로 쓰는 인터페이스. 메서드는 하나뿐이다: 요즘 자바에 있는 덧붙은 메서드(andThen 등)는
- * 없다.
- */
+/** 값 둘을 받아 값 하나를 내는 것. 람다로 쓴다. */
 public interface BiFunction<T, U, R> {
     R apply(T t, U u);
+
+    default <V> BiFunction<T, U, V> andThen(final Function<? super R, ? extends V> after) {
+        if (after == null) {
+            throw new NullPointerException();
+        }
+        final BiFunction<T, U, R> self = this;
+        return new BiFunction<T, U, V>() {
+            @Override
+            public V apply(T t, U u) {
+                return after.apply(self.apply(t, u));
+            }
+        };
+    }
 }

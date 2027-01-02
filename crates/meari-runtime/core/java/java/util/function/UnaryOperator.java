@@ -4,9 +4,14 @@
  */
 package java.util.function;
 
-/**
- * 람다로 쓰는 인터페이스. 메서드는 하나뿐이다: 요즘 자바에 있는 덧붙은 메서드(andThen 등)는
- * 없다.
- */
+/** 값 하나를 받아 같은 종류의 값을 내는 것. 람다로 쓴다. */
 public interface UnaryOperator<T> extends Function<T, T> {
+    static <T> UnaryOperator<T> identity() {
+        return new UnaryOperator<T>() {
+            @Override
+            public T apply(T t) {
+                return t;
+            }
+        };
+    }
 }

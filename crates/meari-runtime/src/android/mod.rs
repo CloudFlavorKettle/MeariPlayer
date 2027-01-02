@@ -917,9 +917,31 @@ const LIGHT_THEMES: &[u32] = &[
     0x010302d2, 0x010302d5,
 ];
 
+/// 테마가 정하는 창 바탕색의 속성들: `android:windowBackground`, `android:colorBackground`.
+const WINDOW_BACKGROUND_ATTRS: [u32; 2] = [0x0101_0054, 0x0101_0031];
+
+/// 스타일에 적힌 창 바탕색 (색이거나 색을 가리키는 것일 때만).
+fn style_window_color(
+    resources: &meari_apk::Resources,
+    items: &[(u32, meari_apk::ResValue)],
+) -> Option<u32> {
+    WINDOW_BACKGROUND_ATTRS.iter().find_map(|attr| {
+        let (_, value) = items.iter().find(|(name, _)| name == attr)?;
+        match value {
+            meari_apk::ResValue::Color(color) => Some(*color),
+            meari_apk::ResValue::Reference(id) => match resources.resolve(*id) {
+                Some(meari_apk::ResValue::Color(color)) => Some(*color),
+                _ => None,
+            },
+            _ => None,
+        }
+    })
+}
+
 /// 매니페스트의 테마가 어두운 바탕인가. 앱의 스타일이면 물려받은 스타일을 따라
-/// 올라가 안드로이드의 테마를 찾는다. 테마를 정하지 않은 앱은 밝은 바탕으로 둔다
-/// (폰에서는 안드로이드 버전에 따라 다르다).
+/// 올라가 안드로이드의 테마를 찾는다. 가는 길에 앱의 스타일이 창 바탕색을 정해 두었으면 그
+/// 색이 어두운지로 답한다 (어두운 테마를 물려받고 바탕만 희게 한 앱의 글자가 희지 않게).
+/// 테마를 정하지 않은 앱은 밝은 바탕으로 둔다 (폰에서는 안드로이드 버전에 따라 다르다).
 pub fn theme_is_dark(
     resources: &meari_apk::Resources,
     theme: Option<&meari_apk::axml::Value>,
@@ -933,7 +955,20 @@ pub fn theme_is_dark(
             return !LIGHT_THEMES.contains(&id);
         }
         match resources.get(id) {
-            Some(meari_apk::ResValue::Bag { parent, .. }) if *parent != 0 => id = *parent,
+            Some(meari_apk::ResValue::Bag { parent, items }) => {
+                if let Some(color) = style_window_color(resources, items) {
+                    // 비치는 바탕은 무엇이 비칠지 몰라 따지지 않는다.
+                    if color >> 24 == 0xFF {
+                        let (r, g, b) = (color >> 16 & 0xFF, color >> 8 & 0xFF, color & 0xFF);
+                        let dark = (r * 299 + g * 587 + b * 114) / 1000 < 128;
+                        return dark;
+                    }
+                }
+                if *parent == 0 {
+                    return false;
+                }
+                id = *parent;
+            }
             Some(meari_apk::ResValue::Reference(next)) => id = *next,
             _ => return false,
         }

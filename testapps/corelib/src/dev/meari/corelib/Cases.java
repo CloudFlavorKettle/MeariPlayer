@@ -2582,4 +2582,141 @@ public class Cases {
         out.append(!Arrays.equals(bytes, again));
         return out.toString();
     }
+
+    /** 요즘 자바가 Map·List·Comparator 등에 덧붙인 메서드와 Optional. */
+    public static String newerCollectionMethods() {
+        StringBuilder out = new StringBuilder();
+        Map<String, Integer> map = new java.util.TreeMap<String, Integer>();
+        out.append(map.putIfAbsent("a", 1)).append(map.putIfAbsent("a", 2));
+        out.append(map.getOrDefault("b", 7)).append(map.getOrDefault("a", 7));
+        out.append(map.computeIfAbsent("b", key -> key.length() + 9));
+        out.append(map.computeIfPresent("b", (key, old) -> old + 1));
+        out.append(map.computeIfPresent("zz", (key, old) -> old + 1));
+        out.append(map.compute("c", (key, old) -> old == null ? 100 : old + 1));
+        out.append(map.compute("c", (key, old) -> old == null ? 100 : old + 1));
+        out.append(map.merge("c", 5, (x, y) -> x * y)).append(map.merge("d", 5, (x, y) -> x * y));
+        out.append(map.merge("d", 5, (x, y) -> null)).append(map.containsKey("d"));
+        out.append(map.remove("a", 2)).append(map.remove("a", 1));
+        out.append(map.replace("b", 40)).append(map.replace("nope", 40));
+        out.append(map.replace("b", 40, 41)).append(map.replace("b", 40, 42));
+        map.replaceAll((key, value) -> value + key.length());
+        final StringBuilder seen = new StringBuilder();
+        map.forEach((key, value) -> seen.append(key).append('=').append(value).append(','));
+        out.append(' ').append(seen).append(map);
+
+        List<String> list = new ArrayList<String>(Arrays.asList("pear", "fig", "apple", "kiwi"));
+        out.append(' ').append(list.removeIf(word -> word.length() == 3));
+        list.replaceAll(word -> word.toUpperCase(java.util.Locale.ROOT));
+        list.sort(java.util.Comparator.comparing(String::length));
+        out.append(list);
+        list.sort(java.util.Comparator.<String>naturalOrder().reversed());
+        out.append(list);
+        list.sort(java.util.Comparator.comparingInt((String word) -> word.charAt(1))
+                .thenComparing(java.util.Comparator.<String>reverseOrder()));
+        out.append(list);
+        final StringBuilder each = new StringBuilder();
+        list.forEach(word -> each.append(word.charAt(0)));
+        java.util.Iterator<String> rest = list.iterator();
+        rest.next();
+        rest.forEachRemaining(word -> each.append(word.length()));
+        out.append(each);
+
+        java.util.Optional<String> some = java.util.Optional.of("값");
+        java.util.Optional<String> none = java.util.Optional.empty();
+        out.append(' ').append(some.isPresent()).append(none.isPresent()).append(some.get());
+        out.append(none.orElse("없음")).append(some.map(text -> text + "!").orElse("?"));
+        out.append(java.util.Optional.ofNullable((String) null).isPresent());
+        out.append(some.filter(text -> text.isEmpty()).isPresent()).append(some).append(none);
+        try {
+            none.get();
+        } catch (java.util.NoSuchElementException e) {
+            out.append(" 비었음");
+        }
+        out.append(Integer.compareUnsigned(-1, 1)).append(Integer.toUnsignedLong(-1));
+        out.append(Integer.divideUnsigned(-2, 3)).append(Long.compareUnsigned(-1L, 1L));
+        out.append(java.util.Objects.isNull(null)).append(java.util.Objects.nonNull(null));
+        out.append(Character.getType('a')).append(Character.getType('가'))
+                .append(Character.getType('1')).append(Character.getType(' '));
+        return out.toString();
+    }
+
+    /** 새 방식의 날짜·시각 (java.time). 이 컴퓨터의 시간대와 지금 시각에는 기대지 않는다. */
+    public static String javaTime() {
+        StringBuilder out = new StringBuilder();
+        java.time.LocalDate date = java.time.LocalDate.of(2024, 1, 31);
+        out.append(date).append(' ').append(date.plusMonths(1)).append(' ')
+                .append(date.plusDays(30)).append(' ').append(date.minusYears(24).plusDays(29))
+                .append(' ').append(date.getDayOfWeek()).append(date.getDayOfYear())
+                .append(date.isLeapYear()).append(date.lengthOfMonth())
+                .append(date.toEpochDay()).append(java.time.LocalDate.ofEpochDay(-1))
+                .append(java.time.LocalDate.ofEpochDay(-719528)).append(date.getMonth())
+                .append(date.withDayOfMonth(5).isBefore(date))
+                .append(java.time.temporal.ChronoUnit.DAYS.between(
+                        java.time.LocalDate.of(1999, 12, 31), date))
+                .append(java.time.temporal.ChronoUnit.MONTHS.between(
+                        java.time.LocalDate.of(2023, 3, 31), date));
+        try {
+            java.time.LocalDate.of(2023, 2, 29);
+        } catch (java.time.DateTimeException e) {
+            out.append(" 없는날");
+        }
+        java.time.LocalTime time = java.time.LocalTime.of(23, 59, 30);
+        out.append(' ').append(time).append(time.plusSeconds(45)).append(time.minusHours(25))
+                .append(java.time.LocalTime.of(7, 5)).append(java.time.LocalTime.parse("10:15:30.5"))
+                .append(time.toSecondOfDay());
+        java.time.LocalDateTime when = java.time.LocalDateTime.of(2024, 2, 28, 23, 30);
+        out.append(' ').append(when).append(' ').append(when.plusMinutes(45)).append(' ')
+                .append(when.plusHours(-48)).append(' ')
+                .append(when.toEpochSecond(java.time.ZoneOffset.UTC)).append(' ')
+                .append(java.time.LocalDateTime.parse("2001-02-03T04:05:06").plusNanos(1500000000L))
+                .append(java.time.temporal.ChronoUnit.HOURS.between(when, when.plusDays(2)));
+
+        java.time.Duration span = java.time.Duration.ofSeconds(29172).plusMillis(345);
+        out.append(' ').append(span).append(span.toMinutes()).append(' ').append(span.toMillis())
+                .append(java.time.Duration.ofMillis(-1500)).append(java.time.Duration.ZERO)
+                .append(java.time.Duration.ofHours(49)).append(span.negated())
+                .append(java.time.Duration.ofMinutes(90).compareTo(java.time.Duration.ofHours(1)))
+                .append(java.time.Duration.between(when, when.plusSeconds(61)))
+                .append(java.time.Duration.ofSeconds(3, 999999999).multipliedBy(3))
+                .append(java.time.Duration.ofSeconds(10).dividedBy(4));
+
+        java.time.Instant instant = java.time.Instant.ofEpochMilli(1700000000123L);
+        out.append(' ').append(instant).append(instant.getEpochSecond()).append(instant.getNano())
+                .append(instant.plusSeconds(86400).toEpochMilli())
+                .append(java.time.Instant.EPOCH).append(java.time.Instant.ofEpochSecond(-1))
+                .append(java.time.Instant.parse("2020-02-29T12:00:00Z").toEpochMilli())
+                .append(instant.isAfter(java.time.Instant.EPOCH));
+        java.time.ZoneId seoul = java.time.ZoneId.of("Asia/Seoul");
+        java.time.ZonedDateTime zoned = instant.atZone(seoul);
+        out.append(' ').append(zoned).append(zoned.getHour()).append(zoned.getOffset())
+                .append(zoned.toInstant().equals(instant))
+                .append(zoned.withZoneSameInstant(java.time.ZoneOffset.UTC))
+                .append(java.time.ZonedDateTime.of(when, java.time.ZoneOffset.ofHours(-5))
+                        .toEpochSecond())
+                .append(java.time.ZoneOffset.ofHoursMinutes(5, 30))
+                .append(java.time.ZoneOffset.of("-03:30").getTotalSeconds());
+
+        java.time.format.DateTimeFormatter shape = java.time.format.DateTimeFormatter.ofPattern(
+                "yyyy/MM/dd HH:mm:ss EEE MMM", java.util.Locale.US);
+        out.append(' ').append(when.format(shape)).append('|')
+                .append(zoned.format(java.time.format.DateTimeFormatter.ofPattern(
+                        "d MMMM yyyy h:mm a", java.util.Locale.US)))
+                .append('|').append(java.time.format.DateTimeFormatter.ISO_LOCAL_DATE.format(when))
+                .append('|').append(java.time.LocalDate.parse("03.02.2001",
+                        java.time.format.DateTimeFormatter.ofPattern("dd.MM.yyyy")))
+                .append('|').append(java.time.LocalDateTime.parse("2001-02-03 04:05",
+                        java.time.format.DateTimeFormatter.ofPattern("yyyy-MM-dd HH:mm")))
+                .append('|').append(java.time.DayOfWeek.SUNDAY.plus(1))
+                .append(java.time.Month.FEBRUARY.length(true))
+                .append(java.time.DayOfWeek.MONDAY.getDisplayName(
+                        java.time.format.TextStyle.SHORT, java.util.Locale.US))
+                .append(java.time.Month.of(12).getDisplayName(
+                        java.time.format.TextStyle.FULL, java.util.Locale.US));
+        try {
+            java.time.LocalDate.parse("2001-2-3");
+        } catch (java.time.format.DateTimeParseException e) {
+            out.append(" 못읽음");
+        }
+        return out.toString();
+    }
 }

@@ -547,6 +547,78 @@ ARM 번역, .so 로딩, OpenGL ES, 구글 플레이 서비스, 게임 호환, �
   - 다음에 넓힌다면: `java.util.concurrent`와 약한 참조가 가장 많은 앱의 첫 걸림돌이다 (AndroidX를
     담아 온 앱은 거의 모두 여기서 멈춘다). 그다음이 리플렉션의 생성자, 색의 흐름, 움직임이다.
 
+### 안 켜지는 앱의 걸림돌 치우기: 요즘 자바 메서드, java.time, 파일 채널, DOM (완료)
+- 받아 둔 97개를 창 없이 켜 봤을 때 오류 없이 켜지는 앱: 81 → 85. 전에 켜지던 81개의 화면은
+  그대로다. 남은 12개: OpenGL 3(하지 않는다), 열 화면이 없는 앱 3, 그리고 아래 "아직 막는 것" 6.
+- 새로 켜지는 앱 (F-Droid의 오픈소스 앱. 저장소에 넣지 않는다. 폰 모양 창의 Wine에서 봤다):
+  - Equate(`com.llamacorp.equate`. 계산기 겸 단위 바꾸기. 옛 지원 라이브러리의 RecyclerView를
+    쓴다): 안내 대화 상자 → 단추판이 나오고, 4 + 5 = 을 누르면 9가 나온다. 단위 바꾸기와 지난
+    셈의 목록은 보지 않았다.
+  - Diary(`org.billthefarmer.diary`): 꾸밈 글(markdown)로 된 첫 화면이 제목·목록으로 나온다.
+    글쓰기(연필 단추)와 달력은 눌러 보지 않았다.
+  - Geological Time Scale(`org.tengel.timescale`): 색칠된 지질 시대 표가 나온다. 칸이 좁아
+    이름이 잘리고 머리 줄이 접힌다. 줄을 눌러 보지 않았다.
+  - Micro Timer(`dubrowgn.microtimer`): 오류 없이 켜지지만 **숫자판이 보이지 않는다** (줄 둘만
+    보이는 흰 화면. 창 없이 돌리면 단추들이 있기는 하다: 글자와 바탕의 색이 틀린 것으로 보인다).
+- 요즘 자바가 옛 클래스에 덧붙인 메서드: 가져온 AOSP 클래스(안드로이드 6.0)에는 없는 것들이다.
+  소스를 고치지 않고 런타임이 그 클래스·인터페이스에 덧붙인다 (`Runtime::forward_method`. 자바로
+  쓴 `dev.meari.runtime.Newer`의 static 메서드로 넘긴다. 인터페이스에 덧붙인 것은 본문 있는
+  메서드가 되어, 그것을 구현한 모든 클래스에서 불린다).
+  - `Map`: `getOrDefault`·`putIfAbsent`·`computeIfAbsent`·`computeIfPresent`·`compute`·`merge`·
+    `forEach`·`replaceAll`·`remove(키, 값)`·`replace` 둘. `Iterable.forEach`,
+    `Collection.removeIf`, `List.replaceAll`·`sort`, `Iterator.forEachRemaining`.
+  - `Comparator`: `reversed`·`thenComparing` 둘, static `naturalOrder`·`reverseOrder`·`comparing` 둘·
+    `comparingInt`. `Objects.isNull`·`nonNull`·`requireNonNullElse`. `Integer`·`Long`의 부호 없는
+    셈(`compareUnsigned`, `divideUnsigned`, `toUnsignedString` 등).
+  - `java.util.function`의 여섯(`Function`, `Predicate`, `Consumer`, `BiFunction`, `BiConsumer`,
+    `UnaryOperator`)에 덧붙은 메서드(`andThen`, `negate`, `identity` 등), `java.util.Optional`.
+  - 폰과 다른 점: `ConcurrentHashMap` 등도 이 보통 구현을 쓴다 (메아리의 스레드는 한 번에 하나만
+    돌아서 결과는 같다). 스트림(`java.util.stream`)은 여전히 없다.
+- 새 방식의 날짜·시각 (`java.time`; 직접 썼다. 원본은 GPL 계열이다): `Instant`, `Duration`,
+  `LocalDate`, `LocalTime`, `LocalDateTime`, `ZonedDateTime`, `ZoneId`·`ZoneOffset`, `Clock`,
+  `DayOfWeek`, `Month`, `ChronoUnit`, `DateTimeFormatter`(`ofPattern`, ISO 모양 몇 가지, 언어에 맞춘
+  모양)와 그 곁의 인터페이스·예외.
+  - 시간대는 옛 방식(`TimeZone`)이 아는 것만 안다: 이 컴퓨터의 시간대, UTC, "+09:00" 꼴, 여름
+    시간이 없는 26곳. 모르는 이름은 폰과 달리 오류가 아니라 GMT가 된다.
+  - `DateTimeFormatter`의 밑은 옛 방식의 `SimpleDateFormat`이다: 둘이 함께 아는 모양 글자(y M d H
+    h m s S a E)만 제대로 되고, 시간대 글자는 "GMT+09:00" 꼴이며, 나노초는 밀리초까지만 쓴다.
+    `[ ]`(있어도 되고 없어도 되는 부분)은 없는 셈 친다. `DateTimeFormatterBuilder`는 없다.
+  - 없는 것: `Period`, `OffsetDateTime`, `Year`·`YearMonth`, `TemporalAdjusters`, `WeekFields`,
+    시간대의 규칙(`ZoneRules`), 옛 방식과 오가기(`Date.from`, `Date.toInstant`),
+    `Duration.parse`. `ChronoUnit`의 달·해 사이 세기는 날짜에만 된다.
+- 파일 채널 (`java.nio.channels`의 `FileChannel`·`FileLock`과 인터페이스들; 직접 썼다):
+  `FileInputStream`·`FileOutputStream`의 `getChannel()`이 그 스트림을 차례로 읽고 쓰는 채널을
+  준다. 잠금(`lock`·`tryLock`)은 언제나 얻는다 (메아리에서는 앱 폴더를 그 앱 혼자 쓴다). 자리
+  옮기기(`position(자리)`), 메모리에 잇기(`map`), 자르기(`truncate`), 채널끼리 옮기기는 없다.
+  데이터베이스 부품(Room)이 잠금 파일에 이것을 쓴다.
+- XML을 나무로 읽기 (`org.w3c.dom`, `javax.xml.parsers`의 `DocumentBuilder`; 직접 썼다): 밑에서
+  읽는 것은 가져온 kXML 파서다. 요소·속성·글·주석을 읽고 걷고(`getElementsByTagName`,
+  `getAttribute`, `getTextContent` 등) 고친다. 이름 공간을 따지는 메서드, 문서 종류 선언(DTD),
+  XML로 다시 쓰기(`Transformer`), XPath, SAX 읽기는 없다.
+- 그 밖에 메운 것:
+  - `ViewStub`(나중에 부풀리는 자리. `inflate()`·`setVisibility`가 그 자리에 화면 XML을 넣는다),
+    `AnimationDrawable`(장마다 정한 시간만큼 보이며 넘어간다),
+    `ViewGroup`의 자식을 잠깐 떼었다 붙이기(`detachViewFromParent`, `attachViewToParent`,
+    `removeViewInLayout`, `addViewInLayout` 등: 빼고 넣는 것과 같다)·`bringChildToFront`.
+  - `TextView.getLayout()`이 null 대신 어림한 줄 모양(`android.text.Layout`·`StaticLayout`)을
+    준다: 줄 바꿈 글자로만 줄을 나누고(너비를 넘어 접힌 줄은 모른다) 줄 높이와 글자의 가로
+    자리는 어림값이다. `getCurrentTextColor`·`getTextColors`, `setTextColor(ColorStateList)`.
+  - `Character.getType`(유니코드 갈래. `unicode-general-category` 크레이트),
+    `Class.getResourceAsStream`·`ClassLoader.getResourceAsStream`(APK 안의 파일을 연다),
+    `MimeTypeMap`(흔한 확장자 몇 가지), `Intent`에 정수·실수 등의 배열 담기.
+  - 테마가 어두운지: 앱의 테마가 창 바탕색(`windowBackground`·`colorBackground`)을 색으로 정해
+    두었으면 물려받은 안드로이드 테마 대신 그 색이 어두운지로 정한다 (어두운 테마를 물려받고
+    바탕만 밝게 한 앱의 글자가 희게 나오지 않게). 받아 둔 앱 가운데 답이 달라지는 것은 둘이다.
+- 확인: 진짜 자바와 비교하는 검사 2개(`newerCollectionMethods`, `javaTime`. 검사는 72개가 됐다),
+  실제 앱(위), 받아 둔 97개를 다시 켜 본 것, 있던 테스트 전부.
+- 확인하지 못한 것: 파일 채널(Micro Timer가 이 길을 지나 켜진 것만 봤다), DOM을 고치는 쪽,
+  `ViewStub`·`AnimationDrawable`이 화면에 제대로 보이는지, 어림한 줄 모양의 값, `java.time`의
+  이 컴퓨터 시간대·여름 시간(검사는 서울과 UTC로만 했다), 테마 밝기 규칙이 바꾼 두 앱의 화면.
+- 아직 막는 것 (받아 둔 앱이 멈추는 곳): 주석을 읽는 리플렉션(EventBus: minos), 동적 대리 객체
+  (`java.lang.reflect.Proxy`: liftmath), `java.nio.file`·스트림(thenfold), `VarHandle`(nemi),
+  보안 연결(`javax.net.ssl`: 인터넷을 쓰는 앱이다), `Paint.getTextLocales`(Blitz: Compose로 만든
+  앱이다).
+
 ### 켜진 앱들 눌러 보며 고치기 (완료)
 - 켜지는 앱 81개의 첫 화면을 폰 모양 창의 Wine에서 모두 찍어 훑어보고, 틀린 것을 고쳤다. 받아 둔
   97개 가운데 오류 없이 켜지는 수는 81 그대로지만, "켜지기만 하고 빈 화면"이던 앱들이 내용을 보인다.

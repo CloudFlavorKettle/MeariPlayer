@@ -49,6 +49,16 @@ public class FileOutputStream extends OutputStream {
         fd.handle = 0;
     }
 
+    private java.nio.channels.FileChannel channel;
+
+    /** 이 스트림 위에 얹힌 파일 채널 (차례로 쓰기만 한다). */
+    public java.nio.channels.FileChannel getChannel() {
+        if (channel == null) {
+            channel = new java.nio.channels.FileChannel(null, this);
+        }
+        return channel;
+    }
+
     public final FileDescriptor getFD() throws IOException {
         return fd;
     }

@@ -4,10 +4,21 @@
  */
 package java.util.function;
 
-/**
- * 람다로 쓰는 인터페이스. 메서드는 하나뿐이다: 요즘 자바에 있는 덧붙은 메서드(andThen 등)는
- * 없다.
- */
+/** 값 둘을 받아 쓰는 것. 람다로 쓴다. */
 public interface BiConsumer<T, U> {
     void accept(T t, U u);
+
+    default BiConsumer<T, U> andThen(final BiConsumer<? super T, ? super U> after) {
+        if (after == null) {
+            throw new NullPointerException();
+        }
+        final BiConsumer<T, U> self = this;
+        return new BiConsumer<T, U>() {
+            @Override
+            public void accept(T t, U u) {
+                self.accept(t, u);
+                after.accept(t, u);
+            }
+        };
+    }
 }

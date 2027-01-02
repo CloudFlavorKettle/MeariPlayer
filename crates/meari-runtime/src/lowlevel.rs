@@ -82,6 +82,32 @@ fn write(runtime: &mut Runtime, args: &[Value], value: Value) -> Result<()> {
 }
 
 pub(crate) fn register(runtime: &mut Runtime) {
+    // 앱 파일(APK) 안의 파일 하나의 내용 (`ClassLoader.getResourceAsStream`의 밑). 없으면 null.
+    runtime.register_intrinsic(
+        "Ljava/lang/ClassLoader;",
+        "resourceBytes",
+        "(Ljava/lang/String;)[B",
+        |runtime, args| {
+            let path = match args.first() {
+                Some(Value::Ref(Some(text))) => runtime.string_value(*text),
+                _ => None,
+            };
+            let Some(path) = path else {
+                return Ok(Some(Value::NULL));
+            };
+            let Ok(bytes) = runtime.read_app_file(&path) else {
+                return Ok(Some(Value::NULL));
+            };
+            let class = runtime.find_class("[B")?;
+            let array = runtime.new_array(class, bytes.len() as i32)?;
+            if let Some(crate::ArrayData::Byte(slots)) = runtime.array_mut(array) {
+                for (slot, byte) in slots.iter_mut().zip(&bytes) {
+                    *slot = *byte as i8;
+                }
+            }
+            Ok(Some(array.into()))
+        },
+    );
     // 필드의 자리 번호. static 필드는 다루지 않는다 (안드로이드의 Unsafe에도 없다).
     runtime.register_intrinsic(
         UNSAFE,

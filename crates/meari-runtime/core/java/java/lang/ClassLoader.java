@@ -61,17 +61,43 @@ public abstract class ClassLoader {
     protected final void resolveClass(Class<?> type) {
     }
 
-    /** 클래스 곁에 둔 파일(자바 리소스)은 없다. */
+    /** 앱 파일(APK) 안의 그 경로에 든 파일의 내용. 없으면 null. */
+    private static native byte[] resourceBytes(String path);
+
+    /** 클래스 곁에 둔 파일(자바 리소스)의 주소는 내주지 못한다: 내용만 읽을 수 있다. */
     public URL getResource(String name) {
         return null;
     }
 
+    /** 클래스 곁에 둔 파일(자바 리소스): 앱 파일(APK) 안에서 그 경로의 파일을 읽는다. */
     public InputStream getResourceAsStream(String name) {
-        return null;
+        if (name == null) {
+            throw new NullPointerException();
+        }
+        while (name.startsWith("/")) {
+            name = name.substring(1);
+        }
+        byte[] bytes = resourceBytes(name);
+        return bytes == null ? null : new java.io.ByteArrayInputStream(bytes);
     }
 
     public static InputStream getSystemResourceAsStream(String name) {
-        return null;
+        return getSystemClassLoader().getResourceAsStream(name);
+    }
+
+    /** `Class.getResourceAsStream`: "/"로 시작하지 않으면 그 클래스의 꾸러미 폴더에서 찾는다. */
+    public static InputStream classResource(Class<?> type, String name) {
+        if (name == null) {
+            throw new NullPointerException();
+        }
+        if (!name.startsWith("/")) {
+            String className = type.getName();
+            int dot = className.lastIndexOf('.');
+            if (dot >= 0) {
+                name = className.substring(0, dot).replace('.', '/') + "/" + name;
+            }
+        }
+        return getSystemClassLoader().getResourceAsStream(name);
     }
 
     public static URL getSystemResource(String name) {

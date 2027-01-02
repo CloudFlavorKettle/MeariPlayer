@@ -82,6 +82,7 @@ const ATTR_LAYOUT_COLUMN_SPAN: u32 = 0x0101_037d;
 
 /// 뷰 클래스가 스스로 읽는 속성들 (자바로 쓴 뷰가 생성자에서 읽는다). 여기서는 넘긴다.
 const READ_BY_VIEWS: &[&str] = &[
+    "inflatedId",
     "src",
     "checked",
     "max",

@@ -379,6 +379,42 @@ public class Intent implements Parcelable {
         return extras == null ? null : extras.getStringArrayList(name);
     }
 
+    public Intent putExtra(String name, int[] value) {
+        extras().putIntArray(name, value);
+        return this;
+    }
+
+    public int[] getIntArrayExtra(String name) {
+        return extras == null ? null : extras.getIntArray(name);
+    }
+
+    public Intent putExtra(String name, long[] value) {
+        extras().putLongArray(name, value);
+        return this;
+    }
+
+    public long[] getLongArrayExtra(String name) {
+        return extras == null ? null : extras.getLongArray(name);
+    }
+
+    public Intent putExtra(String name, float[] value) {
+        extras().putFloatArray(name, value);
+        return this;
+    }
+
+    public float[] getFloatArrayExtra(String name) {
+        return extras == null ? null : extras.getFloatArray(name);
+    }
+
+    public Intent putExtra(String name, boolean[] value) {
+        extras().putBooleanArray(name, value);
+        return this;
+    }
+
+    public boolean[] getBooleanArrayExtra(String name) {
+        return extras == null ? null : extras.getBooleanArray(name);
+    }
+
     public Intent putExtra(String name, byte[] value) {
         extras().putByteArray(name, value);
         return this;

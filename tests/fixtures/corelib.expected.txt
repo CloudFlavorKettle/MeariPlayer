@@ -34,6 +34,7 @@ integerBasics	true true 1000 -1 -5 1000 1000.0 2147483647 -2147483648
 integerBits	8 8388608 4096 8 12 986880 15790080 251658255 -1
 integerParse	123 -2147483648 255 77 NFE NFE NFE NFE
 integerText	-12345 ff ffffffff 1010 100 -2147483648 42 7
+javaTime	2024-01-31 2024-02-29 2024-03-01 2000-02-29 WEDNESDAY31true31197531969-12-310000-01-01JANUARYtrue879710 없는날 23:59:3000:00:1522:59:3007:0510:15:30.50086370 2024-02-28T23:30 2024-02-29T00:15 2024-02-26T23:30 1709163000 2001-02-03T04:05:07.50048 PT8H6M12.345S486 29172345PT-1.5SPT0SPT49HPT-8H-6M-12.345S1PT1M1SPT11.999999997SPT2.5S 2023-11-14T22:13:20.123Z170000000012300000017000864001231970-01-01T00:00:00Z1969-12-31T23:59:59Z1582977600000true 2023-11-15T07:13:20.123+09:00[Asia/Seoul]7+09:00true2023-11-14T22:13:20.123Z1709181000+05:30-12600 2024/02/28 23:30:00 Wed Feb|15 November 2023 7:13 AM|2024-02-28|2001-02-03|2001-02-03T04:05|MONDAY29MonDecember 못읽음
 json	메아리 3 0.25 12345678901234 true true false 기본 -1 8|4 1 둘 3.5 false b null|줄/바꿈 A "따옴표" /|{"이름":"메아리","판":3,"비율":0.25,"큰수":12345678901234,"켜짐":true,"없음":null,"목록":[1,"둘",[3.5,false],{"a":"b"}],"글":"줄\n바꿈 A \"따옴표\" \/"}|[/  1,/  "둘",/  [/    3.5,/    false/  ],/  {/    "a": "b"/  }/]|{"b":1,"a":"x\ty","c":1.5,"d":null,"e":[1,true,"s",2],"f":[1,2],"g":["가",2,null],"h":[7,8,9]}|acdefgh 7 "따\"옴\\표" 3 {"k":[1,"v"]} 틀림 틀림 틀림 틀림 틀림 틀림 Value 메아리 at 이름 of type java.lang.String cannot be converted to int Forbidden numeric value: NaN
 linkedHashMap	{하나=10, 셋=3, 넷=4} [하나, 셋, 넷] [10, 3, 4]
 linkedListAndDeque	[-1, 0, 99, 1, 2, 3] -1 3 b a c 1 NSEE
@@ -41,6 +42,7 @@ longBasics	12000000000 -884901886 -9223372036854775808 2cb417800 5ighn9c 12 11 t
 math	7 3 -7 1.4142135623730951 1024.0 -1.0 1.0 3 -2 1 2.0 -1.0 0.0 5.0 3.0 180.0 909297.0 693147.0 7389056.0 463647.0
 moreStringMethods	4 4 true true 101 true World dc1ba< 6 1
 newerAdditions	3/1 -4/1 -4/-1 3/-1 2/0 -2/0 0/0 -2147483648/0 -2333333334/2 -9223372036854775808 0으로 520-199 넘침 넘침 -52561231123765 5325-2-3 <01가나567> 거꾸로aZZc|191[1, 2, 3, 4, 5, 6, 7, 4, 3, 2, 1, -2]1916909060 12867 1020304-2false1541 모자람 넘침 3212571 자리없음 201199|*34낱말true9
+newerCollectionMethods	null1711011null1001015055nullfalsefalsetrue11nulltruefalse b=42,c=506,{b=42, c=506} true[PEAR, KIWI, APPLE][PEAR, KIWI, APPLE][PEAR, KIWI, APPLE]PKA45 truefalse값없음값!falsefalseOptional[값]Optional.empty 비었음1429496729514316557641truefalse25912
 oldCollections	3 6 2 null true 3 npe true [z, a, b] a 2 z b ab 2
 printStream	안녕/7xtrue2.5/pi=003.1/1/null/A false
 readersAndWriters	5 [첫 줄][42 1.5][1+2=3][끝에서 둘째][마지막 (줄바꿈 없음)] abcde 5 -1

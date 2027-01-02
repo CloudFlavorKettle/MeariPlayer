@@ -4,10 +4,21 @@
  */
 package java.util.function;
 
-/**
- * 람다로 쓰는 인터페이스. 메서드는 하나뿐이다: 요즘 자바에 있는 덧붙은 메서드(andThen 등)는
- * 없다.
- */
+/** 값 하나를 받아 쓰는 것. 람다로 쓴다. */
 public interface Consumer<T> {
     void accept(T t);
+
+    default Consumer<T> andThen(final Consumer<? super T> after) {
+        if (after == null) {
+            throw new NullPointerException();
+        }
+        final Consumer<T> self = this;
+        return new Consumer<T>() {
+            @Override
+            public void accept(T t) {
+                self.accept(t);
+                after.accept(t);
+            }
+        };
+    }
 }

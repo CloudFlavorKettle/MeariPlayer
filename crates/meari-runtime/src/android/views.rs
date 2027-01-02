@@ -566,6 +566,35 @@ fn add_child_at(runtime: &mut Runtime, parent: ObjRef, child: ObjRef, index: i32
     Ok(())
 }
 
+/// 글자 뷰의 지금 글자색 (`0xAARRGGBB`): 앱이 정한 색, 없으면 테마의 글자색.
+fn current_text_color(runtime: &Runtime, object: ObjRef) -> Result<u32> {
+    let chosen = match &view(runtime, object)?.widget {
+        Widget::Text { color, .. } => *color,
+        _ => None,
+    };
+    Ok(chosen.unwrap_or(if runtime.dark_theme() {
+        0xFFFF_FFFF
+    } else {
+        0xFF00_0000
+    }))
+}
+
+/// 자식 `count`개를 `start`번째부터 뗀다.
+fn remove_range(
+    runtime: &mut Runtime,
+    parent: ObjRef,
+    start: i32,
+    count: i32,
+) -> Result<Option<Value>> {
+    let children = children_of(runtime, parent)?;
+    let start = usize::try_from(start).unwrap_or(0);
+    let count = usize::try_from(count).unwrap_or(0);
+    for &child in children.iter().skip(start).take(count) {
+        remove_child(runtime, parent, child)?;
+    }
+    Ok(None)
+}
+
 fn child_argument(runtime: &mut Runtime, args: &[Value]) -> Result<ObjRef> {
     match reference(args, 1) {
         Some(child) => Ok(child),
@@ -1773,6 +1802,112 @@ pub(crate) fn register(runtime: &mut Runtime) -> Result<()> {
             }
             Ok(None)
         })
+        // 자식을 잠깐 떼었다가 다시 붙이기 (목록 부품이 줄을 다시 쓸 때). 메아리에서는 빼고 넣는
+        // 것과 같다.
+        .method("detachViewFromParent", "(I)V", |runtime, args| {
+            let children = children_of(runtime, this(args))?;
+            if let Some(&child) = usize::try_from(int(args, 1))
+                .ok()
+                .and_then(|index| children.get(index))
+            {
+                remove_child(runtime, this(args), child)?;
+            }
+            Ok(None)
+        })
+        .method(
+            "detachViewFromParent",
+            "(Landroid/view/View;)V",
+            |runtime, args| {
+                if let Some(child) = reference(args, 1) {
+                    remove_child(runtime, this(args), child)?;
+                }
+                Ok(None)
+            },
+        )
+        .method("detachAllViewsFromParent", "()V", |runtime, args| {
+            for child in children_of(runtime, this(args))? {
+                remove_child(runtime, this(args), child)?;
+            }
+            Ok(None)
+        })
+        .method("detachViewsFromParent", "(II)V", |runtime, args| {
+            remove_range(runtime, this(args), int(args, 1), int(args, 2))
+        })
+        .method("removeViews", "(II)V", |runtime, args| {
+            remove_range(runtime, this(args), int(args, 1), int(args, 2))
+        })
+        .method("removeViewsInLayout", "(II)V", |runtime, args| {
+            remove_range(runtime, this(args), int(args, 1), int(args, 2))
+        })
+        .method(
+            "attachViewToParent",
+            "(Landroid/view/View;ILandroid/view/ViewGroup$LayoutParams;)V",
+            |runtime, args| {
+                let child = child_argument(runtime, args)?;
+                if reference(args, 3).is_some() {
+                    view_mut(runtime, child)?.layout_object = reference(args, 3);
+                }
+                add_child_at(runtime, this(args), child, int(args, 2))?;
+                Ok(None)
+            },
+        )
+        .method("removeDetachedView", "(Landroid/view/View;Z)V", |_, _| {
+            Ok(None)
+        })
+        .method(
+            "addViewInLayout",
+            "(Landroid/view/View;ILandroid/view/ViewGroup$LayoutParams;)Z",
+            |runtime, args| {
+                let child = child_argument(runtime, args)?;
+                view_mut(runtime, child)?.layout_object = reference(args, 3);
+                add_child_at(runtime, this(args), child, int(args, 2))?;
+                Ok(Some(Value::Int(1)))
+            },
+        )
+        .method(
+            "addViewInLayout",
+            "(Landroid/view/View;ILandroid/view/ViewGroup$LayoutParams;Z)Z",
+            |runtime, args| {
+                let child = child_argument(runtime, args)?;
+                view_mut(runtime, child)?.layout_object = reference(args, 3);
+                add_child_at(runtime, this(args), child, int(args, 2))?;
+                Ok(Some(Value::Int(1)))
+            },
+        )
+        .method(
+            "removeViewInLayout",
+            "(Landroid/view/View;)V",
+            |runtime, args| {
+                if let Some(child) = reference(args, 1) {
+                    remove_child(runtime, this(args), child)?;
+                }
+                Ok(None)
+            },
+        )
+        .method("removeAllViewsInLayout", "()V", |runtime, args| {
+            for child in children_of(runtime, this(args))? {
+                remove_child(runtime, this(args), child)?;
+            }
+            Ok(None)
+        })
+        // 자식을 맨 앞(맨 나중에 그려지는 자리)으로.
+        .method(
+            "bringChildToFront",
+            "(Landroid/view/View;)V",
+            |runtime, args| {
+                if let (Some(child), Widget::Group { children, .. }) = (
+                    reference(args, 1),
+                    &mut view_mut(runtime, this(args))?.widget,
+                ) {
+                    if let Some(at) = children.iter().position(|other| *other == child) {
+                        let moved = children.remove(at);
+                        children.push(moved);
+                    }
+                }
+                runtime.request_redraw();
+                Ok(None)
+            },
+        )
         .method("indexOfChild", "(Landroid/view/View;)I", |runtime, args| {
             let children = children_of(runtime, this(args))?;
             let at = children
@@ -2047,10 +2182,17 @@ pub(crate) fn register(runtime: &mut Runtime) -> Result<()> {
                     "setCompoundDrawablesRelative",
                     "(Landroid/graphics/drawable/Drawable;Landroid/graphics/drawable/Drawable;Landroid/graphics/drawable/Drawable;Landroid/graphics/drawable/Drawable;)V",
                 ),
-                // 줄을 어떻게 나눴는지 담은 것: 메아리는 그릴 때에만 줄을 나눠서 줄 것이 없다.
-                ("getLayout", "()Landroid/text/Layout;"),
             ],
         )
+        // 줄을 어떻게 나눴는지 담은 것. 메아리는 그릴 때에만 줄을 접으므로, 줄 바꿈 글자로만
+        // 나눈 어림한 것을 준다 (자바의 Layout).
+        .method("getLayout", "()Landroid/text/Layout;", |runtime, args| {
+            runtime.call(
+                "Landroid/text/Layout;",
+                "forView(Landroid/widget/TextView;)Landroid/text/Layout;",
+                &[Value::Ref(Some(this(args)))],
+            )
+        })
         .method(
             "setMinWidth",
             "(I)V",
@@ -2364,6 +2506,31 @@ pub(crate) fn register(runtime: &mut Runtime) -> Result<()> {
                 Ok(None)
             },
         )
+        // 지금의 글자색: 앱이 정한 색, 없으면 테마의 글자색.
+        .method("getCurrentTextColor", "()I", |runtime, args| {
+            let color = current_text_color(runtime, this(args))?;
+            Ok(Some(Value::Int(color as i32)))
+        })
+        .method("getCurrentHintTextColor", "()I", |runtime, _| {
+            let dark = runtime.dark_theme();
+            Ok(Some(Value::Int(if dark {
+                0xFF8A_8A8Au32 as i32
+            } else {
+                0xFF9E_9E9Eu32 as i32
+            })))
+        })
+        .method(
+            "getTextColors",
+            "()Landroid/content/res/ColorStateList;",
+            |runtime, args| {
+                let color = current_text_color(runtime, this(args))?;
+                runtime.call(
+                    "Landroid/content/res/ColorStateList;",
+                    "valueOf(I)Landroid/content/res/ColorStateList;",
+                    &[Value::Int(color as i32)],
+                )
+            },
+        )
         .method("getTextSize", "()F", |runtime, args| {
             let size = match view(runtime, this(args))?.widget {
                 Widget::Text { size, .. } => size.unwrap_or(super::ui::FONT_PX),
@@ -2410,6 +2577,24 @@ pub(crate) fn register(runtime: &mut Runtime) -> Result<()> {
             let context = view(runtime, this(args))?.context;
             set_text_appearance(runtime, this(args), context, int(args, 1))
         })
+        // 상태별 색으로 준 글자색: 평소의 색을 쓴다.
+        .method(
+            "setTextColor",
+            "(Landroid/content/res/ColorStateList;)V",
+            |runtime, args| {
+                let Some(list) = reference(args, 1) else {
+                    return Err(runtime.throw(NULL_POINTER_EXCEPTION, "colors"));
+                };
+                let found = runtime.call_virtual(list, "getDefaultColor()I", &[])?;
+                if let (Some(Value::Int(found)), Widget::Text { color, .. }) =
+                    (found, &mut view_mut(runtime, this(args))?.widget)
+                {
+                    *color = Some(found as u32);
+                }
+                runtime.request_redraw();
+                Ok(None)
+            },
+        )
         .method(
             "setTextColor",
             "(I)V",

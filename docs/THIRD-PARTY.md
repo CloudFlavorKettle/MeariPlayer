@@ -28,6 +28,7 @@ DEX 파서(`crates/meari-dex`)도 AOSP 문서 "Dalvik Executable format"에 공�
 | rusqlite, libsqlite3-sys와 그 하위 의존성(hashlink, hashbrown, foldhash, fallible-iterator, fallible-streaming-iterator, smallvec, bitflags 등. 빌드 때만 쓰는 cc 등) | 데이터베이스 (`SQLiteDatabase`의 밑). libsqlite3-sys에 담긴 SQLite 3.55.0의 C 소스를 함께 빌드해 실행 파일에 넣는다 | rusqlite·libsqlite3-sys: MIT. SQLite 자체: 저작권 없음(public domain). foldhash: Zlib. 나머지: MIT 또는 Apache-2.0 |
 | chrono와 그 하위 의존성(num-traits, iana-time-zone, 윈도우에서는 windows-link) | 이 컴퓨터의 시간대가 어느 시각에 UTC와 얼마나 차이 나는지 묻기 (`TimeZone`의 밑) | MIT 또는 Apache-2.0 |
 | getrandom과 그 하위 의존성(cfg-if, 윈도우 밖에서는 libc) | 운영체제가 주는 난수 얻기 (`SecureRandom`의 밑) | MIT 또는 Apache-2.0 |
+| unicode-general-category | 글자가 유니코드의 어느 갈래인지 알기 (`Character.getType`의 밑) | Apache-2.0 |
 | windows-sys (윈도우에서만) | Win32 API 호출 | MIT 또는 Apache-2.0 |
 
 정확한 목록과 버전은 `Cargo.lock`과 `cargo tree`로 확인한다.

@@ -57,6 +57,8 @@ pub struct Runtime {
     intrinsics: HashMap<String, NativeFn>,
     /// DEX의 클래스에 런타임이 덧붙이는 static 메서드들 (클래스, 이름, 모양, 구현).
     added_statics: Vec<(String, String, String, NativeFn)>,
+    /// DEX의 클래스·인터페이스에 덧붙이는 인스턴스 메서드들 (인터페이스에서는 default 메서드가 된다).
+    added_defaults: Vec<(String, String, String, NativeFn)>,
     pub(crate) heap: Heap,
     /// 검사용: 기회가 있을 때마다 쓰레기 수집을 한다 (환경 변수 `MEARI_GC_STRESS`가
     /// 있으면 켜진다).
@@ -249,6 +251,7 @@ impl Runtime {
             pending: HashMap::new(),
             intrinsics: HashMap::new(),
             added_statics: Vec::new(),
+            added_defaults: Vec::new(),
             heap: Heap::default(),
             gc_stress: std::env::var_os("MEARI_GC_STRESS").is_some(),
             interned: HashMap::new(),
@@ -623,6 +626,26 @@ impl Runtime {
             });
         }
 
+        // 덧붙이기로 한 인스턴스 메서드 (인터페이스의 것은 구현한 클래스들이 물려받는다).
+        for (class, name, descriptor, native) in &self.added_defaults {
+            let exists = new_methods
+                .iter()
+                .any(|method| method.name == *name && method.descriptor == *descriptor);
+            if class != own || exists {
+                continue;
+            }
+            let (params, ret) = parse_method_descriptor(descriptor)?;
+            new_methods.push(Method {
+                class: class_id,
+                name: name.clone(),
+                descriptor: descriptor.clone(),
+                access_flags: access::PUBLIC,
+                params,
+                ret,
+                body: Body::Native(native.clone()),
+            });
+        }
+
         let mut methods = HashMap::new();
         let mut clinit = None;
         for method in new_methods {
@@ -846,6 +869,35 @@ impl Runtime {
             descriptor.to_string(),
             Rc::new(body),
         ));
+    }
+
+    /// DEX에 있는 클래스·인터페이스에 그쪽에는 없는 메서드를 덧붙이되, 하는 일은 자바로 쓴
+    /// static 메서드(`helper` 클래스의 `helper_key`)에 맡긴다. 인스턴스 메서드이면 받는 객체가
+    /// 그 static 메서드의 첫 인자가 된다. 가져온 옛 인터페이스(`Map` 등)에 요즘 자바의 default
+    /// 메서드를 더할 때 쓴다. 그 클래스가 준비되기 전에 불러야 한다.
+    pub(crate) fn forward_method(
+        &mut self,
+        class: &str,
+        name: &str,
+        descriptor: &str,
+        is_static: bool,
+        helper: &'static str,
+        helper_key: String,
+    ) {
+        let body: NativeFn = Rc::new(move |runtime: &mut Runtime, args: &[Value]| {
+            runtime.call(helper, &helper_key, args)
+        });
+        let entry = (
+            class.to_string(),
+            name.to_string(),
+            descriptor.to_string(),
+            body,
+        );
+        if is_static {
+            self.added_statics.push(entry);
+        } else {
+            self.added_defaults.push(entry);
+        }
     }
 
     /// 런타임이 직접 구현하는 클래스에 static 필드를 더한다. `key`는 `name:type`.

@@ -102,6 +102,7 @@ pub(crate) fn register(runtime: &mut Runtime) -> Result<()> {
     );
 
     register_newer_statics(runtime);
+    register_newer_methods(runtime);
     runtime.register_intrinsic("Ljava/nio/ByteOrder;", "isLittleEndian", "()Z", |_, _| {
         Ok(Some(Value::Int(cfg!(target_endian = "little") as i32)))
     });
@@ -214,6 +215,52 @@ pub(crate) fn register(runtime: &mut Runtime) -> Result<()> {
         });
     }
     // 글자가 나타내는 숫자. ASCII 밖의 숫자 글자는 아직 알지 못한다.
+    // 글자의 종류 (유니코드의 일반 분류)를 자바의 번호로.
+    runtime.register_intrinsic(CHARACTER, "getTypeImpl", "(I)I", |_, args| {
+        use unicode_general_category::GeneralCategory as G;
+        let Some(c) = u32::try_from(int(args, 0)).ok().and_then(char::from_u32) else {
+            // 짝 없는 서러게이트는 글자가 아니지만 자바는 그 종류를 따로 센다.
+            let code = int(args, 0);
+            return Ok(Some(Value::Int(if (0xD800..=0xDFFF).contains(&code) {
+                19
+            } else {
+                0
+            })));
+        };
+        let kind = match unicode_general_category::get_general_category(c) {
+            G::UppercaseLetter => 1,
+            G::LowercaseLetter => 2,
+            G::TitlecaseLetter => 3,
+            G::ModifierLetter => 4,
+            G::OtherLetter => 5,
+            G::NonspacingMark => 6,
+            G::EnclosingMark => 7,
+            G::SpacingMark => 8,
+            G::DecimalNumber => 9,
+            G::LetterNumber => 10,
+            G::OtherNumber => 11,
+            G::SpaceSeparator => 12,
+            G::LineSeparator => 13,
+            G::ParagraphSeparator => 14,
+            G::Control => 15,
+            G::Format => 16,
+            G::PrivateUse => 18,
+            G::Surrogate => 19,
+            G::DashPunctuation => 20,
+            G::OpenPunctuation => 21,
+            G::ClosePunctuation => 22,
+            G::ConnectorPunctuation => 23,
+            G::OtherPunctuation => 24,
+            G::MathSymbol => 25,
+            G::CurrencySymbol => 26,
+            G::ModifierSymbol => 27,
+            G::OtherSymbol => 28,
+            G::InitialPunctuation => 29,
+            G::FinalPunctuation => 30,
+            _ => 0,
+        };
+        Ok(Some(Value::Int(kind)))
+    });
     runtime.register_intrinsic(CHARACTER, "digitImpl", "(II)I", |_, args| {
         let digit = char::from_u32(int(args, 0) as u32)
             .filter(|_| (2..=36).contains(&int(args, 1)))
@@ -311,6 +358,148 @@ fn next_after(x: f64, y: f64) -> f64 {
 
 /// 가져온 부품(안드로이드 6.0)에는 없고 요즘 자바에는 있는 static 메서드들. 셈 몇 가지뿐이라
 /// Rust로 덧붙인다.
+/// 요즘 자바가 옛 클래스·인터페이스에 덧붙인 메서드들: 가져온 부품(안드로이드 6.0)에는 없어서
+/// 런타임이 덧붙이고, 하는 일은 자바로 쓴 `dev.meari.runtime.Newer`의 같은 이름 메서드에 맡긴다.
+/// 인터페이스에 붙인 것은 default 메서드가 되어, 그것을 구현한 클래스가 스스로 갖고 있지 않으면 쓰인다.
+fn register_newer_methods(runtime: &mut Runtime) {
+    const HELPER: &str = "Ldev/meari/runtime/Newer;";
+    const OBJ: &str = "Ljava/lang/Object;";
+    const MAP: &str = "Ljava/util/Map;";
+    const BI_FUNCTION: &str = "Ljava/util/function/BiFunction;";
+    const FUNCTION: &str = "Ljava/util/function/Function;";
+    const CONSUMER: &str = "Ljava/util/function/Consumer;";
+    const COMPARATOR: &str = "Ljava/util/Comparator;";
+    const INTEGER: &str = "Ljava/lang/Integer;";
+    const LONG: &str = "Ljava/lang/Long;";
+    const OBJECTS: &str = "Ljava/util/Objects;";
+    const STRING: &str = "Ljava/lang/String;";
+    // (클래스, 이름, 인자들, 돌려주는 것, static인가)
+    let table: Vec<(&str, &str, String, &str, bool)> = vec![
+        (MAP, "getOrDefault", format!("{OBJ}{OBJ}"), OBJ, false),
+        (
+            MAP,
+            "forEach",
+            "Ljava/util/function/BiConsumer;".into(),
+            "V",
+            false,
+        ),
+        (MAP, "replaceAll", BI_FUNCTION.into(), "V", false),
+        (MAP, "putIfAbsent", format!("{OBJ}{OBJ}"), OBJ, false),
+        (MAP, "remove", format!("{OBJ}{OBJ}"), "Z", false),
+        (MAP, "replace", format!("{OBJ}{OBJ}{OBJ}"), "Z", false),
+        (MAP, "replace", format!("{OBJ}{OBJ}"), OBJ, false),
+        (
+            MAP,
+            "computeIfAbsent",
+            format!("{OBJ}{FUNCTION}"),
+            OBJ,
+            false,
+        ),
+        (
+            MAP,
+            "computeIfPresent",
+            format!("{OBJ}{BI_FUNCTION}"),
+            OBJ,
+            false,
+        ),
+        (MAP, "compute", format!("{OBJ}{BI_FUNCTION}"), OBJ, false),
+        (MAP, "merge", format!("{OBJ}{OBJ}{BI_FUNCTION}"), OBJ, false),
+        (
+            "Ljava/lang/Iterable;",
+            "forEach",
+            CONSUMER.into(),
+            "V",
+            false,
+        ),
+        (
+            "Ljava/util/Collection;",
+            "removeIf",
+            "Ljava/util/function/Predicate;".into(),
+            "Z",
+            false,
+        ),
+        (
+            "Ljava/util/List;",
+            "replaceAll",
+            "Ljava/util/function/UnaryOperator;".into(),
+            "V",
+            false,
+        ),
+        ("Ljava/util/List;", "sort", COMPARATOR.into(), "V", false),
+        (
+            "Ljava/util/Iterator;",
+            "forEachRemaining",
+            CONSUMER.into(),
+            "V",
+            false,
+        ),
+        (COMPARATOR, "reversed", String::new(), COMPARATOR, false),
+        (
+            COMPARATOR,
+            "thenComparing",
+            COMPARATOR.into(),
+            COMPARATOR,
+            false,
+        ),
+        (
+            COMPARATOR,
+            "thenComparing",
+            FUNCTION.into(),
+            COMPARATOR,
+            false,
+        ),
+        (COMPARATOR, "naturalOrder", String::new(), COMPARATOR, true),
+        (COMPARATOR, "reverseOrder", String::new(), COMPARATOR, true),
+        (COMPARATOR, "comparing", FUNCTION.into(), COMPARATOR, true),
+        (
+            COMPARATOR,
+            "comparing",
+            format!("{FUNCTION}{COMPARATOR}"),
+            COMPARATOR,
+            true,
+        ),
+        (
+            COMPARATOR,
+            "comparingInt",
+            "Ljava/util/function/ToIntFunction;".into(),
+            COMPARATOR,
+            true,
+        ),
+        (OBJECTS, "isNull", OBJ.into(), "Z", true),
+        (OBJECTS, "nonNull", OBJ.into(), "Z", true),
+        (
+            OBJECTS,
+            "requireNonNullElse",
+            format!("{OBJ}{OBJ}"),
+            OBJ,
+            true,
+        ),
+        (INTEGER, "compareUnsigned", "II".into(), "I", true),
+        (INTEGER, "divideUnsigned", "II".into(), "I", true),
+        (INTEGER, "remainderUnsigned", "II".into(), "I", true),
+        (INTEGER, "toUnsignedLong", "I".into(), "J", true),
+        (INTEGER, "toUnsignedString", "I".into(), STRING, true),
+        (INTEGER, "toUnsignedString", "II".into(), STRING, true),
+        (INTEGER, "parseUnsignedInt", STRING.into(), "I", true),
+        (INTEGER, "parseUnsignedInt", format!("{STRING}I"), "I", true),
+        (LONG, "compareUnsigned", "JJ".into(), "I", true),
+        (LONG, "divideUnsigned", "JJ".into(), "J", true),
+        (LONG, "remainderUnsigned", "JJ".into(), "J", true),
+        (LONG, "toUnsignedString", "J".into(), STRING, true),
+    ];
+    for (class, name, params, ret, is_static) in table {
+        let receiver = if is_static { "" } else { class };
+        runtime.forward_method(
+            class,
+            name,
+            &format!("({params}){ret}"),
+            is_static,
+            HELPER,
+            format!("{name}({receiver}{params}){ret}"),
+        );
+    }
+}
+
 fn register_newer_statics(runtime: &mut Runtime) {
     const MATH: &str = "Ljava/lang/Math;";
     const INTEGER: &str = "Ljava/lang/Integer;";
