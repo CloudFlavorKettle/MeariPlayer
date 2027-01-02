@@ -924,6 +924,38 @@ pub fn register(runtime: &mut Runtime) -> Result<()> {
                     shared_preferences(runtime, &name)
                 },
             )
+            // 종류(클래스)로 찾는 꼴: 이름으로 바꿔 위의 것을 부른다.
+            .method(
+                "getSystemService",
+                "(Ljava/lang/Class;)Ljava/lang/Object;",
+                |runtime, args| {
+                    let Some(mirror) = reference(args, 1) else {
+                        return Ok(Some(Value::NULL));
+                    };
+                    let class = crate::java::class_of_mirror(runtime, mirror)?;
+                    let descriptor = runtime.class(class).descriptor.clone();
+                    let name = match descriptor.as_str() {
+                        "Landroid/view/WindowManager;" => "window",
+                        "Landroid/view/LayoutInflater;" => "layout_inflater",
+                        "Landroid/content/ClipboardManager;" => "clipboard",
+                        "Landroid/media/AudioManager;" => "audio",
+                        "Landroid/os/Vibrator;" => "vibrator",
+                        "Landroid/hardware/SensorManager;" => "sensor",
+                        "Landroid/view/inputmethod/InputMethodManager;" => "input_method",
+                        _ => {
+                            let name = crate::runtime::binary_name(&descriptor);
+                            runtime.notice(format!("Context.getSystemService({name}.class)"));
+                            return Ok(Some(Value::NULL));
+                        }
+                    };
+                    let name = runtime.new_string(name)?;
+                    runtime.call_virtual(
+                        this(args),
+                        "getSystemService(Ljava/lang/String;)Ljava/lang/Object;",
+                        &[name.into()],
+                    )
+                },
+            )
             .method(
                 "getSystemService",
                 "(Ljava/lang/String;)Ljava/lang/Object;",

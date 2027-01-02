@@ -43,6 +43,7 @@ regex	2020-01-02@0-10:2020/02 2021-12-31@13-23:2021/31 3 a#b#c# 1234567 world he
 serialization	42 7 1099511627776 2.5 true 가 글자 null [1, 2, 3] [[a], [b, null]] 3 3.5 22 {가=1, 나=2} [1.50, -0.0025] 4 15241578753238836750495351562536198787501905199875019052100 모으는 중! WAITINGtrue truetruetrue 사이 null java.lang.Object 2000019999true
 sets	10 false true [-4, 0, 1, 2, 3, 4, 6, 7, 8, 9] -4 9 [-4, 0, 1, 2] 6 [c, a, b]
 smallNumbers	-300 -56 32767 -128 -300 -56 32767 -128
+smallUtilities	123e4567-e89b-42d3-a456-426614174000 42 123e4567e89b42d3 a456426614174000 true1256457682 -1 00000001-0002-0003-0004-000000000005 4236false 틀림|+h9EaY6z2P0iR2yRttsAJUpvlLneAyhNcpe84QYrUHWav+QJLlN4ncLnDDFWe6DF6g80WX6jyO0SN1yBpsvwFTpfhKnO8w== -h9EaY6z2P0iR2yRttsAJUpvlLneAyhNcpe84QYrUHWav-QJLlN4ncLnDDFWe6DF6g80WX6jyO0SN1yBpsvwFTpfhKnO8w +h9EaY6z2P0iR2yRttsAJUpvlLneAyhNcpe84QYrUHWav+QJLlN4ncLnDDFWe6DF6g80WX6jyO0S/줄/N1yBpsvwFTpfhKnO8w== true0 메아리 YQ==YWI= 틀림|{1, 5, 6, 7, 8, 70} 671 truefalse70 9 {6, 7, 8, 70} {0, 1, 2, 6, 7, 8}false|truefalsetruetrue 안 됨true 2METHOD
 sorting	true 1 998 0 [Alpha, bravo, charlie, delta, echo] [echo, Alpha, bravo, delta, charlie] [-1.0, 0.0, 2.5, 9.75] [-3, 0, 5, 1099511627776]
 split	[a, b, , c] [a, b, , c, , ] [a, b,,c,,] [one, two, , three] [1, 2, 3] [a, b] [없음] 1 [k, v=w]
 stack	3 3 2 [1, 2] false empty true

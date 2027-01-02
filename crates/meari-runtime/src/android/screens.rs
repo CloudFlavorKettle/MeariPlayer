@@ -944,6 +944,30 @@ pub(crate) fn activity_methods(class: NativeClass) -> NativeClass {
             "(IILandroid/content/Intent;)V",
             |_, _| Ok(None),
         )
+        // 권한 묻기: 사용자에게 묻지 않고 다음 차례에 "허락됨"이라고 답한다 (권한이 지키는
+        // 것들이 메아리에는 아예 없다).
+        .method(
+            "requestPermissions",
+            "([Ljava/lang/String;I)V",
+            |runtime, args| {
+                runtime.notice("Activity.requestPermissions (묻지 않고 허락됨이라고 답함)");
+                runtime.call(
+                    "Ldev/meari/android/Permissions;",
+                    "request(Landroid/app/Activity;[Ljava/lang/String;I)V",
+                    &[args[0], args[1], args[2]],
+                )
+            },
+        )
+        .method(
+            "onRequestPermissionsResult",
+            "(I[Ljava/lang/String;[I)V",
+            |_, _| Ok(None),
+        )
+        .method(
+            "shouldShowRequestPermissionRationale",
+            "(Ljava/lang/String;)Z",
+            |_, _| Ok(Some(Value::Int(0))),
+        )
         .method("onTouchEvent", "(Landroid/view/MotionEvent;)Z", |_, _| {
             Ok(Some(Value::Int(0)))
         })

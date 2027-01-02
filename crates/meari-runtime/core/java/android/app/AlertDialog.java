@@ -18,6 +18,7 @@ import dev.meari.android.Host;
 public class AlertDialog extends Dialog {
     private CharSequence message;
     private View view;
+    private android.widget.ListAdapter adapter;
     private CharSequence[] items;
     private boolean singleChoice;
     private int checkedItem = -1;
@@ -78,6 +79,25 @@ public class AlertDialog extends Dialog {
         }
         if (view != null) {
             panel.addView(view);
+        }
+        if (adapter != null) {
+            // 앱이 준 어댑터의 줄들: 한꺼번에 모두 만들어 쌓는다.
+            LinearLayout list = new LinearLayout(context);
+            list.setOrientation(LinearLayout.VERTICAL);
+            for (int i = 0; i < adapter.getCount(); i++) {
+                final int which = i;
+                View row = adapter.getView(i, null, list);
+                row.setOnClickListener(new View.OnClickListener() {
+                    @Override
+                    public void onClick(View v) {
+                        pickItem(which);
+                    }
+                });
+                list.addView(row);
+            }
+            ScrollView scroll = new ScrollView(context);
+            scroll.addView(list);
+            panel.addView(scroll, new LinearLayout.LayoutParams(-1, -2, 1f));
         }
         if (items != null) {
             LinearLayout list = new LinearLayout(context);
@@ -162,6 +182,7 @@ public class AlertDialog extends Dialog {
         private CharSequence title;
         private CharSequence message;
         private View view;
+    private android.widget.ListAdapter adapter;
         private CharSequence[] items;
         private boolean singleChoice;
         private int checkedItem = -1;
@@ -209,6 +230,19 @@ public class AlertDialog extends Dialog {
 
         public Builder setView(View view) {
             this.view = view;
+            return this;
+        }
+
+        public Builder setView(int layoutResId) {
+            this.view = android.view.LayoutInflater.from(context).inflate(layoutResId, null);
+            return this;
+        }
+
+        public Builder setAdapter(android.widget.ListAdapter adapter,
+                DialogInterface.OnClickListener listener) {
+            this.adapter = adapter;
+            this.itemListener = listener;
+            this.singleChoice = false;
             return this;
         }
 
@@ -294,6 +328,7 @@ public class AlertDialog extends Dialog {
             }
             dialog.message = message;
             dialog.view = view;
+            dialog.adapter = adapter;
             dialog.items = items;
             dialog.singleChoice = singleChoice;
             dialog.checkedItem = checkedItem;

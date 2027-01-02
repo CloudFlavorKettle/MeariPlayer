@@ -317,6 +317,18 @@ pub(crate) fn register(runtime: &mut Runtime) -> Result<()> {
                     (flags & meari_dex::access::INTERFACE != 0) as i32,
                 )))
             })
+            .method(
+                "isAssignableFrom",
+                "(Ljava/lang/Class;)Z",
+                |runtime, args| {
+                    let class = class_of_mirror(runtime, this(args))?;
+                    let Some(other) = reference(args, 1) else {
+                        return Err(runtime.throw(NULL_POINTER_EXCEPTION, "c == null"));
+                    };
+                    let other = class_of_mirror(runtime, other)?;
+                    Ok(Some(Value::Int(runtime.is_subclass(other, class) as i32)))
+                },
+            )
             .method("isInstance", "(Ljava/lang/Object;)Z", |runtime, args| {
                 let class = class_of_mirror(runtime, this(args))?;
                 let is_instance = reference(args, 1)
@@ -903,7 +915,7 @@ const CONSOLE_OUT: &str = "Ldev/meari/runtime/ConsoleOut;";
 const CONSOLE_ERR: &str = "Ldev/meari/runtime/ConsoleErr;";
 
 /// `java.lang.Class` 객체가 나타내는 클래스.
-fn class_of_mirror(runtime: &Runtime, mirror: ObjRef) -> Result<crate::ClassId> {
+pub(crate) fn class_of_mirror(runtime: &Runtime, mirror: ObjRef) -> Result<crate::ClassId> {
     match runtime.object(mirror).native {
         Native::Class(class) => Ok(class),
         _ => Err(ErrorKind::InvalidCode("Class가 아닌 객체를 Class로 썼습니다".into()).into()),

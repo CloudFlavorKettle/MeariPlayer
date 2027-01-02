@@ -102,6 +102,8 @@ pub struct Runtime {
     pub(crate) activity_meta: Vec<(String, ActivityMeta)>,
     /// 앱을 켤 때 여는 화면의 클래스 이름.
     pub(crate) launcher_activity: Option<String>,
+    /// `View.generateViewId`가 마지막으로 내준 번호.
+    pub(crate) next_view_id: i32,
     /// 앱의 테마가 어두운 바탕인가.
     dark_theme: bool,
     /// 앱 창 안쪽의 크기. 앱이 화면 크기를 물으면 이것으로 대답한다.
@@ -230,6 +232,7 @@ impl Runtime {
             app_version: (0, None),
             activity_meta: Vec::new(),
             launcher_activity: None,
+            next_view_id: 0,
             dark_theme: false,
             window_size: (480, 360),
             notices: Vec::new(),

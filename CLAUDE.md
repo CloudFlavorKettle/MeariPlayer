@@ -160,11 +160,13 @@ testapps/pages/    화면 조각 테스트 앱 (XML에 적은 조각, 넣고 바
                    조각의 메뉴와 결과 받기, 화면 XML의 include·merge)
 testapps/edges/    창 가장자리·그리기 직전 알림 테스트 앱 (창 가장자리 알림, 자리 잡음·그리기 직전
                    알림, 글꼴 치수, 진동. stubs/는 컴파일할 때만 쓰는 새 API의 껍데기)
+testapps/extras/   자잘한 부품 테스트 앱 (권한 묻기, 거꾸로 세는 타이머, 숫자 고르기, 안드로이드 자체의
+                   색, Base64, 어댑터를 쓰는 대화 상자, `<view class>`)
 testapps/interp/   해석기 검사용 자바 프로그램(Cases.java)과 build.sh
 testapps/corelib/  자바 기본 부품 검사용 자바 프로그램(Cases.java)과 build.sh
 third_party/aosp-libcore/  AOSP 6.0.1에서 가져온 자바 소스(src/, 원본 그대로), NOTICE,
                    add.sh(파일 가져오기), build.sh(core.dex 만들기), README.md
-tests/fixtures/    빌드된 hello.apk, counter.apk, memo.apk, label.apk, menu.apk, draw.apk, motion.apk, settings.apk, widgets.apk, sound.apk, stack.apk, ledger.apk, diary.apk, pages.apk, edges.apk, web.apk, camera.apk, interp*.dex, corelib.dex, *.expected.txt (커밋됨)
+tests/fixtures/    빌드된 hello.apk, counter.apk, memo.apk, label.apk, menu.apk, draw.apk, motion.apk, settings.apk, widgets.apk, sound.apk, stack.apk, ledger.apk, diary.apk, pages.apk, edges.apk, extras.apk, web.apk, camera.apk, interp*.dex, corelib.dex, *.expected.txt (커밋됨)
 docs/THIRD-PARTY.md  외부 코드·도구 라이선스 기록
 ```
 
@@ -357,7 +359,7 @@ ARM 번역, .so 로딩, OpenGL ES, 구글 플레이 서비스, 게임 호환, �
   `Runtime::capture_console`로 모아서 본다. `String.split`은 구분자가 평범한 글자이면 AOSP의
   빠른 경로로, 아니면 정규식으로 나눈다. 서식(`String.format`, `printf`)은 언어 설정과 무관하게 영어식
   숫자 표기이고, 반올림은 요즘 자바(OpenJDK)와 같게 맞췄다.
-- 확인 방법: `testapps/corelib/Cases.java`의 검사 62개를 진짜 자바에서 돌린 결과와
+- 확인 방법: `testapps/corelib/Cases.java`의 검사 63개를 진짜 자바에서 돌린 결과와
   비교한다 (`crates/meari-runtime/tests/corelib.rs`). 구현마다 달라도 되는 동작
   (`HashMap`의 순서, `skip`이 건너뛰는 양)에는 검사가 기대지 않게 썼다.
 - 파일을 더하는 방법은 `third_party/aosp-libcore/README.md`.
@@ -463,9 +465,53 @@ ARM 번역, .so 로딩, OpenGL ES, 구글 플레이 서비스, 게임 호환, �
     (`NumberPicker`가 없어 설정은 안 될 것이다. 단추의 기호 셋이 네모로 나온다). VitoshaPokerOdds
     (`eu.veldsoft.vitosha.poker.odds`)는 첫 화면의 그림이 뜬다 (그 뒤는 보지 않았다).
     Block'Buster(`org.asafonov.blockbuster`)는 없는 클래스가 0개인데 화면이 틀리다: 숨겨져
-    있어야 할 것("Game over" 등)까지 한꺼번에 보이고 "Start"를 눌러도 바뀌지 않는다 (까닭은
-    아직 모른다). FS Assist는 `requestPermissions`에서, Balance the Ball은 리소스 번호
-    `0x7f010001`을 찾지 못해 멈춘다.
+    있어야 할 것("Game over" 등)까지 한꺼번에 보이고 "Start"를 눌러도 바뀌지 않는다. 화면
+    전체가 스크립트로 된 웹 페이지인 앱이라서다 (메아리의 WebView는 스크립트를 돌리지 않는다).
+    FS Assist는 `requestPermissions`에서, Balance the Ball은 리소스 번호
+    `0x7f010001`(안드로이드 자체의 색을 가리키는 색)을 찾지 못해 멈춘다.
+- 그 뒤 값싼 것 한 묶음을 만들고 나서 (아래 "자잘한 부품 한 묶음"): 25개 가운데 없는 클래스가
+  0개인 앱이 5 (Hayago, Balance the Ball, FS Assistant, VitoshaPokerOdds, Block'Buster),
+  Numeric riddle generator 2/31 (`java.util.zip`), AdNihilation 4/42 (글자 꾸미기,
+  `PorterDuffXfermode`, `reflect.Field`), Unix Clock 4/8 (홈 화면 위젯), 나머지는 14개 이상.
+
+### 자잘한 부품 한 묶음 (완료)
+- 이것으로 화면이 뜨게 된 앱 (F-Droid의 오픈소스 앱. 저장소에 넣지 않는다. 폰 모양 창의
+  Wine에서 첫 화면과 한두 번 누른 것까지만 봤다):
+  - Hayago(`com.biotstoiq.hayago`, 바둑 시계): 시계 화면과 설정 화면이 뜬다. 단추의 기호 셋이
+    네모로 나온다 (윈도우 글꼴에 없는 기호).
+  - FS Assistant(`ru.henridellal.fsassist`): 목록이 뜬다. 항목을 눌러도 바뀌는 것이 없었다
+    (공유 저장소의 파일을 읽으려는 앱으로 보인다. 확인하지 않았다).
+  - Numeric riddle generator(`com.trianguloy.numericriddlegenerator`): 숫자 바퀴 넷과 안내
+    대화 상자가 뜬다. 공유 저장소의 폴더를 쓰는 앱이라 그 뒤는 되지 않는다.
+  - Balance the Ball(`com.jeffliu.balancetheball`): 게임판이 뜨지만 기울여서 하는 게임이라
+    (센서 없음) 할 수 없다.
+- 권한 묻기 (`Activity.requestPermissions`): 사용자에게 묻지 않고, 폰에서처럼 메인 스레드의
+  다음 차례에 `onRequestPermissionsResult`로 "모두 허락됨"이라고 답한다. 메아리는 앱을 앱
+  폴더 안에 가둬 두고 권한이 지키는 것들(연락처, 위치, 카메라 등)이 아예 없어서다 (`checkSelfPermission`도
+  전부터 허락됨이라고 답했다). 그래서 허락받은 앱이 그 기능을 쓰면 그 자리에서 "없는 기능"으로
+  멈추거나 빈 결과를 받는다. `shouldShowRequestPermissionRationale`은 false.
+- 공유 저장소 (`android.os.Environment`): 여전히 잇지 않았다. 상태를 물으면 "없음"(`removed`)
+  이라고 답하고, 경로는 폰의 것(`/storage/emulated/0`)을 주지만 그곳은 비어 있고 쓸 수 없다.
+  윈도우의 어느 폴더에 이을지는 정하지 않았다.
+- 안드로이드 자체의 색 (`@android:color/…`, `android.R.color`의 28가지): 번호로 값을 안다
+  (`meari-apk`의 `resources.rs`). 상태에 따라 달라지는 글자색은 평소의 색 하나로 답한다.
+- `Context.getSystemService(Class)`: 아는 서비스 일곱 가지를 종류로 찾는다. 나머지는 null과 알림.
+- `CountDownTimer`(자바로 썼다. Handler 위에서 돈다), `NumberPicker`(자바로 썼다. 폰의 바퀴
+  대신 ▲ 값 ▼ 모양이고, 단추로 하나씩 바꾼다. 값을 직접 쳐 넣는 것과 길게 눌러 빨리 넘기기는
+  없다), `Space`, 화면 XML의 `<view class="이름">`.
+- `AlertDialog.Builder`의 `setView(int)`·`setAdapter`(어댑터의 줄을 한꺼번에 모두 만든다),
+  `Intent.setPackage`(기억만 한다)·`putExtra(String, String[])`, `Bundle`의 글자·정수 배열,
+  `View`의 `getSuggestedMinimumWidth`·`Height`, `resolveSize`·`resolveSizeAndState`·
+  `getDefaultSize`, `generateViewId`, `ActivityNotFoundException`, `Class.isAssignableFrom`.
+- 자바 기본 부품: AOSP에서 `BitSet`, `SecurityException`, `InstantiationException`, 주석의
+  바탕(`java.lang.annotation`의 일곱)을 가져왔다 (가져온 파일은 169개가 됐다). `java.util.UUID`와
+  `java.util.Base64`·`android.util.Base64`는 직접 썼다. `UUID.randomUUID`는 보안용 난수가
+  아니라 `Random`을 쓰고, 이름으로 만드는 `nameUUIDFromBytes`는 없다. 주석은 클래스로만 있고,
+  붙어 있는 주석을 읽는 리플렉션(`getAnnotation`)은 없다.
+- 확인: 진짜 자바와 비교하는 검사 1개(`testapps/corelib`의 `smallUtilities`: 고유 번호,
+  Base64, 비트 묶음 등. 검사는 63개가 됐다), `testapps/extras`와
+  `crates/meari-runtime/tests/extras.rs`(6개: 서비스·색·저장소·Base64, `<view class>`와 그린
+  색, 권한 답이 다음 차례에 오는지, 타이머의 박자와 멈춤, 숫자 고르기, 어댑터 대화 상자).
 
 ### 창 가장자리, 그리기 직전 알림, 글꼴 치수, 진동 (완료)
 - 목표였던 두 앱이 된다 (둘 다 F-Droid의 오픈소스 앱. 저장소에 넣지 않는다). 폰 모양 창
@@ -912,7 +958,7 @@ ARM 번역, .so 로딩, OpenGL ES, 구글 플레이 서비스, 게임 호환, �
   다시 쓰지 않아, 쓰이는 객체를 잘못 지웠을 때 그 객체를 읽는 자리에서 바로 멈춘다
   ("쓸어 낸 객체를 읽으려 했습니다"). `reuse`면 평소처럼 자리를 다시 쓴다. CI가 전체
   테스트를 두 가지로 한 번씩 더 돌린다.
-- 확인 (`crates/meari-runtime/tests/gc.rs`): 자바 기본 부품 검사 62개를 런타임 하나에서
+- 확인 (`crates/meari-runtime/tests/gc.rs`): 자바 기본 부품 검사 63개를 런타임 하나에서
   사이사이 수집하며 세 바퀴 돌려도 결과가 진짜 자바와 같고 남는 객체 수가 같다. 스레드가
   객체 90만 개를 만들고 버리는 동안 수집이 스스로 돌고 스레드의 지역 변수만 쥔 객체는
   살아남는다. 스레드 3000개를 차례로 만들고 끝낸다. 움직임 앱을 10분 돌려도 객체 수가

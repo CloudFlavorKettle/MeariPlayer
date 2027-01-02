@@ -148,6 +148,27 @@ public class Intent {
         return this;
     }
 
+    public Intent putExtra(String name, String[] value) {
+        extras().putStringArray(name, value);
+        return this;
+    }
+
+    public String[] getStringArrayExtra(String name) {
+        return extras == null ? null : extras.getStringArray(name);
+    }
+
+    /** 이 Intent를 받을 앱. 메아리에는 다른 앱이 없어서 기억만 한다. */
+    public Intent setPackage(String packageName) {
+        targetPackage = packageName;
+        return this;
+    }
+
+    public String getPackage() {
+        return targetPackage;
+    }
+
+    private String targetPackage;
+
     public Intent putExtra(String name, String value) {
         extras().putString(name, value);
         return this;

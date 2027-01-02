@@ -1,0 +1,5 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <!-- 안드로이드 자체의 색을 가리키는 색: 값은 폰(여기서는 메아리)에 들어 있다. -->
+    <color name="leaf">@android:color/holo_green_light</color>
+</resources>

@@ -96,6 +96,8 @@ const READ_BY_VIEWS: &[&str] = &[
     "stackFromBottom",
     "transcriptMode",
     "style",
+    // `<view class="…">`의 클래스 이름: 뷰를 만들 때 이미 읽었다.
+    "class",
 ];
 
 /// "시작·끝" 쪽을 말하는 속성(`paddingStart`, `layout_alignParentEnd` 등)을 "왼쪽·오른쪽"
@@ -485,10 +487,19 @@ fn inflate_element(
             "XML 화면의 요소가 너무 깊게 중첩되어 있습니다".into(),
         ));
     }
-    let tag = element.name.as_str();
-    if tag == "view" {
-        return Err(unsupported(format!("XML 화면의 <{tag}>")));
-    }
+    // `<view class="이름">`: 클래스 이름을 속성으로 적은 꼴 (안쪽 클래스를 적을 때 쓴다).
+    let tag = match element.name.as_str() {
+        "view" => element
+            .attributes
+            .iter()
+            .find(|attribute| attribute.name == "class" && attribute.namespace.is_none())
+            .and_then(|attribute| match &attribute.value {
+                XmlValue::String(name) => Some(name.as_str()),
+                _ => None,
+            })
+            .ok_or_else(|| unsupported("XML 화면의 <view>에 class 속성이 없습니다".into()))?,
+        name => name,
+    };
     let class = find_view_class(runtime, tag)?;
     let descriptor = runtime.class(class).descriptor.clone();
     let view_class = runtime.find_class(VIEW)?;

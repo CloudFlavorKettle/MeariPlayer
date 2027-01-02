@@ -50,6 +50,24 @@ public final class Bundle {
         return map.keySet();
     }
 
+    public void putStringArray(String key, String[] value) {
+        map.put(key, value);
+    }
+
+    public String[] getStringArray(String key) {
+        Object value = map.get(key);
+        return value instanceof String[] ? (String[]) value : null;
+    }
+
+    public void putIntArray(String key, int[] value) {
+        map.put(key, value);
+    }
+
+    public int[] getIntArray(String key) {
+        Object value = map.get(key);
+        return value instanceof int[] ? (int[]) value : null;
+    }
+
     public void putString(String key, String value) {
         map.put(key, value);
     }

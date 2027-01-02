@@ -111,6 +111,47 @@ fn res<T>(result: Result<T>) -> Result<T> {
     })
 }
 
+/// 안드로이드 자체의 색(`@android:color/…`, `android.R.color`). 앱의 표에는 번호만 있고
+/// 값은 폰에 들어 있는 것이라, 공개된 값을 여기에 적어 둔다. 상태에 따라 달라지는 글자색은
+/// 평소의 색 하나로 답한다.
+const FRAMEWORK_COLORS: &[(u32, ResValue)] = &[
+    (0x0106_0000, ResValue::Color(0xFFAA_AAAA)), // darker_gray
+    (0x0106_0001, ResValue::Color(0xFFFF_FFFF)), // primary_text_dark
+    (0x0106_0002, ResValue::Color(0xFFFF_FFFF)), // primary_text_dark_nodisable
+    (0x0106_0003, ResValue::Color(0xFF00_0000)), // primary_text_light
+    (0x0106_0004, ResValue::Color(0xFF00_0000)), // primary_text_light_nodisable
+    (0x0106_0005, ResValue::Color(0xFFBE_BEBE)), // secondary_text_dark
+    (0x0106_0006, ResValue::Color(0xFFBE_BEBE)), // secondary_text_dark_nodisable
+    (0x0106_0007, ResValue::Color(0xFF80_8080)), // secondary_text_light
+    (0x0106_0008, ResValue::Color(0xFF80_8080)), // secondary_text_light_nodisable
+    (0x0106_0009, ResValue::Color(0xFF80_8080)), // tab_indicator_text
+    (0x0106_000a, ResValue::Color(0xFF00_0000)), // widget_edittext_dark
+    (0x0106_000b, ResValue::Color(0xFFFF_FFFF)), // white
+    (0x0106_000c, ResValue::Color(0xFF00_0000)), // black
+    (0x0106_000d, ResValue::Color(0x0000_0000)), // transparent
+    (0x0106_000e, ResValue::Color(0xFF00_0000)), // background_dark
+    (0x0106_000f, ResValue::Color(0xFFFF_FFFF)), // background_light
+    (0x0106_0010, ResValue::Color(0xFF80_8080)), // tertiary_text_dark
+    (0x0106_0011, ResValue::Color(0xFF80_8080)), // tertiary_text_light
+    (0x0106_0012, ResValue::Color(0xFF33_B5E5)), // holo_blue_light
+    (0x0106_0013, ResValue::Color(0xFF00_99CC)), // holo_blue_dark
+    (0x0106_0014, ResValue::Color(0xFF99_CC00)), // holo_green_light
+    (0x0106_0015, ResValue::Color(0xFF66_9900)), // holo_green_dark
+    (0x0106_0016, ResValue::Color(0xFFFF_4444)), // holo_red_light
+    (0x0106_0017, ResValue::Color(0xFFCC_0000)), // holo_red_dark
+    (0x0106_0018, ResValue::Color(0xFFFF_BB33)), // holo_orange_light
+    (0x0106_0019, ResValue::Color(0xFFFF_8800)), // holo_orange_dark
+    (0x0106_001a, ResValue::Color(0xFFAA_66CC)), // holo_purple
+    (0x0106_001b, ResValue::Color(0xFF00_DDFF)), // holo_blue_bright
+];
+
+fn framework_color(id: u32) -> Option<&'static ResValue> {
+    FRAMEWORK_COLORS
+        .iter()
+        .find(|(number, _)| *number == id)
+        .map(|(_, value)| value)
+}
+
 impl Resources {
     /// 리소스가 없는 앱을 위한 빈 표.
     pub fn empty() -> Resources {
@@ -285,7 +326,10 @@ impl Resources {
 
     /// 리소스의 값. 참조는 따라가지 않는다.
     pub fn get(&self, id: u32) -> Option<&ResValue> {
-        let values = &self.entries.get(&id)?.values;
+        let Some(entry) = self.entries.get(&id) else {
+            return framework_color(id);
+        };
+        let values = &entry.values;
         values
             .iter()
             .find(|(config, _)| config.is_default)

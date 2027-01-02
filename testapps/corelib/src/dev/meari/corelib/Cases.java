@@ -1226,6 +1226,86 @@ public class Cases {
     }
 
     // ---- JSON ----
+    @java.lang.annotation.Retention(java.lang.annotation.RetentionPolicy.RUNTIME)
+    @java.lang.annotation.Target(java.lang.annotation.ElementType.METHOD)
+    @interface Marked {
+        String value() default "";
+    }
+
+    // 자잘한 것들: 고유 번호, Base64, 비트 묶음, 주석이 붙은 메서드, 보안 예외, 클래스 사이의 관계.
+    @Marked("표시")
+    public static String smallUtilities() throws Exception {
+        StringBuilder out = new StringBuilder();
+        java.util.UUID id = java.util.UUID.fromString("123e4567-e89b-42d3-a456-426614174000");
+        out.append(id).append(' ').append(id.version()).append(id.variant());
+        out.append(' ').append(Long.toHexString(id.getMostSignificantBits()));
+        out.append(' ').append(Long.toHexString(id.getLeastSignificantBits()));
+        out.append(' ').append(id.equals(new java.util.UUID(id.getMostSignificantBits(),
+                id.getLeastSignificantBits()))).append(id.hashCode());
+        out.append(' ').append(id.compareTo(java.util.UUID.fromString(
+                "123e4567-e89b-42d3-a456-426614174001")));
+        out.append(' ').append(java.util.UUID.fromString("1-2-3-4-5"));
+        java.util.UUID made = java.util.UUID.randomUUID();
+        out.append(' ').append(made.version()).append(made.variant())
+                .append(made.toString().length())
+                .append(made.equals(java.util.UUID.randomUUID()));
+        try {
+            java.util.UUID.fromString("nope");
+            out.append(" 읽힘");
+        } catch (IllegalArgumentException e) {
+            out.append(" 틀림");
+        }
+
+        byte[] data = new byte[70];
+        for (int i = 0; i < data.length; i++) data[i] = (byte) (i * 37 + 250);
+        String plain = java.util.Base64.getEncoder().encodeToString(data);
+        out.append('|').append(plain);
+        out.append(' ').append(java.util.Base64.getUrlEncoder().withoutPadding()
+                .encodeToString(data));
+        out.append(' ').append(java.util.Base64.getMimeEncoder().encodeToString(data)
+                .replace("\r\n", "/줄/"));
+        out.append(' ').append(Arrays.equals(data, java.util.Base64.getDecoder().decode(plain)));
+        out.append(java.util.Base64.getEncoder().encodeToString(new byte[0]).length());
+        out.append(' ').append(new String(java.util.Base64.getDecoder().decode("66mU7JWE66as"),
+                "UTF-8"));
+        out.append(' ').append(java.util.Base64.getEncoder().encodeToString("a".getBytes("UTF-8")))
+                .append(java.util.Base64.getEncoder().encodeToString("ab".getBytes("UTF-8")));
+        try {
+            java.util.Base64.getDecoder().decode("a b=");
+            out.append(" 읽힘");
+        } catch (IllegalArgumentException e) {
+            out.append(" 틀림");
+        }
+
+        java.util.BitSet bits = new java.util.BitSet();
+        bits.set(1);
+        bits.set(5, 9);
+        bits.set(70);
+        out.append('|').append(bits).append(' ').append(bits.cardinality()).append(bits.length());
+        out.append(' ').append(bits.get(6)).append(bits.get(9)).append(bits.nextSetBit(9))
+                .append(' ').append(bits.nextClearBit(5));
+        java.util.BitSet other = new java.util.BitSet();
+        other.set(6, 72);
+        bits.and(other);
+        out.append(' ').append(bits);
+        bits.flip(0, 3);
+        bits.clear(70);
+        out.append(' ').append(bits).append(bits.isEmpty());
+
+        out.append('|').append(Number.class.isAssignableFrom(Integer.class))
+                .append(Integer.class.isAssignableFrom(Number.class))
+                .append(Comparable.class.isAssignableFrom(String.class))
+                .append(Object.class.isAssignableFrom(int[].class));
+        try {
+            throw new SecurityException("안 됨");
+        } catch (RuntimeException e) {
+            out.append(' ').append(e.getMessage()).append(e instanceof SecurityException);
+        }
+        out.append(' ').append(java.lang.annotation.RetentionPolicy.valueOf("RUNTIME").ordinal())
+                .append(java.lang.annotation.ElementType.METHOD.name());
+        return out.toString();
+    }
+
     // org.json은 진짜 자바에 없어서, 기대 결과를 만들 때는 메아리가 가져온 것과 같은 소스를 함께
     // 컴파일해 돌린다 (build.sh). 같은 코드가 메아리에서도 같은 답을 내는지 보는 검사다.
 

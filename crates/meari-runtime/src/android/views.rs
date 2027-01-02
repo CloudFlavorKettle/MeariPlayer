@@ -398,6 +398,39 @@ pub(crate) fn register(runtime: &mut Runtime) -> Result<()> {
                 .map(|(_, value)| *value);
             Ok(Some(Value::Ref(found)))
         })
+        .method("getSuggestedMinimumWidth", "()I", |runtime, args| {
+            Ok(Some(Value::Int(view(runtime, this(args))?.min_size.0)))
+        })
+        .method("getSuggestedMinimumHeight", "()I", |runtime, args| {
+            Ok(Some(Value::Int(view(runtime, this(args))?.min_size.1)))
+        })
+        .method("getMinimumWidth", "()I", |runtime, args| {
+            Ok(Some(Value::Int(view(runtime, this(args))?.min_size.0)))
+        })
+        .method("getMinimumHeight", "()I", |runtime, args| {
+            Ok(Some(Value::Int(view(runtime, this(args))?.min_size.1)))
+        })
+        // 잰 크기를 부모가 준 조건에 맞추기 (조건: 위 2비트가 방식, 나머지가 크기).
+        .static_method("resolveSize", "(II)I", |_, args| {
+            Ok(Some(Value::Int(resolve_size(int(args, 0), int(args, 1)))))
+        })
+        .static_method("resolveSizeAndState", "(III)I", |_, args| {
+            Ok(Some(Value::Int(resolve_size(int(args, 0), int(args, 1)))))
+        })
+        .static_method("getDefaultSize", "(II)I", |_, args| {
+            let (size, spec) = (int(args, 0), int(args, 1));
+            let given = spec & 0x3FFF_FFFF;
+            Ok(Some(Value::Int(if spec as u32 >> 30 == 0 {
+                size
+            } else {
+                given
+            })))
+        })
+        // 코드로 만든 뷰에 붙일 새 번호: 앱의 리소스 번호(0x7f…)와 겹치지 않게 작은 수를 준다.
+        .static_method("generateViewId", "()I", |runtime, _| {
+            runtime.next_view_id = runtime.next_view_id % 0x00FF_FFFF + 1;
+            Ok(Some(Value::Int(runtime.next_view_id)))
+        })
         .method(
             "setMinimumWidth",
             "(I)V",
@@ -1597,4 +1630,16 @@ fn send_insets(runtime: &mut Runtime, object: ObjRef) -> Result<Option<Value>> {
         &[object.into(), listener.into()],
     )?;
     Ok(None)
+}
+
+/// `View.resolveSize`: 뷰가 바라는 크기를 부모의 조건에 맞춘다.
+fn resolve_size(size: i32, spec: i32) -> i32 {
+    let given = spec & 0x3FFF_FFFF;
+    match spec as u32 >> 30 {
+        // 꼭 이 크기.
+        1 => given,
+        // 이 크기까지.
+        2 => size.min(given),
+        _ => size,
+    }
 }
