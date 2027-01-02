@@ -92,6 +92,17 @@ public class ProgressBar extends View {
         return secondary;
     }
 
+    /** 가장 작은 값: 0만 된다 (다른 값은 받기만 한다). */
+    public synchronized void setMin(int min) {
+        if (min != 0) {
+            Host.notice("ProgressBar.setMin(" + min + ")");
+        }
+    }
+
+    public synchronized int getMin() {
+        return 0;
+    }
+
     public synchronized void setMax(int max) {
         this.max = Math.max(0, max);
         progress = clamp(progress);
@@ -143,5 +154,15 @@ public class ProgressBar extends View {
         } else {
             canvas.drawRect(left, middle - 2, left + (right - left) * fraction(), middle + 2, paint);
         }
+    }
+
+    // 막대에 색 입히기: 메아리의 막대는 제 색으로 그려진다. 받기만 한다.
+    public void setProgressTintList(android.content.res.ColorStateList tint) {
+    }
+
+    public void setProgressBackgroundTintList(android.content.res.ColorStateList tint) {
+    }
+
+    public void setIndeterminateTintList(android.content.res.ColorStateList tint) {
     }
 }

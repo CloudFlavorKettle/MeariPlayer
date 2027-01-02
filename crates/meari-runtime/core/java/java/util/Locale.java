@@ -141,4 +141,9 @@ public final class Locale implements Cloneable, Serializable {
         }
         return out.toString();
     }
+
+    /** 글자 체계(Latn, Hang 등): 메아리의 Locale은 담지 않는다. */
+    public String getScript() {
+        return "";
+    }
 }

@@ -162,6 +162,12 @@ impl App {
                 })
                 .collect();
             runtime.add_activity_meta(&activity.class_name, values);
+            if let Some(meari_apk::axml::Value::Reference(style)) = activity.theme {
+                runtime.set_manifest_theme(Some(&activity.class_name), style);
+            }
+        }
+        if let Some(meari_apk::axml::Value::Reference(style)) = manifest.application_theme {
+            runtime.set_manifest_theme(None, style);
         }
         let virtual_dir = android::data_dir(&manifest.package);
         if let Some(root) = data_root.filter(|_| package_is_safe(&manifest.package)) {

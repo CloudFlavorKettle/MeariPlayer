@@ -47,4 +47,11 @@ public class Switch extends CompoundButton {
         paint.setAlpha(255);
         canvas.drawCircle(isChecked() ? 36 : 16, top + 10, 10, paint);
     }
+
+    // 손잡이와 길의 색 입히기: 메아리의 단추는 제 모양대로 그려진다. 받기만 한다.
+    public void setThumbTintList(android.content.res.ColorStateList tint) {
+    }
+
+    public void setTrackTintList(android.content.res.ColorStateList tint) {
+    }
 }

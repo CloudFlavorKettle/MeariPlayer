@@ -237,6 +237,41 @@ pub(crate) fn register(runtime: &mut Runtime) -> Result<()> {
             })
             // 꾸러미와 바깥 클래스의 이름을 뗀 이름. 배열은 뒤에 "[]"가 붙는다.
             // (이름 없는 클래스는 자바에서는 빈 글이지만 여기서는 번호가 남는다.)
+            // 클래스가 든 꾸러미 (이름만 안다).
+            .method("getPackage", "()Ljava/lang/Package;", |runtime, args| {
+                let class = class_of_mirror(runtime, this(args))?;
+                let name = binary_name(&runtime.class(class).descriptor);
+                let name = runtime.new_string(&name)?;
+                runtime.call(
+                    "Ljava/lang/Package;",
+                    "of(Ljava/lang/String;)Ljava/lang/Package;",
+                    &[name.into()],
+                )
+            })
+            // 소스에 적는 이름: 안쪽 클래스의 `$`가 점이 된다. (이름 없는 클래스는 자바에서는
+            // null이지만 여기서는 번호가 남는다.)
+            .method(
+                "getCanonicalName",
+                "()Ljava/lang/String;",
+                |runtime, args| {
+                    let class = class_of_mirror(runtime, this(args))?;
+                    let descriptor = runtime.class(class).descriptor.clone();
+                    let depth = descriptor.bytes().take_while(|b| *b == b'[').count();
+                    let element = match &descriptor[depth..] {
+                        "Z" => "boolean".to_string(),
+                        "B" => "byte".to_string(),
+                        "C" => "char".to_string(),
+                        "S" => "short".to_string(),
+                        "I" => "int".to_string(),
+                        "J" => "long".to_string(),
+                        "F" => "float".to_string(),
+                        "D" => "double".to_string(),
+                        other => binary_name(other).replace('$', "."),
+                    };
+                    let name = format!("{element}{}", "[]".repeat(depth));
+                    Ok(Some(runtime.new_string(&name)?.into()))
+                },
+            )
             // 클래스를 찾는 이는 앱 전체에 하나뿐이다.
             .method(
                 "getClassLoader",

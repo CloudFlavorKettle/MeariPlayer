@@ -130,6 +130,22 @@ public final class Host {
     /** 화면 XML(R.layout.*)로 뷰들을 만든다. */
     public static native android.view.View inflate(android.content.Context context, int layout);
 
+    /** 매니페스트에 적힌 그 Context의 테마 (화면이면 그 화면의 것, 아니면 앱의 것. 없으면 0). */
+    public static native int manifestTheme(android.content.Context context);
+
+    /** 테마(스타일들. 나중 것이 먼저다)에서 속성 하나를 찾아 적는다. 없으면 false. */
+    public static native boolean themeValue(
+            int[] styles, int attribute, android.util.TypedValue out, boolean resolveRefs);
+
+    /** 테마와 화면 XML의 속성·기본 스타일에서 wanted의 값들을 찾는다. */
+    public static native android.content.res.TypedArray styled(
+            android.content.Context context, int[] styles, android.util.AttributeSet set,
+            int[] wanted, int defStyleAttr, int defStyleRes);
+
+    /** 위와 같지만 공장을 끼운 LayoutInflater를 거친다 (null이면 그 Context의 것을 찾아본다). */
+    public static native android.view.View inflateWith(
+            android.content.Context context, int layout, android.view.LayoutInflater inflater);
+
     /** 설정 화면 XML(R.xml.*)의 항목들을 만들어 root에 넣는다. */
     public static native void inflatePreferences(
             android.content.Context context, int xml, android.preference.PreferenceGroup root);

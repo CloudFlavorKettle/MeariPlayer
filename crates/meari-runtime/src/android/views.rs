@@ -366,6 +366,9 @@ pub(crate) fn register(runtime: &mut Runtime) -> Result<()> {
                 ("setVerticalFadingEdgeEnabled", "(Z)V"),
                 ("setHorizontalFadingEdgeEnabled", "(Z)V"),
                 ("setLayerType", "(ILandroid/graphics/Paint;)V"),
+                ("getLayerType", "()I"),
+                ("setTextAlignment", "(I)V"),
+                ("setTextDirection", "(I)V"),
                 ("setDrawingCacheEnabled", "(Z)V"),
                 ("setSoundEffectsEnabled", "(Z)V"),
                 ("setOverScrollMode", "(I)V"),
@@ -410,6 +413,57 @@ pub(crate) fn register(runtime: &mut Runtime) -> Result<()> {
             }
             Ok(None)
         })
+        // 꼬리표가 같은(equals) 뷰를 이 뷰와 그 아래에서 찾는다.
+        .method(
+            "findViewWithTag",
+            "(Ljava/lang/Object;)Landroid/view/View;",
+            |runtime, args| {
+                let Some(wanted) = reference(args, 1) else {
+                    return Ok(Some(Value::NULL));
+                };
+                let mut pending = vec![this(args)];
+                let mut seen = 0;
+                while let Some(object) = pending.pop() {
+                    seen += 1;
+                    if seen > 100_000 {
+                        break;
+                    }
+                    let data = view(runtime, object)?;
+                    let tag = data.tag;
+                    if let Widget::Group { children, .. } = &data.widget {
+                        pending.extend(children.iter().rev().copied());
+                    }
+                    let Some(tag) = tag else { continue };
+                    let same = tag == wanted
+                        || matches!(
+                            runtime.call_virtual(
+                                wanted,
+                                "equals(Ljava/lang/Object;)Z",
+                                &[tag.into()],
+                            )?,
+                            Some(Value::Int(1))
+                        );
+                    if same {
+                        return Ok(Some(object.into()));
+                    }
+                }
+                Ok(Some(Value::NULL))
+            },
+        )
+        // 화면에 붙어 있는가: 부모를 거슬러 올라가 화면(또는 대화 상자)에 닿는가.
+        .method("isAttachedToWindow", "()Z", |runtime, args| {
+            let mut at = this(args);
+            for _ in 0..10_000 {
+                match view(runtime, at)?.parent {
+                    Parent::View(parent) => at = parent,
+                    Parent::None => return Ok(Some(Value::Int(0))),
+                    _ => return Ok(Some(Value::Int(1))),
+                }
+            }
+            Ok(Some(Value::Int(0)))
+        })
+        // 앱 창은 언제나 초점을 가진 것으로 친다.
+        .method("hasWindowFocus", "()Z", |_, _| Ok(Some(Value::Int(1))))
         .method("getTag", "(I)Ljava/lang/Object;", |runtime, args| {
             let key = int(args, 1);
             let found = view(runtime, this(args))?
@@ -974,7 +1028,19 @@ pub(crate) fn register(runtime: &mut Runtime) -> Result<()> {
                     "(Landroid/animation/LayoutTransition;)V",
                 ),
                 ("requestDisallowInterceptTouchEvent", "(Z)V"),
+                ("setForegroundGravity", "(I)V"),
             ],
+        )
+        .method(
+            "getLayoutTransition",
+            "()Landroid/animation/LayoutTransition;",
+            |runtime, _| {
+                runtime.call(
+                    "Landroid/animation/LayoutTransition;",
+                    "inert()Landroid/animation/LayoutTransition;",
+                    &[],
+                )
+            },
         )
         .method("addView", "(Landroid/view/View;I)V", |runtime, args| {
             let child = child_argument(runtime, args)?;
@@ -1419,6 +1485,13 @@ pub(crate) fn register(runtime: &mut Runtime) -> Result<()> {
             };
             Ok(Some(runtime.new_string(&hint)?.into()))
         })
+        .method("setTextIsSelectable", "(Z)V", |_, _| Ok(None))
+        .method("setRawInputType", "(I)V", |runtime, args| {
+            let kind = int(args, 1);
+            with_edit(runtime, this(args), "setRawInputType", |edit| {
+                edit.input_type = kind;
+            })
+        })
         .method("setInputType", "(I)V", |runtime, args| {
             let kind = int(args, 1);
             with_edit(runtime, this(args), "setInputType", |edit| {
@@ -1539,7 +1612,34 @@ pub(crate) fn register(runtime: &mut Runtime) -> Result<()> {
                 Ok(None)
             },
         )
-        // 글꼴은 창이 정한 하나뿐이라 바꾸지 못한다.
+        // 글을 바꿔 보여 주는 것(비밀번호 가리기 등)은 입력창이 스스로 한다: 없다고 답한다.
+        .method(
+            "getTransformationMethod",
+            "()Landroid/text/method/TransformationMethod;",
+            |_, _| Ok(Some(Value::NULL)),
+        )
+        // 줄 수: 글이 접힌 줄은 그릴 때만 알 수 있어, 적힌 줄 바꿈만 센다.
+        .method("getLineCount", "()I", |runtime, args| {
+            let lines = match &view(runtime, this(args))?.widget {
+                Widget::Text { text, .. } => text.matches('\n').count() as i32 + 1,
+                _ => 0,
+            };
+            Ok(Some(Value::Int(lines)))
+        })
+        // 글꼴은 창이 정한 하나뿐이라 바꾸지 못한다. 물으면 기본 글꼴이라고 답한다.
+        .method(
+            "getTypeface",
+            "()Landroid/graphics/Typeface;",
+            |runtime, _| {
+                let class = runtime.find_class("Landroid/graphics/Typeface;")?;
+                runtime.ensure_initialized(class)?;
+                let found = runtime.find_static_field(class, "DEFAULT:Landroid/graphics/Typeface;");
+                Ok(Some(match found {
+                    Some((owner, slot)) => runtime.static_field(owner, slot),
+                    None => Value::NULL,
+                }))
+            },
+        )
         .method(
             "setTypeface",
             "(Landroid/graphics/Typeface;)V",

@@ -35,7 +35,58 @@ public final class Configuration {
     public int screenHeightDp;
     public int smallestScreenWidthDp;
     public int densityDpi = 160;
-    public Locale locale;
+    public Locale locale = Locale.getDefault();
+
+    /** 베낀다. */
+    public Configuration(Configuration other) {
+        this();
+        setTo(other);
+    }
+
+    public void setTo(Configuration other) {
+        fontScale = other.fontScale;
+        orientation = other.orientation;
+        keyboard = other.keyboard;
+        keyboardHidden = other.keyboardHidden;
+        hardKeyboardHidden = other.hardKeyboardHidden;
+        navigation = other.navigation;
+        touchscreen = other.touchscreen;
+        screenLayout = other.screenLayout;
+        uiMode = other.uiMode;
+        screenWidthDp = other.screenWidthDp;
+        screenHeightDp = other.screenHeightDp;
+        smallestScreenWidthDp = other.smallestScreenWidthDp;
+        densityDpi = other.densityDpi;
+        locale = other.locale;
+    }
+
+    /** 다른 것과 달라진 항목들 (ActivityInfo.CONFIG_*). 메아리가 아는 항목만 가린다. */
+    public int diff(Configuration other) {
+        int changed = 0;
+        if (other.fontScale != fontScale) {
+            changed |= 0x40000000;
+        }
+        if (other.locale != null && !other.locale.equals(locale)) {
+            changed |= 0x0004;
+        }
+        if (other.orientation != orientation) {
+            changed |= 0x0080;
+        }
+        if (other.uiMode != uiMode) {
+            changed |= 0x0200;
+        }
+        if (other.screenWidthDp != screenWidthDp || other.screenHeightDp != screenHeightDp) {
+            changed |= 0x0400;
+        }
+        if (other.densityDpi != densityDpi) {
+            changed |= 0x1000;
+        }
+        return changed;
+    }
+
+    public int getLayoutDirection() {
+        return 0;
+    }
 
     public Configuration() {
         int width = dev.meari.android.Host.windowWidth();
@@ -45,5 +96,19 @@ public final class Configuration {
         screenHeightDp = height;
         smallestScreenWidthDp = Math.min(width, height);
         uiMode = dev.meari.android.Host.darkTheme() ? UI_MODE_NIGHT_YES : UI_MODE_NIGHT_NO;
+    }
+
+    public android.os.LocaleList getLocales() {
+        return new android.os.LocaleList(locale != null ? locale : Locale.getDefault());
+    }
+
+    public void setLocale(Locale locale) {
+        this.locale = locale;
+    }
+
+    public void setLocales(android.os.LocaleList locales) {
+        if (locales != null && !locales.isEmpty()) {
+            locale = locales.get(0);
+        }
     }
 }

@@ -68,10 +68,12 @@ crates/
     gc.rs            쓰레기 수집: 언제 할지, 어디서부터 찾을지(뿌리)
     java.rs          런타임이 직접 구현하는 자바 클래스 (Object, Class, Throwable과 기본 예외,
                      Enum, System, ThreadLocal, java.lang.reflect.Array)
-    lowlevel.rs      자바 기본 부품의 맨 밑: 필드·배열 칸을 자리 번호로 읽고 쓰기(Unsafe), 약한 참조
+    lowlevel.rs      자바 기본 부품의 맨 밑: 필드·배열 칸을 자리 번호로 읽고 쓰기(Unsafe), 약한 참조,
+                     운영체제의 난수
     threads.rs       스레드(차례대로 조금씩 돌리기), 잠금(synchronized)·wait·notify, 시계,
                      메인 스레드의 할 일 줄(Handler가 맡긴 것)
-    reflect.rs       이름으로 메서드 찾아 부르기 (Class.getMethod, Method.invoke), 필드 읽고 쓰기의 밑
+    reflect.rs       이름으로 메서드·생성자 찾아 부르기 (Class.getMethod, Method.invoke,
+                     Constructor.newInstance), 필드 읽고 쓰기의 밑
     strings.rs       String·StringBuilder·StringBuffer의 메서드, 글자 인코딩, System.arraycopy
     format.rs        서식 문자열 해석 (String.format, printf)
     files.rs         앱이 보는 경로를 이 컴퓨터의 폴더로 잇기, 파일 읽고 쓰기
@@ -99,7 +101,7 @@ crates/
       edit.rs          입력창(EditText): 글자 넣고 지우기, 커서, 바뀐 것 알리기, 그리기
       inflate.rs       화면 XML(res/layout)을 읽어 뷰 만들기, XML 속성 적용
       parts.rs         자바로 쓴 부품이 런타임에 묻는 것: 앱 안의 파일과 그림(PNG), XML로 된
-                       그릴 것(도형 등), 메뉴 XML, 값 묶음(TypedArray), 클립보드, 그리고
+                       그릴 것(도형 등), 메뉴 XML, 값 묶음(TypedArray), 테마 값, 클립보드, 그리고
                        Context·Resources·Activity의 나머지 메서드
       sound.rs         자바로 쓴 소리 부품이 런타임의 믹서에 묻는 창구
       db.rs            자바로 쓴 데이터베이스 부품이 SQLite에 묻는 창구
@@ -540,6 +542,72 @@ ARM 번역, .so 로딩, OpenGL ES, 구글 플레이 서비스, 게임 호환, �
     `View.measure`·`layout` 19, `Context.getApplicationInfo` 22.
   - 다음에 넓힌다면: `java.util.concurrent`와 약한 참조가 가장 많은 앱의 첫 걸림돌이다 (AndroidX를
     담아 온 앱은 거의 모두 여기서 멈춘다). 그다음이 리플렉션의 생성자, 색의 흐름, 움직임이다.
+
+### 테마 값 읽기, 화면 공장, 리플렉션의 생성자, 자잘한 부품 (완료)
+- 목표는 둘이었다: 요즘 방식(AndroidX)으로 만든 앱들의 다음 걸림돌을 치우는 것과, 가까운 앱을
+  살리는 것. 앞의 것은 **아직 안 된다**: AndroidX 앱은 여전히 하나도 켜지지 않는다 (걸림돌
+  넷을 넘었고 다섯째에서 멈춘다. 아래). 뒤의 것으로 새로 되는 앱이 셋이다.
+- 새로 되는 앱 (F-Droid의 오픈소스 앱. 저장소에 넣지 않는다. 폰 모양 창의 Wine에서 눌러 봤다):
+  - Mobapp Game(`io.github.vipaol.mobapp.game`): 메뉴가 뜨고 "Play"를 누르면 길과 차가 그려지고,
+    누르고 있으면 차가 달린다. 다른 메뉴(Levels, Editor 등)는 보지 않았다.
+  - isUserAMonkey(`com.trianguloy.isUserAMonkey`): 안내 대화 상자와, 링크가 든 설명 화면이 뜬다.
+    위쪽 그림 글자(이모지)는 네모로 나온다. 단추들은 눌러 보지 않았다.
+  - DroidStress(`net.tlfoxhuman.droidstress`): 입력창과 단추가 뜨고 "Show blank screen"이 된다.
+    "Start"(부하 걸기)는 눌러 보지 않았다.
+  - 켜지지만 틀린 것: MK 61/54(`com.cax.pmk.ext`, 계산기)는 단추판이 나오지 않는다 (표의 여러 칸
+    차지하기 `layout_span` 등). CryptoPass는 빈 화면이다. TrovePass·1toX는 스크립트로 된 웹 앱이다.
+- 받아 둔 97개를 창 없이 켜 봤을 때 오류 없이 켜지는 앱: 41 → 49. 없는 클래스가 0개인 앱은
+  28개 그대로다 (새로 받은 53개: 0개 7, 1~9개 10, 10~29개 13, 30개 이상 23).
+- 테마 값 읽기 (`parts.rs`, 자바의 `Themes`): 지금까지 "없다"고만 답하던 테마가 앱의 리소스에
+  적힌 값을 준다. Context마다 테마가 하나 있고(매니페스트에 적힌 스타일: 화면의 것, 없으면 앱의 것),
+  `setTheme`·`Theme.applyStyle`·`ContextThemeWrapper`가 그 위에 스타일을 덧입힌다.
+  `obtainStyledAttributes`는 폰과 같은 차례로 찾는다: 화면 XML의 속성 → XML의 `style` → 기본
+  스타일(`defStyleAttr`이 가리키는 것, 없으면 `defStyleRes`) → 테마. 테마 속성을 가리키는 값
+  (`?attr/…`)은 테마에서 다시 찾는다. `Theme.resolveAttribute`, `Resources.getValue`.
+  - 폰과 다른 점: 안드로이드 자체의 테마(Theme.Material 등)가 정해 주는 값은 메아리에 없어서,
+    앱의 테마가 거기서 물려받기만 한 값은 "없다"가 된다. 메아리의 기본 뷰(글자, 단추 등)는 여전히
+    테마 값을 보지 않는다: 보이는 모양은 달라지지 않는다. `TypedValue`의 크기 값은 메아리만의
+    모양이다 (소수점 아래 8비트).
+- 화면 공장 (`LayoutInflater.Factory`·`Factory2`): 앱이 공장을 끼워 두면 화면 XML의 요소마다 먼저
+  공장에 묻고, 공장이 뷰를 주면 그것을 쓴다 (`setContentView(int)`도 거친다). `LayoutInflater`는
+  Context마다 하나다. `createView`(이름으로 뷰 만들기), `cloneInContext`.
+- 리플렉션: 생성자(`Class.getConstructor`·`getDeclaredConstructor`·`getConstructors`,
+  `Constructor.newInstance`), 메서드 목록(`getDeclaredMethod`·`getDeclaredMethods`·`getMethods`),
+  `Method.getParameterTypes`·`getReturnType`·`getModifiers`, `Class.getPackage`(이름만)·
+  `getCanonicalName`. 주석은 여전히 없다 (`getAnnotation`은 null). 런타임이 Rust로 구현한
+  클래스의 메서드·생성자는 목록에 나오지 않는다.
+- 자바 기본 부품: `java.util.zip`의 `CRC32`·`Adler32`(직접 썼다. 압축은 없다), `SecureRandom`
+  (운영체제의 난수. `getrandom` 크레이트), AOSP의 `IdentityHashMap`(가져온 파일은 243개).
+- 받아 주는 것들 (하는 일은 없거나 적다):
+  - 액션 바: `getActionBar()`가 null 대신 "말을 받아 주기만 하는 띠"를 준다 (띠는 보이지 않는다.
+    띠가 없다고 null을 기대하는 앱은 없었고, null이라서 멈추는 앱이 있었다).
+  - 창에 일어난 일을 받는 것(`Window.Callback`): 화면(Activity)이 이것이고, 앱의 부품이 자기 것을
+    끼우면 기억만 한다 (메아리는 일을 화면에 바로 전한다). `ActionMode`는 시작되지 않는다.
+  - 움직임의 박자(`Choreographer`: 16밀리초 뒤에 부른다), 빠르기 곡선(`Interpolator`들: 셈은
+    진짜다), `LayoutTransition`(받기만 한다), `ScaleGestureDetector`(알아채지 않는다).
+  - `PopupMenu`(대화 상자로 뜬다), `ProgressDialog`(막대는 돌지 않는다), `ShapeDrawable`과 도형들,
+    `RippleDrawable`(물결 없이 안의 것만 그린다), `ViewConfiguration`(고정 값), `Uri.Builder`
+    (조각을 이어 붙인다), `Settings.Secure`·`Global`·`System`(무엇을 물어도 "없다"),
+    `android.os.Process`, `LocaleList`, `ContentObserver`(알려 줄 쪽이 없다), `Context.
+    getMainExecutor`·`getApplicationInfo`, `ActivityInfo`·`ApplicationInfo`의 나머지 필드(0이다),
+    안드로이드 자체의 글자 13가지(`android.R.string.ok` 등. 영어), `View.findViewWithTag`·
+    `isAttachedToWindow`, `Color.luminance`, `Canvas.getClipBounds`(언제나 그림 전체) 등.
+- 고친 것: 꾸민 글(링크 등)에 빈 줄이 있으면 그 뒤의 꾸밈이 몇 글자씩 밀려 그려지던 것.
+- AndroidX 앱이 넘은 걸림돌과 지금 멈추는 곳: 화면 공장 → 창 콜백·설정 값 → "Theme.AppCompat
+  테마를 쓰라"(테마 값 읽기) → `Resources.getValue`·`TypedValue` → 지금은 `Resources.getXml`
+  (XML 읽기 `XmlPullParser`: 6개가 여기서 멈춘다). 그 뒤에는 AppCompat이 자기 화면 틀을 짓는
+  일이 남아 있다 (앱이 직접 배치하는 뷰 묶음: `ConstraintLayout`이 이미 "자식 뷰 넣기"에서
+  멈춘다. `View.measure`·`layout`이 필요하다). 몇 걸음이 더 남았는지는 모른다.
+- 그 밖에 아직 막는 것: `TabActivity`(2개. 탭마다 화면 하나를 품는 옛 방식), OpenGL(3개: 하지
+  않는다), 움직임(`ValueAnimator`·`AnimatorListenerAdapter`·`AlphaAnimation`), `OverScroller`,
+  `java.time`, `ContentProvider`, `DatePickerDialog`, `StatFs`, `SearchView`.
+- 확인: 진짜 자바와 비교하는 검사 1개(`reflectionAndChecksums`: 생성자, 메서드 목록, 꾸러미 이름,
+  검사합, `IdentityHashMap`, 보안용 난수. 검사는 70개가 됐다), `ui.rs`의 단위 테스트(빈 줄 뒤의
+  줄이 글의 어디서 시작하는지), 실제 앱 셋(위).
+- 테스트 앱이 없어 확인하지 못한 것: 테마 값 읽기와 화면 공장 (AndroidX 앱들이 이 부품들을 지나
+  다음 걸림돌까지 간 것만 봤다: 값이 맞게 나오는지 따로 검사한 것은 없다), `PopupMenu`,
+  `ProgressDialog`, `ShapeDrawable`, `Uri.Builder`, `Choreographer`의 박자(게임 하나가 이것으로
+  돈다는 것만 봤다).
 
 ### 동시에 돌리는 부품, 약한 참조 (완료)
 - 동시에 돌리는 부품 (`java.util.concurrent`): AOSP 6.0.1의 것 66개를 고치지 않고 가져왔다

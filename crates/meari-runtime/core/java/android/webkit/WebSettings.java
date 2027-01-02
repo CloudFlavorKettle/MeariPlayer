@@ -11,6 +11,11 @@ import dev.meari.android.Host;
  * 기억만 하고 쓰지 않는다.
  */
 public class WebSettings {
+    /** 웹 서버에 알리는 브라우저 이름. 메아리의 웹 화면은 인터넷에 나가지 않는다. */
+    public static String getDefaultUserAgent(android.content.Context context) {
+        return "Meari/0.1 (Android 6.0; no JavaScript)";
+    }
+
     public static final int LOAD_DEFAULT = -1;
     public static final int LOAD_NORMAL = 0;
     public static final int LOAD_CACHE_ELSE_NETWORK = 1;
@@ -274,5 +279,14 @@ public class WebSettings {
     }
 
     public void setFixedFontFamily(String font) {
+    }
+
+    public void setDatabasePath(String path) {
+    }
+
+    public void setGeolocationDatabasePath(String path) {
+    }
+
+    public void setSafeBrowsingEnabled(boolean enabled) {
     }
 }

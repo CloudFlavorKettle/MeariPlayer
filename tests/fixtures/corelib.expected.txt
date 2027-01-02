@@ -44,6 +44,7 @@ newerAdditions	3/1 -4/1 -4/-1 3/-1 2/0 -2/0 0/0 -2147483648/0 -2333333334/2 -922
 oldCollections	3 6 2 null true 3 npe true [z, a, b] a 2 z b ab 2
 printStream	안녕/7xtrue2.5/pi=003.1/1/null/A false
 readersAndWriters	5 [첫 줄][42 1.5][1+2=3][끝에서 둘째][마지막 (줄바꿈 없음)] abcde 5 -1
+reflectionAndChecksums	빈 ababab 2inttrue IllegalStateException:만들지 못함 없음 3|[helper0s, hidden2p, shown0] 9int true dev.meari.corelib dev.meari.corelib.Cases.Built int[][] java.util.Map.Entry|0 de0e57ce 2c6f7938 cbf43926 1 fc95f57f 11e60398|232nulltrue1|truetruetrue
 regex	2020-01-02@0-10:2020/02 2021-12-31@13-23:2021/31 3 a#b#c# 1234567 world hello $aa -a-b-c- 한글 ___ 가나 truefalsetrue [a, b, c, d] [, a, b, c] [a, b, c] [a, b, c, , ] [a, b;c] [a, b, c] [a, b] [a, b] truefalsetrue2 truecc true500 truenull-1b true2 EdUcAtIOn a$b true syntax state
 serialization	42 7 1099511627776 2.5 true 가 글자 null [1, 2, 3] [[a], [b, null]] 3 3.5 22 {가=1, 나=2} [1.50, -0.0025] 4 15241578753238836750495351562536198787501905199875019052100 모으는 중! WAITINGtrue truetruetrue 사이 null java.lang.Object 2000019999true
 sets	10 false true [-4, 0, 1, 2, 3, 4, 6, 7, 8, 9] -4 9 [-4, 0, 1, 2] 6 [c, a, b]

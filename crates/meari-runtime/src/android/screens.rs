@@ -422,7 +422,21 @@ pub(crate) fn register_host(runtime: &mut Runtime) {
             let Some(context) = reference(args, 0) else {
                 return Err(runtime.throw(crate::java::NULL_POINTER_EXCEPTION, "context == null"));
             };
-            let view = super::inflate::inflate(runtime, context, int(args, 1) as u32)?;
+            let view = super::inflate::inflate(runtime, context, int(args, 1) as u32, None)?;
+            Ok(Some(view.into()))
+        },
+    );
+    // 공장을 끼운 LayoutInflater가 읽는 길.
+    runtime.register_intrinsic(
+        HOST,
+        "inflateWith",
+        "(Landroid/content/Context;ILandroid/view/LayoutInflater;)Landroid/view/View;",
+        |runtime, args| {
+            let Some(context) = reference(args, 0) else {
+                return Err(runtime.throw(crate::java::NULL_POINTER_EXCEPTION, "context == null"));
+            };
+            let layout = int(args, 1) as u32;
+            let view = super::inflate::inflate(runtime, context, layout, reference(args, 2))?;
             Ok(Some(view.into()))
         },
     );

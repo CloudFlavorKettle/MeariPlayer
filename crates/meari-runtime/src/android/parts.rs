@@ -70,6 +70,11 @@ impl Clipboard for MemoryClipboard {
     }
 }
 
+/// "아니다"(false)라고만 답하는 메서드.
+fn no(_: &mut Runtime, _: &[Value]) -> Result<Option<Value>> {
+    Ok(Some(Value::Int(0)))
+}
+
 fn text_argument(runtime: &Runtime, args: &[Value], index: usize) -> Option<String> {
     reference(args, index).and_then(|text| runtime.string_value(text))
 }
@@ -331,19 +336,124 @@ pub(crate) fn resource_array(runtime: &mut Runtime, id: i32) -> Result<Option<Va
     typed_array(runtime, None, &items)
 }
 
-/// `Context.obtainStyledAttributes`: 화면 XML의 속성들(없으면 스타일 리소스) 가운데
-/// `wanted`(속성 번호들)에 해당하는 값들을 그 순서대로.
+/// 테마를 이루는 스타일들에서 속성 하나를 찾는다. 나중에 입힌 스타일이 먼저이고, 스타일마다
+/// 물려받은 스타일을 거슬러 올라간다. 안드로이드 자체의 스타일(번호가 0x01로 시작)은
+/// 메아리에 없어서 거기서 끝난다.
+fn theme_item(runtime: &Runtime, styles: &[u32], attribute: u32) -> Option<ResValue> {
+    let resources = runtime.resources();
+    for &style in styles.iter().rev() {
+        let mut id = style;
+        for _ in 0..64 {
+            let Some(ResValue::Bag { parent, items }) = resources.get(id) else {
+                break;
+            };
+            if let Some((_, value)) = items.iter().find(|(key, _)| *key == attribute) {
+                return Some(value.clone());
+            }
+            if *parent == 0 {
+                break;
+            }
+            id = *parent;
+        }
+    }
+    None
+}
+
+/// 값 하나를 (값, 가리키던 리소스 번호)로. 테마 속성을 가리키는 값(`?attr/…`)은 테마에서
+/// 찾아 바꾸고, 리소스를 가리키는 값은 그 리소스의 값으로 바꾼다.
+fn through_theme(runtime: &Runtime, styles: &[u32], value: &ResValue) -> (Option<ResValue>, u32) {
+    let mut value = value.clone();
+    for _ in 0..16 {
+        match value {
+            ResValue::Other { data_type: 2, data } => match theme_item(runtime, styles, data) {
+                Some(found) => value = found,
+                None => return (None, 0),
+            },
+            ResValue::Reference(0) => return (None, 0),
+            ResValue::Reference(id) => return (runtime.resources().resolve(id).cloned(), id),
+            other => return (Some(other), 0),
+        }
+    }
+    (None, 0)
+}
+
+/// 그 Context의 테마 객체 (자바의 `Themes`가 Context마다 하나씩 쥐고 있다).
+fn theme_of(runtime: &mut Runtime, context: ObjRef) -> Result<Option<ObjRef>> {
+    let theme = runtime.call(
+        "Ldev/meari/android/Themes;",
+        "of(Landroid/content/Context;)Landroid/content/res/Resources$Theme;",
+        &[context.into()],
+    )?;
+    let Some(Value::Ref(Some(theme))) = theme else {
+        return Ok(None);
+    };
+    runtime.call_virtual(
+        theme,
+        "attach(Landroid/content/Context;)V",
+        &[context.into()],
+    )?;
+    Ok(Some(theme))
+}
+
+/// 그 Context에 입혀진 테마의 스타일들.
+fn theme_styles(runtime: &mut Runtime, context: Option<ObjRef>) -> Result<Vec<u32>> {
+    let Some(context) = context else {
+        return Ok(Vec::new());
+    };
+    let Some(theme) = theme_of(runtime, context)? else {
+        return Ok(Vec::new());
+    };
+    let styles = runtime.call_virtual(theme, "styles()[I", &[])?;
+    Ok(match styles {
+        Some(Value::Ref(array)) => ids_of(runtime, array),
+        _ => Vec::new(),
+    })
+}
+
+fn ids_of(runtime: &Runtime, array: Option<ObjRef>) -> Vec<u32> {
+    match array.and_then(|array| runtime.array(array)) {
+        Some(ArrayData::Int(ids)) => ids.iter().map(|id| *id as u32).collect(),
+        _ => Vec::new(),
+    }
+}
+
+/// 스타일 하나(와 물려받은 것들)에서 속성을 찾는다.
+fn style_item(runtime: &Runtime, style: u32, attribute: u32) -> Option<ResValue> {
+    if style == 0 {
+        return None;
+    }
+    theme_item(runtime, &[style], attribute)
+}
+
+/// 값이 가리키는 스타일의 번호 (`@style/…`, 또는 테마를 거쳐 `?attr/…`).
+fn style_of(runtime: &Runtime, styles: &[u32], value: &ResValue) -> u32 {
+    let mut value = value.clone();
+    for _ in 0..16 {
+        match value {
+            ResValue::Reference(id) => return id,
+            ResValue::Other { data_type: 2, data } => match theme_item(runtime, styles, data) {
+                Some(found) => value = found,
+                None => return 0,
+            },
+            _ => return 0,
+        }
+    }
+    0
+}
+
+/// `obtainStyledAttributes`: `wanted`(속성 번호들)의 값을 그 순서대로 찾는다. 폰에서처럼 찾는
+/// 차례는 화면 XML의 속성 → XML의 `style` → 기본 스타일(테마 속성이 가리키는 것, 없으면
+/// 번호로 준 것) → 테마다.
 pub(crate) fn styled_attributes(
     runtime: &mut Runtime,
     context: Option<ObjRef>,
+    styles: &[u32],
     attributes: Option<ObjRef>,
-    style: u32,
+    default_attribute: u32,
+    default_style: u32,
     wanted: Option<ObjRef>,
 ) -> Result<Option<Value>> {
-    let wanted: Vec<u32> = match wanted.and_then(|wanted| runtime.array(wanted)) {
-        Some(ArrayData::Int(ids)) => ids.iter().map(|id| *id as u32).collect(),
-        _ => Vec::new(),
-    };
+    let wanted = ids_of(runtime, wanted);
     let from_xml: Option<Rc<Vec<Attribute>>> = match attributes {
         Some(attributes) => match &runtime.object(attributes).native {
             Native::Attributes(list) => Some(list.clone()),
@@ -351,33 +461,107 @@ pub(crate) fn styled_attributes(
         },
         None => None,
     };
-    let resources = runtime.resources();
-    let from_style = match resources.get(style) {
-        Some(ResValue::Bag { items, .. }) => Some(items),
-        _ => None,
+    let raw = |value: &XmlValue| match value {
+        XmlValue::Reference(target) => Some(ResValue::Reference(*target)),
+        value => value_of(runtime, value),
+    };
+    let xml_style = from_xml
+        .iter()
+        .flat_map(|list| list.iter())
+        .find(|attribute| attribute.name == "style" && attribute.namespace.is_none())
+        .and_then(|attribute| raw(&attribute.value))
+        .map_or(0, |value| style_of(runtime, styles, &value));
+    let fallback = match theme_item(runtime, styles, default_attribute) {
+        Some(value) if default_attribute != 0 => style_of(runtime, styles, &value),
+        _ => default_style,
     };
     let items: Vec<_> = wanted
         .iter()
         .map(|id| {
-            let in_xml = from_xml
+            let found = from_xml
                 .iter()
                 .flat_map(|list| list.iter())
-                .find(|attribute| attribute.resource_id == Some(*id));
-            if let Some(attribute) = in_xml {
-                return match &attribute.value {
-                    XmlValue::Reference(target) => {
-                        (runtime.resources().resolve(*target).cloned(), *target)
-                    }
-                    value => (value_of(runtime, value), 0),
-                };
-            }
-            match from_style.and_then(|items| items.iter().find(|(key, _)| key == id)) {
-                Some((_, value)) => entry(runtime, value),
+                .find(|attribute| attribute.resource_id == Some(*id))
+                .and_then(|attribute| raw(&attribute.value))
+                .or_else(|| style_item(runtime, xml_style, *id))
+                .or_else(|| style_item(runtime, fallback, *id))
+                .or_else(|| theme_item(runtime, styles, *id));
+            match found {
+                Some(value) => through_theme(runtime, styles, &value),
                 None => (None, 0),
             }
         })
         .collect();
     typed_array(runtime, context, &items)
+}
+
+/// 테마에서 속성 하나를 찾아 `TypedValue`에 적는다 (`Theme.resolveAttribute`).
+fn theme_value(runtime: &mut Runtime, args: &[Value]) -> Result<Option<Value>> {
+    let styles = ids_of(runtime, reference(args, 0));
+    let attribute = int(args, 1) as u32;
+    let Some(out) = reference(args, 2) else {
+        return Err(runtime.throw(NULL_POINTER_EXCEPTION, "outValue == null"));
+    };
+    let resolve = int(args, 3) != 0;
+    let Some(found) = theme_item(runtime, &styles, attribute) else {
+        return Ok(Some(Value::Int(0)));
+    };
+    // 가리키는 것을 따라가지 않기로 했으면 가리키는 번호 그대로 적는다.
+    let (value, id) = match (&found, resolve) {
+        (ResValue::Reference(id), false) => (Some(found.clone()), *id),
+        _ => through_theme(runtime, &styles, &found),
+    };
+    let found = fill_typed_value(runtime, out, value.as_ref(), id)?;
+    Ok(Some(Value::Int(found as i32)))
+}
+
+/// 값 하나를 자바의 `TypedValue`에 적는다. 적을 수 없는 값이면 false.
+fn fill_typed_value(
+    runtime: &mut Runtime,
+    out: ObjRef,
+    value: Option<&ResValue>,
+    id: u32,
+) -> Result<bool> {
+    let (kind, data, text) = match value {
+        Some(ResValue::Reference(id)) => (1, *id as i32, None),
+        Some(ResValue::String(text)) => (3, 0, Some(text.clone())),
+        Some(ResValue::Float(number)) => (4, number.to_bits() as i32, None),
+        Some(ResValue::Dimension { value, unit }) => {
+            // 폰의 모양: 위 24비트가 숫자(여기서는 소수점 아래 8비트), 아래 4비트가 단위.
+            let unit = match unit {
+                meari_apk::resources::Unit::Px => 0,
+                meari_apk::resources::Unit::Dp => 1,
+                meari_apk::resources::Unit::Sp => 2,
+                meari_apk::resources::Unit::Pt => 3,
+                meari_apk::resources::Unit::In => 4,
+                meari_apk::resources::Unit::Mm => 5,
+            };
+            let mantissa = (*value * 256.0).round() as i32;
+            (5, (mantissa << 8) | (1 << 4) | unit, None)
+        }
+        Some(ResValue::Int(number)) => (0x10, *number, None),
+        Some(ResValue::Bool(flag)) => (0x12, if *flag { -1 } else { 0 }, None),
+        Some(ResValue::Color(color)) => (0x1c, *color as i32, None),
+        // 묶음(스타일 등)은 번호로만 알려 준다.
+        Some(ResValue::Bag { .. }) | None if id != 0 => (1, id as i32, None),
+        _ => return Ok(false),
+    };
+    let text = match text {
+        Some(text) => Some(runtime.new_string(&text)?),
+        None => None,
+    };
+    runtime.call(
+        "Landroid/util/TypedValue;",
+        "fill(IILjava/lang/CharSequence;I)V",
+        &[
+            out.into(),
+            Value::Int(kind),
+            Value::Int(data),
+            Value::Ref(text),
+            Value::Int(id as i32),
+        ],
+    )?;
+    Ok(true)
 }
 
 /// 리소스 번호로 그릴 것을 만든다 (자바의 `Host.drawable`).
@@ -1014,6 +1198,34 @@ pub(crate) fn resources_methods(class: NativeClass) -> NativeClass {
                 Ok(Some(made.into()))
             },
         )
+        // 리소스 하나의 값을 TypedValue에 적는다. 테마 없이 찾으므로 스타일 하나짜리 테마에서
+        // 찾는 것과 같은 길을 쓴다.
+        .method(
+            "getValue",
+            "(ILandroid/util/TypedValue;Z)V",
+            |runtime, args| {
+                let id = int(args, 1);
+                super::resource(runtime, id)?;
+                let Some(out) = reference(args, 2) else {
+                    return Err(runtime.throw(NULL_POINTER_EXCEPTION, "outValue == null"));
+                };
+                let value = ResValue::Reference(id as u32);
+                let found = if int(args, 3) != 0 {
+                    through_theme(runtime, &[], &value)
+                } else {
+                    match runtime.resources().get(id as u32) {
+                        Some(ResValue::Reference(next)) => {
+                            (Some(ResValue::Reference(*next)), *next)
+                        }
+                        _ => through_theme(runtime, &[], &value),
+                    }
+                };
+                if !fill_typed_value(runtime, out, found.0.as_ref(), found.1)? {
+                    return Err(super::wrong_resource(runtime, id, "값 하나"));
+                }
+                Ok(None)
+            },
+        )
         .method("getDimension", "(I)F", |runtime, args| {
             Ok(Some(Value::Float(dimension(runtime, int(args, 1))? as f32)))
         })
@@ -1176,13 +1388,18 @@ fn styled(
     args: &[Value],
     attributes: Option<usize>,
     wanted: usize,
-    style: Option<usize>,
+    default_attribute: Option<usize>,
+    default_style: Option<usize>,
 ) -> Result<Option<Value>> {
+    let context = reference(args, 0);
+    let styles = theme_styles(runtime, context)?;
     styled_attributes(
         runtime,
-        reference(args, 0),
+        context,
+        &styles,
         attributes.and_then(|at| reference(args, at)),
-        style.map_or(0, |at| int(args, at) as u32),
+        default_attribute.map_or(0, |at| int(args, at) as u32),
+        default_style.map_or(0, |at| int(args, at) as u32),
         reference(args, wanted),
     )
 }
@@ -1227,22 +1444,22 @@ pub(crate) fn context_methods(class: NativeClass) -> NativeClass {
         .method(
             "obtainStyledAttributes",
             "([I)Landroid/content/res/TypedArray;",
-            |runtime, args| styled(runtime, args, None, 1, None),
+            |runtime, args| styled(runtime, args, None, 1, None, None),
         )
         .method(
             "obtainStyledAttributes",
             "(I[I)Landroid/content/res/TypedArray;",
-            |runtime, args| styled(runtime, args, None, 2, Some(1)),
+            |runtime, args| styled(runtime, args, None, 2, None, Some(1)),
         )
         .method(
             "obtainStyledAttributes",
             "(Landroid/util/AttributeSet;[I)Landroid/content/res/TypedArray;",
-            |runtime, args| styled(runtime, args, Some(1), 2, None),
+            |runtime, args| styled(runtime, args, Some(1), 2, None, None),
         )
         .method(
             "obtainStyledAttributes",
             "(Landroid/util/AttributeSet;[III)Landroid/content/res/TypedArray;",
-            |runtime, args| styled(runtime, args, Some(1), 2, Some(4)),
+            |runtime, args| styled(runtime, args, Some(1), 2, Some(3), Some(4)),
         )
         .method(
             "getPackageManager",
@@ -1259,6 +1476,26 @@ pub(crate) fn context_methods(class: NativeClass) -> NativeClass {
                 &[],
             )
         })
+        // 공유 저장소가 여럿일 때의 이 앱 자리들: 메아리에는 하나뿐이다.
+        .method(
+            "getExternalFilesDirs",
+            "(Ljava/lang/String;)[Ljava/io/File;",
+            |runtime, args| {
+                let one = runtime.call_virtual(
+                    crate::native::this(args),
+                    "getExternalFilesDir(Ljava/lang/String;)Ljava/io/File;",
+                    &[args[1]],
+                )?;
+                let files = runtime.find_class("[Ljava/io/File;")?;
+                let array = runtime.new_array(files, 1)?;
+                if let (Some(ArrayData::Ref(slots)), Some(Value::Ref(file))) =
+                    (runtime.array_mut(array), one)
+                {
+                    slots[0] = file;
+                }
+                Ok(Some(array.into()))
+            },
+        )
         // 공유 저장소 안의 이 앱 자리: 폰과 같은 경로(Android/data/<패키지>/…)다.
         .method(
             "getExternalFilesDir",
@@ -1287,6 +1524,32 @@ pub(crate) fn context_methods(class: NativeClass) -> NativeClass {
         .method("checkSelfPermission", "(Ljava/lang/String;)I", |_, _| {
             Ok(Some(Value::Int(0)))
         })
+        .method("checkPermission", "(Ljava/lang/String;II)I", |_, _| {
+            Ok(Some(Value::Int(0)))
+        })
+        .method(
+            "getApplicationInfo",
+            "()Landroid/content/pm/ApplicationInfo;",
+            |runtime, _| {
+                runtime.call(
+                    "Landroid/content/pm/PackageManager;",
+                    "appInfo()Landroid/content/pm/ApplicationInfo;",
+                    &[],
+                )
+            },
+        )
+        // 맡긴 일을 메인 스레드에서 돌리는 실행기.
+        .method(
+            "getMainExecutor",
+            "()Ljava/util/concurrent/Executor;",
+            |runtime, _| {
+                runtime.call(
+                    "Ldev/meari/android/MainExecutor;",
+                    "get()Ljava/util/concurrent/Executor;",
+                    &[],
+                )
+            },
+        )
         .method(
             "checkCallingOrSelfPermission",
             "(Ljava/lang/String;)I",
@@ -1296,7 +1559,6 @@ pub(crate) fn context_methods(class: NativeClass) -> NativeClass {
         class,
         "Context",
         &[
-            ("setTheme", "(I)V"),
         ],
     )
     // 서비스와 방송 받기: 자바 쪽(`Components`)이 맡는다. 이 Context와 받은 값들을 그대로 넘긴다.
@@ -1399,25 +1661,22 @@ pub(crate) fn context_methods(class: NativeClass) -> NativeClass {
         "()Landroid/content/ContentResolver;",
         |runtime, _| super::new_plain(runtime, "Landroid/content/ContentResolver;"),
     )
+    // 테마: Context마다 입혀진 스타일들은 자바 쪽(`Themes`)이 쥐고 있다.
     .method(
         "getTheme",
         "()Landroid/content/res/Resources$Theme;",
         |runtime, args| {
-            // 테마는 폰에서처럼 Resources 안에 든 클래스라, 만들 때 그 Resources를 받는다.
-            const THEME: &str = "Landroid/content/res/Resources$Theme;";
-            let this = crate::native::this(args);
-            let resources =
-                runtime.call_virtual(this, "getResources()Landroid/content/res/Resources;", &[])?;
-            let class = runtime.find_class(THEME)?;
-            let theme = runtime.new_object(class)?;
-            runtime.call(
-                THEME,
-                "<init>(Landroid/content/res/Resources;)V",
-                &[theme.into(), resources.unwrap_or(Value::NULL)],
-            )?;
-            Ok(Some(theme.into()))
+            let theme = theme_of(runtime, crate::native::this(args))?;
+            Ok(Some(Value::Ref(theme)))
         },
     )
+    .method("setTheme", "(I)V", |runtime, args| {
+        runtime.call(
+            "Ldev/meari/android/Themes;",
+            "set(Landroid/content/Context;I)V",
+            &[crate::native::this(args).into(), args[1]],
+        )
+    })
 }
 
 /// `Activity`에 더 다는 메서드들.
@@ -1572,13 +1831,90 @@ pub(crate) fn activity_methods(class: NativeClass) -> NativeClass {
         })
         // 화면이 바뀔 때의 움직임 효과와 소리 크기 단추의 대상: 해당하는 것이 없다.
         .method("overridePendingTransition", "(II)V", |_, _| Ok(None))
+        .method("setShowWhenLocked", "(Z)V", |_, _| Ok(None))
+        .method("setTurnScreenOn", "(Z)V", |_, _| Ok(None))
+        // 화면이 커서를 맡아 닫아 주는 옛 방식: 메아리의 화면은 맡지 않는다 (앱이 닫는다).
+        .method(
+            "startManagingCursor",
+            "(Landroid/database/Cursor;)V",
+            |_, _| Ok(None),
+        )
+        .method(
+            "stopManagingCursor",
+            "(Landroid/database/Cursor;)V",
+            |_, _| Ok(None),
+        )
         .method("setVolumeControlStream", "(I)V", |_, _| Ok(None))
-        .method("setTheme", "(I)V", |_, _| Ok(None));
+        // 창에 일어난 일을 받는 것(Window.Callback)의 나머지: 메아리는 이 길로 일을 전하지
+        // 않는다. 앱의 부품이 감싼 것에서 넘겨 부를 때를 위해 받아만 준다.
+        .method("dispatchKeyEvent", "(Landroid/view/KeyEvent;)Z", no)
+        .method("dispatchKeyShortcutEvent", "(Landroid/view/KeyEvent;)Z", no)
+        .method("dispatchTrackballEvent", "(Landroid/view/MotionEvent;)Z", no)
+        .method(
+            "dispatchGenericMotionEvent",
+            "(Landroid/view/MotionEvent;)Z",
+            no,
+        )
+        .method(
+            "dispatchPopulateAccessibilityEvent",
+            "(Landroid/view/accessibility/AccessibilityEvent;)Z",
+            no,
+        )
+        .method("onCreatePanelView", "(I)Landroid/view/View;", |_, _| {
+            Ok(Some(Value::NULL))
+        })
+        .method("onCreatePanelMenu", "(ILandroid/view/Menu;)Z", no)
+        .method(
+            "onPreparePanel",
+            "(ILandroid/view/View;Landroid/view/Menu;)Z",
+            no,
+        )
+        .method("onMenuOpened", "(ILandroid/view/Menu;)Z", |_, _| {
+            Ok(Some(Value::Int(1)))
+        })
+        .method("onMenuItemSelected", "(ILandroid/view/MenuItem;)Z", no)
+        .method(
+            "onWindowAttributesChanged",
+            "(Landroid/view/WindowManager$LayoutParams;)V",
+            |_, _| Ok(None),
+        )
+        .method("onContentChanged", "()V", |_, _| Ok(None))
+        .method("onPanelClosed", "(ILandroid/view/Menu;)V", |_, _| Ok(None))
+        .method("onSearchRequested", "()Z", no)
+        .method(
+            "onWindowStartingActionMode",
+            "(Landroid/view/ActionMode$Callback;)Landroid/view/ActionMode;",
+            |_, _| Ok(Some(Value::NULL)),
+        )
+        .method(
+            "startActionMode",
+            "(Landroid/view/ActionMode$Callback;)Landroid/view/ActionMode;",
+            |_, _| Ok(Some(Value::NULL)),
+        )
+        .method(
+            "onActionModeStarted",
+            "(Landroid/view/ActionMode;)V",
+            |_, _| Ok(None),
+        )
+        .method(
+            "onActionModeFinished",
+            "(Landroid/view/ActionMode;)V",
+            |_, _| Ok(None),
+        )
+        // 설정(화면 방향 등)이 바뀌어 화면이 다시 만들어지는 일은 없다.
+        .method("isChangingConfigurations", "()Z", no)
+        // 화면 위쪽의 제목 띠: 메아리의 창에는 띠가 없지만, 앱이 띠에 하는 말을 받아 줄 것을 준다.
+        .method("getActionBar", "()Landroid/app/ActionBar;", |runtime, _| {
+            runtime.call(
+                "Landroid/app/ActionBar;",
+                "inert()Landroid/app/ActionBar;",
+                &[],
+            )
+        });
     super::views::ignored(
         class,
         "Activity",
         &[
-            ("getActionBar", "()Landroid/app/ActionBar;"),
             ("registerForContextMenu", "(Landroid/view/View;)V"),
             ("unregisterForContextMenu", "(Landroid/view/View;)V"),
             ("openContextMenu", "(Landroid/view/View;)V"),
@@ -1704,6 +2040,52 @@ pub(crate) fn register_app_info(runtime: &mut Runtime) {
 
 /// 자바 쪽 창구(`Host`)의 네이티브 메서드들을 등록한다.
 pub(crate) fn register_host(runtime: &mut Runtime) {
+    runtime.register_intrinsic(
+        HOST,
+        "manifestTheme",
+        "(Landroid/content/Context;)I",
+        |runtime, args| {
+            // 화면의 클래스(또는 그 부모)가 매니페스트에 테마와 함께 적혀 있으면 그 테마.
+            let mut style = runtime.app_theme();
+            let mut at = reference(args, 0).map(|context| runtime.object(context).class);
+            while let Some(id) = at {
+                let name = crate::runtime::binary_name(&runtime.class(id).descriptor);
+                if let Some(found) = runtime.activity_theme(&name) {
+                    style = found;
+                    break;
+                }
+                at = runtime.class(id).superclass;
+            }
+            Ok(Some(Value::Int(style as i32)))
+        },
+    );
+    runtime.register_intrinsic(
+        HOST,
+        "themeValue",
+        "([IILandroid/util/TypedValue;Z)Z",
+        theme_value,
+    );
+    // 테마 객체에 직접 묻는 `obtainStyledAttributes`.
+    runtime.register_intrinsic(
+        HOST,
+        "styled",
+        concat!(
+            "(Landroid/content/Context;[ILandroid/util/AttributeSet;[III)",
+            "Landroid/content/res/TypedArray;"
+        ),
+        |runtime, args| {
+            let styles = ids_of(runtime, reference(args, 1));
+            styled_attributes(
+                runtime,
+                reference(args, 0),
+                &styles,
+                reference(args, 2),
+                int(args, 4) as u32,
+                int(args, 5) as u32,
+                reference(args, 3),
+            )
+        },
+    );
     register_app_info(runtime);
     super::sound::register(runtime);
     super::db::register(runtime);

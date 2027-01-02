@@ -2458,4 +2458,128 @@ public class Cases {
         if (!weakDropped.isEnqueued() && !weakKept.isEnqueued()) bits |= 128;
         return bits;
     }
+
+    // 리플렉션의 생성자와 메서드 목록, 꾸러미 이름, 검사합, 같은 객체로만 가리는 표, 보안용 난수.
+    static class Built {
+        final String made;
+
+        public Built() {
+            made = "빈";
+        }
+
+        public Built(String text, int times) {
+            StringBuilder out = new StringBuilder();
+            for (int i = 0; i < times; i++) out.append(text);
+            made = out.toString();
+        }
+
+        public Built(boolean fail) {
+            throw new IllegalStateException("만들지 못함");
+        }
+
+        private int hidden(int a, long b) {
+            return a + (int) b;
+        }
+
+        public String shown() {
+            return made;
+        }
+
+        static void helper() {
+        }
+    }
+
+    public static String reflectionAndChecksums() throws Exception {
+        StringBuilder out = new StringBuilder();
+        Class<?> type = Built.class;
+        out.append(((Built) type.getConstructor().newInstance()).made);
+        java.lang.reflect.Constructor<?> two = type.getConstructor(String.class, int.class);
+        out.append(' ').append(((Built) two.newInstance("ab", 3)).made);
+        out.append(' ').append(two.getParameterTypes().length)
+                .append(two.getParameterTypes()[1]).append(two.getDeclaringClass() == type);
+        try {
+            type.getConstructor(boolean.class).newInstance(true);
+            out.append(" 만들어짐");
+        } catch (java.lang.reflect.InvocationTargetException e) {
+            out.append(' ').append(e.getCause().getClass().getSimpleName())
+                    .append(':').append(e.getCause().getMessage());
+        }
+        try {
+            type.getConstructor(double.class);
+            out.append(" 있음");
+        } catch (NoSuchMethodException e) {
+            out.append(" 없음");
+        }
+        out.append(' ').append(type.getDeclaredConstructors().length);
+
+        java.util.TreeSet<String> names = new java.util.TreeSet<String>();
+        for (java.lang.reflect.Method method : type.getDeclaredMethods()) {
+            if (method.isSynthetic()) continue;
+            names.add(method.getName() + method.getParameterTypes().length
+                    + (java.lang.reflect.Modifier.isStatic(method.getModifiers()) ? "s" : "")
+                    + (java.lang.reflect.Modifier.isPrivate(method.getModifiers()) ? "p" : ""));
+        }
+        out.append('|').append(names);
+        java.lang.reflect.Method hidden =
+                type.getDeclaredMethod("hidden", int.class, long.class);
+        hidden.setAccessible(true);
+        out.append(' ').append(hidden.invoke(new Built(), 4, 5L))
+                .append(hidden.getReturnType());
+        boolean inherited = false;
+        for (java.lang.reflect.Method method : type.getMethods()) {
+            if (method.getName().equals("hashCode")) inherited = true;
+        }
+        out.append(' ').append(inherited);
+        out.append(' ').append(type.getPackage().getName());
+        out.append(' ').append(type.getCanonicalName());
+        out.append(' ').append(int[][].class.getCanonicalName());
+        out.append(' ').append(java.util.Map.Entry.class.getCanonicalName());
+
+        byte[] data = new byte[300];
+        for (int i = 0; i < data.length; i++) data[i] = (byte) (i * 7 + 3);
+        java.util.zip.CRC32 crc = new java.util.zip.CRC32();
+        out.append('|').append(crc.getValue());
+        crc.update(data);
+        out.append(' ').append(Long.toHexString(crc.getValue()));
+        crc.update(data, 10, 50);
+        crc.update(65);
+        out.append(' ').append(Long.toHexString(crc.getValue()));
+        crc.reset();
+        crc.update("123456789".getBytes("US-ASCII"));
+        out.append(' ').append(Long.toHexString(crc.getValue()));
+        java.util.zip.Adler32 adler = new java.util.zip.Adler32();
+        out.append(' ').append(adler.getValue());
+        adler.update(data);
+        adler.update(data, 5, 200);
+        adler.update(200);
+        out.append(' ').append(Long.toHexString(adler.getValue()));
+        java.util.zip.Checksum sum = adler;
+        sum.reset();
+        sum.update("Wikipedia".getBytes("US-ASCII"), 0, 9);
+        out.append(' ').append(Long.toHexString(sum.getValue()));
+
+        java.util.IdentityHashMap<String, Integer> same =
+                new java.util.IdentityHashMap<String, Integer>();
+        String first = new String("열쇠");
+        String second = new String("열쇠");
+        same.put(first, 1);
+        same.put(second, 2);
+        same.put(first, 3);
+        out.append('|').append(same.size()).append(same.get(first)).append(same.get(second))
+                .append(same.get(new String("열쇠"))).append(same.containsKey(second));
+        same.remove(first);
+        out.append(same.size());
+
+        java.security.SecureRandom random = new java.security.SecureRandom();
+        byte[] bytes = new byte[64];
+        random.nextBytes(bytes);
+        int zeros = 0;
+        for (byte b : bytes) if (b == 0) zeros++;
+        int bounded = random.nextInt(10);
+        out.append('|').append(zeros < 16).append(bounded >= 0 && bounded < 10);
+        byte[] again = new byte[64];
+        random.nextBytes(again);
+        out.append(!Arrays.equals(bytes, again));
+        return out.toString();
+    }
 }

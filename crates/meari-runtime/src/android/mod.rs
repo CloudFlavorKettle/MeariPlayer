@@ -877,6 +877,22 @@ pub fn register(runtime: &mut Runtime) -> Result<()> {
     runtime.define_class(
         NativeClass::new(RESOURCES, Some(OBJECT))
             .with(parts::resources_methods)
+            // 빈 테마 하나. 폰에서처럼 Resources 안에 든 클래스라, 만들 때 이 Resources를 받는다.
+            .method(
+                "newTheme",
+                "()Landroid/content/res/Resources$Theme;",
+                |runtime, args| {
+                    const THEME: &str = "Landroid/content/res/Resources$Theme;";
+                    let class = runtime.find_class(THEME)?;
+                    let theme = runtime.new_object(class)?;
+                    runtime.call(
+                        THEME,
+                        "<init>(Landroid/content/res/Resources;)V",
+                        &[theme.into(), this(args).into()],
+                    )?;
+                    Ok(Some(theme.into()))
+                },
+            )
             .method(
                 "getDisplayMetrics",
                 "()Landroid/util/DisplayMetrics;",
@@ -1176,6 +1192,7 @@ pub fn register(runtime: &mut Runtime) -> Result<()> {
     )?;
     runtime.define_class(
         NativeClass::new(ACTIVITY, Some(CONTEXT))
+            .implements("Landroid/view/Window$Callback;")
             .with(screens::activity_methods)
             .with(parts::activity_methods)
             .method("<init>", "()V", |runtime, args| {
@@ -1221,6 +1238,14 @@ pub fn register(runtime: &mut Runtime) -> Result<()> {
                     return Ok(Some(window.into()));
                 }
                 let window = new_plain(runtime, "Landroid/view/Window;")?;
+                // 창에 일어난 일을 받는 것은 처음에 이 화면이다.
+                if let Some(Value::Ref(Some(made))) = window {
+                    runtime.call_virtual(
+                        made,
+                        "setCallback(Landroid/view/Window$Callback;)V",
+                        &[this(args).into()],
+                    )?;
+                }
                 if let (Native::Activity(data), Some(Value::Ref(window))) =
                     (&mut runtime.object_mut(this(args)).native, window)
                 {
@@ -1266,7 +1291,7 @@ pub fn register(runtime: &mut Runtime) -> Result<()> {
                 },
             )
             .method("setContentView", "(I)V", |runtime, args| {
-                let content = inflate::inflate(runtime, this(args), int(args, 1) as u32)?;
+                let content = inflate::inflate(runtime, this(args), int(args, 1) as u32, None)?;
                 set_content(runtime, this(args), content)
             })
             .method("findViewById", "(I)Landroid/view/View;", |runtime, args| {

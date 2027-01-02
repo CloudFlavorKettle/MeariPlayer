@@ -352,6 +352,19 @@ struct Piece {
     strike: bool,
 }
 
+/// 접힌 줄 하나가 글의 어디서 시작하는지. 줄을 접으면서 빈칸과 줄바꿈이 빠지므로(빈 줄이
+/// 이어지면 여러 개), `from`부터 그 줄의 글자들이 나오는 자리까지 건너뛴다.
+fn line_start(letters: &[char], from: usize, line: &[char]) -> usize {
+    let from = from.min(letters.len());
+    if line.is_empty() {
+        return from;
+    }
+    (from..letters.len())
+        .find(|&at| !letters[at].is_whitespace() || letters[at..].starts_with(line))
+        .filter(|&at| letters[at..].starts_with(line))
+        .unwrap_or(from)
+}
+
 /// 한 줄(`line`. 글 전체에서 `at`번째 글자부터)을 꾸밈이 바뀌는 자리마다 토막 낸다.
 fn styled_pieces(
     line: &[char],
@@ -1824,10 +1837,7 @@ fn draw(
                     canvas.draw_text(&line, x, y, font, color);
                 } else {
                     let line_letters: Vec<char> = line.chars().collect();
-                    // 줄을 접으면서 빠진 빈칸·줄바꿈 하나를 건너뛴다.
-                    if !letters[at.min(letters.len())..].starts_with(&line_letters) {
-                        at += 1;
-                    }
+                    at = line_start(&letters, at, &line_letters);
                     let pieces = styled_pieces(&line_letters, at, spans, font, color);
                     let width: i32 = pieces
                         .iter()
@@ -2114,6 +2124,18 @@ mod tests {
         assert_eq!((pieces[3].font, pieces[3].color), (10, Color(0x111111)));
         assert!(pieces[3].underline && !pieces[4].underline);
         assert_eq!(pieces[5].background, Some(0x8000FF00));
+    }
+
+    #[test]
+    fn a_wrapped_line_is_found_after_blank_lines() {
+        let letters: Vec<char> = "ab\n\n\ncd ef".chars().collect();
+        let line: Vec<char> = "cd".chars().collect();
+        assert_eq!(line_start(&letters, 2, &line), 5);
+        let line: Vec<char> = "ef".chars().collect();
+        assert_eq!(line_start(&letters, 7, &line), 8);
+        // 빈 줄은 자리를 옮기지 않고, 찾지 못하면 그대로 둔다.
+        assert_eq!(line_start(&letters, 2, &[]), 2);
+        assert_eq!(line_start(&letters, 0, &['z']), 0);
     }
 
     #[test]

@@ -205,4 +205,19 @@ public class Canvas {
     public void drawText(CharSequence text, int start, int end, float x, float y, Paint paint) {
         drawText(text.subSequence(start, end).toString(), x, y, paint);
     }
+
+    /**
+     * 지금 그릴 수 있는 범위. 메아리는 잘라 둔 범위(clipRect)를 돌려주지 못해, 언제나 그림
+     * 전체라고 답한다.
+     */
+    public boolean getClipBounds(Rect bounds) {
+        bounds.set(0, 0, getWidth(), getHeight());
+        return getWidth() > 0 && getHeight() > 0;
+    }
+
+    public final Rect getClipBounds() {
+        Rect bounds = new Rect();
+        getClipBounds(bounds);
+        return bounds;
+    }
 }

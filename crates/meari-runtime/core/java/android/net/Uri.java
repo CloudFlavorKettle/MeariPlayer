@@ -85,4 +85,182 @@ public final class Uri implements Comparable<Uri>, android.os.Parcelable {
     public void writeToParcel(android.os.Parcel dest, int flags) {
         dest.writeValue(this);
     }
+
+    /** 주소 끝에 경로 조각 하나를 붙인다. */
+    public static Uri withAppendedPath(Uri base, String pathSegment) {
+        String text = base.toString();
+        String query = "";
+        int mark = text.indexOf('?');
+        if (mark >= 0) {
+            query = text.substring(mark);
+            text = text.substring(0, mark);
+        }
+        if (!text.endsWith("/")) {
+            text += "/";
+        }
+        return parse(text + pathSegment + query);
+    }
+
+    /** 이 주소를 고쳐 새 주소를 짓는 것. */
+    public Builder buildUpon() {
+        return new Builder(text);
+    }
+
+    /**
+     * 주소를 조각조각 지어 가는 것. 메아리의 Uri는 글 하나라서, 조각들을 차례로 이어 붙인다:
+     * 폰처럼 글자를 %XX로 바꾸는 것은 물음 부분(query)의 이름과 값에만 한다.
+     */
+    public static final class Builder {
+        private String scheme;
+        private String authority;
+        private StringBuilder path = new StringBuilder();
+        private StringBuilder query = new StringBuilder();
+        private String fragment;
+
+        public Builder() {
+        }
+
+        Builder(String text) {
+            int hash = text.indexOf('#');
+            if (hash >= 0) {
+                fragment = text.substring(hash + 1);
+                text = text.substring(0, hash);
+            }
+            int mark = text.indexOf('?');
+            if (mark >= 0) {
+                query.append(text.substring(mark + 1));
+                text = text.substring(0, mark);
+            }
+            int colon = text.indexOf(':');
+            if (colon >= 0) {
+                scheme = text.substring(0, colon);
+                text = text.substring(colon + 1);
+            }
+            if (text.startsWith("//")) {
+                int slash = text.indexOf('/', 2);
+                authority = slash < 0 ? text.substring(2) : text.substring(2, slash);
+                text = slash < 0 ? "" : text.substring(slash);
+            }
+            path.append(text);
+        }
+
+        public Builder scheme(String scheme) {
+            this.scheme = scheme;
+            return this;
+        }
+
+        public Builder authority(String authority) {
+            this.authority = authority;
+            return this;
+        }
+
+        public Builder encodedAuthority(String authority) {
+            this.authority = authority;
+            return this;
+        }
+
+        public Builder path(String path) {
+            this.path = new StringBuilder(path == null ? "" : path);
+            return this;
+        }
+
+        public Builder encodedPath(String path) {
+            return path(path);
+        }
+
+        public Builder appendPath(String segment) {
+            if (path.length() == 0 || path.charAt(path.length() - 1) != '/') {
+                path.append('/');
+            }
+            path.append(segment);
+            return this;
+        }
+
+        public Builder appendEncodedPath(String segment) {
+            return appendPath(segment);
+        }
+
+        public Builder query(String query) {
+            this.query = new StringBuilder(query == null ? "" : query);
+            return this;
+        }
+
+        public Builder encodedQuery(String query) {
+            return query(query);
+        }
+
+        public Builder clearQuery() {
+            query = new StringBuilder();
+            return this;
+        }
+
+        public Builder appendQueryParameter(String key, String value) {
+            if (query.length() > 0) {
+                query.append('&');
+            }
+            query.append(encode(key)).append('=').append(encode(value));
+            return this;
+        }
+
+        public Builder fragment(String fragment) {
+            this.fragment = fragment;
+            return this;
+        }
+
+        public Builder encodedFragment(String fragment) {
+            this.fragment = fragment;
+            return this;
+        }
+
+        public Uri build() {
+            StringBuilder out = new StringBuilder();
+            if (scheme != null) {
+                out.append(scheme).append(':');
+            }
+            if (authority != null) {
+                out.append("//").append(authority);
+                if (path.length() > 0 && path.charAt(0) != '/') {
+                    out.append('/');
+                }
+            }
+            out.append(path);
+            if (query.length() > 0) {
+                out.append('?').append(query);
+            }
+            if (fragment != null) {
+                out.append('#').append(fragment);
+            }
+            return new Uri(out.toString());
+        }
+
+        @Override
+        public String toString() {
+            return build().toString();
+        }
+    }
+
+    /** 글자와 숫자, "-_.~" 말고는 %XX(UTF-8)로 바꾼다. */
+    public static String encode(String text) {
+        if (text == null) {
+            return null;
+        }
+        StringBuilder out = new StringBuilder();
+        byte[] bytes;
+        try {
+            bytes = text.getBytes("UTF-8");
+        } catch (java.io.UnsupportedEncodingException impossible) {
+            return text;
+        }
+        for (byte b : bytes) {
+            int c = b & 0xff;
+            if ((c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') || (c >= '0' && c <= '9')
+                    || c == '-' || c == '_' || c == '.' || c == '~') {
+                out.append((char) c);
+            } else {
+                out.append('%').append("0123456789ABCDEF".charAt(c >> 4))
+                        .append("0123456789ABCDEF".charAt(c & 15));
+            }
+        }
+        return out.toString();
+    }
 }

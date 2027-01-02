@@ -116,6 +116,9 @@ pub struct Runtime {
     pub(crate) notification_events: Vec<NotificationEvent>,
     /// 앱의 테마가 어두운 바탕인가.
     dark_theme: bool,
+    /// 매니페스트에 적힌 테마(스타일 리소스 번호): 앱 전체의 것과, 화면마다 따로 적은 것.
+    app_theme: u32,
+    activity_themes: Vec<(String, u32)>,
     /// 앱 창 안쪽의 크기. 앱이 화면 크기를 물으면 이것으로 대답한다.
     window_size: (i32, i32),
     /// 받아 주기는 했지만 하는 일이 없는 기능들의 이름. 같은 것은 한 번만 적는다.
@@ -269,6 +272,8 @@ impl Runtime {
             notifications: Vec::new(),
             notification_events: Vec::new(),
             dark_theme: false,
+            app_theme: 0,
+            activity_themes: Vec::new(),
             window_size: (480, 360),
             notices: Vec::new(),
             notices_taken: 0,
@@ -931,6 +936,27 @@ impl Runtime {
 
     pub fn dark_theme(&self) -> bool {
         self.dark_theme
+    }
+
+    /// 매니페스트의 테마를 알려 준다. `class_name`이 없으면 앱 전체의 테마다.
+    pub fn set_manifest_theme(&mut self, class_name: Option<&str>, style: u32) {
+        match class_name {
+            Some(name) => self.activity_themes.push((name.to_string(), style)),
+            None => self.app_theme = style,
+        }
+    }
+
+    /// 그 화면(클래스 이름)에 따로 적힌 테마.
+    pub(crate) fn activity_theme(&self, class_name: &str) -> Option<u32> {
+        self.activity_themes
+            .iter()
+            .find(|(name, _)| name == class_name)
+            .map(|(_, style)| *style)
+    }
+
+    /// 앱 전체의 테마 (없으면 0).
+    pub(crate) fn app_theme(&self) -> u32 {
+        self.app_theme
     }
 
     /// 앱 창 안쪽의 크기를 알려 둔다.

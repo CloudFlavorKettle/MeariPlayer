@@ -89,6 +89,68 @@ public class MenuImpl implements SubMenu, ContextMenu {
         builder.show();
     }
 
+    /** 화면의 메뉴가 아닌 곳(PopupMenu)에서 항목이 골렸을 때 받는 것. */
+    public interface Picker {
+        boolean picked(MenuItem item);
+    }
+
+    /**
+     * 이 메뉴를 대화 상자로 보여 주고, 고른 항목을 picker에 알린다 (딸린 메뉴는 이어서 연다).
+     * 닫히면 (골랐든 아니든) dismissed를 부른다.
+     */
+    public void showPopup(final Context context, final Picker picker, final Runnable dismissed) {
+        final ArrayList<Item> shown = new ArrayList<Item>();
+        for (int i = 0; i < items.size(); i++) {
+            if (items.get(i).visible) {
+                shown.add(items.get(i));
+            }
+        }
+        if (shown.isEmpty()) {
+            if (dismissed != null) {
+                dismissed.run();
+            }
+            return;
+        }
+        CharSequence[] names = new CharSequence[shown.size()];
+        for (int i = 0; i < names.length; i++) {
+            Item item = shown.get(i);
+            String mark = item.checkable ? (item.checked ? "✓ " : "   ") : "";
+            names[i] = mark + item.title;
+        }
+        final boolean[] chained = new boolean[1];
+        AlertDialog.Builder builder = new AlertDialog.Builder(context);
+        if (header != null) {
+            builder.setTitle(header);
+        }
+        builder.setItems(names, new DialogInterface.OnClickListener() {
+            public void onClick(DialogInterface dialog, int which) {
+                Item item = shown.get(which);
+                if (!item.enabled) {
+                    return;
+                }
+                if (item.subMenu != null) {
+                    chained[0] = true;
+                    item.subMenu.showPopup(context, picker, dismissed);
+                    return;
+                }
+                if (item.listener != null && item.listener.onMenuItemClick(item)) {
+                    return;
+                }
+                if (picker != null) {
+                    picker.picked(item);
+                }
+            }
+        });
+        builder.setOnDismissListener(new DialogInterface.OnDismissListener() {
+            public void onDismiss(DialogInterface dialog) {
+                if (!chained[0] && dismissed != null) {
+                    dismissed.run();
+                }
+            }
+        });
+        builder.show();
+    }
+
     private Item insert(int group, int id, int order, CharSequence title) {
         Item item = new Item(group, id, order, title);
         int at = items.size();

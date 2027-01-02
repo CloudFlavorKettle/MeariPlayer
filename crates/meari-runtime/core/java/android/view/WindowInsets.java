@@ -13,6 +13,13 @@ import android.graphics.Insets;
 public final class WindowInsets {
     public static final WindowInsets CONSUMED = new WindowInsets();
 
+    public WindowInsets() {
+    }
+
+    /** 베끼기: 모두 0이라 베낄 것이 없다. */
+    public WindowInsets(WindowInsets src) {
+    }
+
     /** 가장자리를 차지하는 것들의 종류 (비트로 모은다). */
     public static final class Type {
         private Type() {

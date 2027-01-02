@@ -180,6 +180,32 @@ pub(crate) fn register(runtime: &mut Runtime) {
         Ok(Some(Value::Long(runtime.memory().bytes as i64)))
     });
 
+    // 보안용 난수: 운영체제가 주는 난수로 배열을 채운다.
+    runtime.register_intrinsic(
+        "Ljava/security/SecureRandom;",
+        "nFill",
+        "([B)V",
+        |runtime, args| {
+            let Some(array) = reference(args, 0) else {
+                return Err(runtime.throw(NULL_POINTER_EXCEPTION, "bytes == null"));
+            };
+            let length = runtime.array(array).map_or(0, ArrayData::len);
+            let mut bytes = vec![0u8; length];
+            if getrandom::fill(&mut bytes).is_err() {
+                return Err(runtime.throw(
+                    "Ljava/lang/IllegalStateException;",
+                    "이 컴퓨터에서 난수를 얻지 못했습니다",
+                ));
+            }
+            if let Some(ArrayData::Byte(slots)) = runtime.array_mut(array) {
+                for (slot, byte) in slots.iter_mut().zip(bytes) {
+                    *slot = byte as i8;
+                }
+            }
+            Ok(None)
+        },
+    );
+
     // 약한 참조: 가리키는 객체를 자바 필드가 아니라 수집이 따라가지 않는 자리에 둔다.
     runtime.register_intrinsic(
         REFERENCE,

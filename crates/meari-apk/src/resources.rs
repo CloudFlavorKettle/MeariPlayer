@@ -145,6 +145,38 @@ const FRAMEWORK_COLORS: &[(u32, ResValue)] = &[
     (0x0106_001b, ResValue::Color(0xFF00_DDFF)), // holo_blue_bright
 ];
 
+/// 안드로이드 자체의 글자(`@android:string/…`, `android.R.string`) 가운데 흔히 쓰이는 것.
+/// 폰에서는 폰의 언어를 따르지만 메아리에는 영어 것만 있다.
+const FRAMEWORK_STRINGS: &[(u32, &str)] = &[
+    (0x0104_0000, "Cancel"),
+    (0x0104_0001, "Copy"),
+    (0x0104_0002, "Copy URL"),
+    (0x0104_0003, "Cut"),
+    (0x0104_0009, "No"),
+    (0x0104_000a, "OK"),
+    (0x0104_000b, "Paste"),
+    (0x0104_000c, "Search"),
+    (0x0104_000d, "Select all"),
+    (0x0104_000e, "Unknown"),
+    (0x0104_000f, "<Untitled>"),
+    (0x0104_0013, "Yes"),
+    (0x0104_0014, "Attention"),
+];
+
+fn framework_string(id: u32) -> Option<&'static ResValue> {
+    static VALUES: std::sync::OnceLock<Vec<(u32, ResValue)>> = std::sync::OnceLock::new();
+    VALUES
+        .get_or_init(|| {
+            FRAMEWORK_STRINGS
+                .iter()
+                .map(|(number, text)| (*number, ResValue::String(text.to_string())))
+                .collect()
+        })
+        .iter()
+        .find(|(number, _)| *number == id)
+        .map(|(_, value)| value)
+}
+
 fn framework_color(id: u32) -> Option<&'static ResValue> {
     FRAMEWORK_COLORS
         .iter()
@@ -327,7 +359,7 @@ impl Resources {
     /// 리소스의 값. 참조는 따라가지 않는다.
     pub fn get(&self, id: u32) -> Option<&ResValue> {
         let Some(entry) = self.entries.get(&id) else {
-            return framework_color(id);
+            return framework_color(id).or_else(|| framework_string(id));
         };
         let values = &entry.values;
         values

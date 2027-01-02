@@ -13,7 +13,92 @@ import dev.meari.android.Host;
 public class Window {
     public static final int FEATURE_NO_TITLE = 1;
 
+    /**
+     * 창에 일어난 일(키, 터치, 메뉴 등)을 받는 것. 폰에서는 화면(Activity)이 이것이고, 앱의
+     * 부품(AppCompat 등)이 자기 것으로 감싸 끼워 넣는다. 메아리는 일을 화면에 바로 전하므로
+     * 끼워 넣은 것은 기억만 하고 부르지 않는다.
+     */
+    public interface Callback {
+        boolean dispatchKeyEvent(KeyEvent event);
+
+        boolean dispatchKeyShortcutEvent(KeyEvent event);
+
+        boolean dispatchTouchEvent(MotionEvent event);
+
+        boolean dispatchTrackballEvent(MotionEvent event);
+
+        boolean dispatchGenericMotionEvent(MotionEvent event);
+
+        boolean dispatchPopulateAccessibilityEvent(
+                android.view.accessibility.AccessibilityEvent event);
+
+        View onCreatePanelView(int featureId);
+
+        boolean onCreatePanelMenu(int featureId, Menu menu);
+
+        boolean onPreparePanel(int featureId, View view, Menu menu);
+
+        boolean onMenuOpened(int featureId, Menu menu);
+
+        boolean onMenuItemSelected(int featureId, MenuItem item);
+
+        void onWindowAttributesChanged(WindowManager.LayoutParams attrs);
+
+        void onContentChanged();
+
+        void onWindowFocusChanged(boolean hasFocus);
+
+        void onAttachedToWindow();
+
+        void onDetachedFromWindow();
+
+        void onPanelClosed(int featureId, Menu menu);
+
+        boolean onSearchRequested();
+
+        ActionMode onWindowStartingActionMode(ActionMode.Callback callback);
+
+        void onActionModeStarted(ActionMode mode);
+
+        void onActionModeFinished(ActionMode mode);
+    }
+
+    public static final int FEATURE_OPTIONS_PANEL = 0;
+    public static final int FEATURE_ACTION_BAR = 8;
+    public static final int FEATURE_ACTION_BAR_OVERLAY = 9;
+    public static final int FEATURE_ACTION_MODE_OVERLAY = 10;
+    public static final int FEATURE_CONTEXT_MENU = 6;
+    public static final int ID_ANDROID_CONTENT = 0x01020002;
+
     private int flags;
+    private Callback callback;
+
+    public void setCallback(Callback callback) {
+        this.callback = callback;
+    }
+
+    public final Callback getCallback() {
+        return callback;
+    }
+
+    public boolean hasFeature(int feature) {
+        return false;
+    }
+
+    public android.content.Context getContext() {
+        return callback instanceof android.content.Context
+                ? (android.content.Context) callback : null;
+    }
+
+    public View findViewById(int id) {
+        View decor = getDecorView();
+        return decor == null ? null : decor.findViewById(id);
+    }
+
+    public LayoutInflater getLayoutInflater() {
+        android.content.Context context = getContext();
+        return context == null ? null : LayoutInflater.from(context);
+    }
 
     public Window() {
     }
@@ -33,6 +118,10 @@ public class Window {
 
     /** 창의 맨 바깥 뷰. 메아리에서는 화면의 내용 뷰(없으면 빈 뷰)다. */
     public View getDecorView() {
+        return Host.decorView();
+    }
+
+    public View peekDecorView() {
         return Host.decorView();
     }
 

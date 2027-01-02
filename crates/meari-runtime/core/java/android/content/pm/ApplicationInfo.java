@@ -13,4 +13,22 @@ public class ApplicationInfo {
     public int targetSdkVersion = 23;
     public int icon;
     public int labelRes;
+    public String name;
+    public String className;
+    public String processName;
+    public int theme;
+    public int uid = 10000;
+    public int minSdkVersion = 1;
+    public String sourceDir;
+    public String publicSourceDir;
+    public String nativeLibraryDir;
+    public android.os.Bundle metaData;
+    public boolean enabled = true;
+    public static final int FLAG_SYSTEM = 1;
+    public static final int FLAG_SUPPORTS_RTL = 1 << 22;
+    public static final int FLAG_LARGE_HEAP = 1 << 20;
+
+    public CharSequence loadLabel(PackageManager pm) {
+        return packageName;
+    }
 }

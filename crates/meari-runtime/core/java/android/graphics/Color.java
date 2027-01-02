@@ -123,4 +123,16 @@ public class Color {
         }
         throw new IllegalArgumentException("Unknown color");
     }
+
+    /** 색의 밝기 (0 = 검정, 1 = 하양). 눈이 느끼는 밝기에 맞춘 공식(sRGB)이다. */
+    public static float luminance(int color) {
+        double r = linear(red(color) / 255.0);
+        double g = linear(green(color) / 255.0);
+        double b = linear(blue(color) / 255.0);
+        return (float) (0.2126 * r + 0.7152 * g + 0.0722 * b);
+    }
+
+    private static double linear(double channel) {
+        return channel <= 0.04045 ? channel / 12.92 : Math.pow((channel + 0.055) / 1.055, 2.4);
+    }
 }

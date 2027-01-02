@@ -43,4 +43,22 @@ public final class Display {
     public int getOrientation() {
         return 0;
     }
+
+    /** 화면 전체의 크기: 메아리에서는 앱 창이 화면이다. */
+    public void getRealMetrics(DisplayMetrics out) {
+        getMetrics(out);
+    }
+
+    public void getRealSize(android.graphics.Point out) {
+        out.x = getWidth();
+        out.y = getHeight();
+    }
+
+    public float getRefreshRate() {
+        return 60f;
+    }
+
+    public String getName() {
+        return "Meari";
+    }
 }

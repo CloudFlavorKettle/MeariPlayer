@@ -27,6 +27,42 @@ public class PackageManager {
         return null;
     }
 
+    public static final int COMPONENT_ENABLED_STATE_DEFAULT = 0;
+    public static final int COMPONENT_ENABLED_STATE_ENABLED = 1;
+    public static final int COMPONENT_ENABLED_STATE_DISABLED = 2;
+
+    /** 앱의 부품을 켜고 끄는 것: 메아리는 매니페스트대로만 안다. */
+    public int getComponentEnabledSetting(android.content.ComponentName componentName) {
+        return COMPONENT_ENABLED_STATE_DEFAULT;
+    }
+
+    public void setComponentEnabledSetting(android.content.ComponentName componentName,
+            int newState, int flags) {
+        Host.notice("PackageManager.setComponentEnabledSetting");
+    }
+
+    /** 다른 앱과 자료를 나누는 곳(ContentProvider): 메아리에는 없다. */
+    public android.content.pm.ProviderInfo resolveContentProvider(String name, int flags) {
+        return null;
+    }
+
+    /** 이 앱의 정보 (Context.getApplicationInfo도 이것을 준다). */
+    public static ApplicationInfo appInfo() {
+        ApplicationInfo info = new ApplicationInfo();
+        info.packageName = Host.packageName();
+        info.processName = info.packageName;
+        info.dataDir = Host.dataDir();
+        return info;
+    }
+
+    public ApplicationInfo getApplicationInfo(String packageName, int flags)
+            throws NameNotFoundException {
+        if (!Host.packageName().equals(packageName)) {
+            throw new NameNotFoundException(packageName);
+        }
+        return appInfo();
+    }
+
     public PackageInfo getPackageInfo(String packageName, int flags)
             throws NameNotFoundException {
         if (!Host.packageName().equals(packageName)) {
@@ -36,8 +72,7 @@ public class PackageManager {
         info.packageName = packageName;
         info.versionName = Host.versionName();
         info.versionCode = Host.versionCode();
-        info.applicationInfo = new ApplicationInfo();
-        info.applicationInfo.packageName = packageName;
+        info.applicationInfo = appInfo();
         return info;
     }
 

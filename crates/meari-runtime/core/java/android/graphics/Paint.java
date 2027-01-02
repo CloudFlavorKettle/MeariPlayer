@@ -354,4 +354,15 @@ public class Paint {
     public float descent() {
         return 0.2f * textSize;
     }
+
+    /** 뾰족한 꺾임을 얼마나 길게 둘지: 메아리는 꺾이는 곳을 언제나 둥글게 그린다. 기억만 한다. */
+    private float strokeMiter = 4f;
+
+    public void setStrokeMiter(float miter) {
+        strokeMiter = miter;
+    }
+
+    public float getStrokeMiter() {
+        return strokeMiter;
+    }
 }

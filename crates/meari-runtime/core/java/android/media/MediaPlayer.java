@@ -287,4 +287,9 @@ public class MediaPlayer {
     public void setOnSeekCompleteListener(OnSeekCompleteListener listener) {
         onSeekComplete = listener;
     }
+
+    /** 이 소리가 끝나면 이어서 틀 것: 메아리는 이어 틀지 않는다. */
+    public void setNextMediaPlayer(MediaPlayer next) {
+        Host.notice("MediaPlayer.setNextMediaPlayer (이어 틀지 않음)");
+    }
 }

@@ -35,4 +35,16 @@ public class ContentResolver {
 
     public void takePersistableUriPermission(Uri uri, int modeFlags) {
     }
+
+    /** 자료가 바뀐 것을 알려 달라는 말: 알려 줄 쪽이 없어서 받기만 한다. */
+    public final void registerContentObserver(Uri uri, boolean notifyForDescendants,
+            android.database.ContentObserver observer) {
+        Host.notice("ContentResolver.registerContentObserver (알려 줄 쪽이 없다)");
+    }
+
+    public final void unregisterContentObserver(android.database.ContentObserver observer) {
+    }
+
+    public void notifyChange(Uri uri, android.database.ContentObserver observer) {
+    }
 }

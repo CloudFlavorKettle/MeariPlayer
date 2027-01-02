@@ -5,22 +5,119 @@
 package android.view;
 
 import android.content.Context;
+import android.util.AttributeSet;
 import dev.meari.android.Host;
+import java.util.WeakHashMap;
 
-/** 화면 XML(R.layout.*)을 읽어 뷰들을 만든다. */
+/**
+ * 화면 XML을 읽어 뷰를 만든다. 읽는 일은 런타임이 한다. 폰에서처럼 Context마다 하나이고
+ * (from이 같은 것을 준다), 앱이 끼워 넣은 공장(Factory·Factory2)이 있으면 요소마다 먼저 공장에
+ * 묻고, 공장이 null을 주면 런타임이 만든다.
+ */
 public class LayoutInflater {
+    /** 요소 하나를 뷰로 만드는 데 끼어드는 것. null을 돌려주면 보통대로 만든다. */
+    public interface Factory {
+        View onCreateView(String name, Context context, AttributeSet attrs);
+    }
+
+    public interface Factory2 extends Factory {
+        View onCreateView(View parent, String name, Context context, AttributeSet attrs);
+    }
+
+    /** 만들어도 되는 클래스인지 가리는 것: 받기만 한다. */
+    public interface Filter {
+        boolean onLoadClass(Class clazz);
+    }
+
+    private static final WeakHashMap<Context, LayoutInflater> INFLATERS =
+            new WeakHashMap<Context, LayoutInflater>();
+
     private final Context context;
+    private Factory factory;
+    private Factory2 factory2;
+    private Filter filter;
 
     protected LayoutInflater(Context context) {
         this.context = context;
     }
 
+    protected LayoutInflater(LayoutInflater original, Context newContext) {
+        this.context = newContext;
+        this.factory = original.factory;
+        this.factory2 = original.factory2;
+        this.filter = original.filter;
+    }
+
     public static LayoutInflater from(Context context) {
-        return new LayoutInflater(context);
+        synchronized (INFLATERS) {
+            LayoutInflater inflater = INFLATERS.get(context);
+            if (inflater == null) {
+                inflater = new LayoutInflater(context);
+                INFLATERS.put(context, inflater);
+            }
+            return inflater;
+        }
+    }
+
+    /** 런타임이 부른다: 이 Context에 공장을 끼운 LayoutInflater가 있으면 그것, 없으면 null. */
+    static LayoutInflater withFactory(Context context) {
+        synchronized (INFLATERS) {
+            LayoutInflater inflater = INFLATERS.get(context);
+            return inflater != null && (inflater.factory != null || inflater.factory2 != null)
+                    ? inflater : null;
+        }
+    }
+
+    /** 런타임이 요소마다 부른다: 공장이 만든 뷰, 또는 null. */
+    View viaFactory(View parent, String name, AttributeSet attrs) {
+        View view = null;
+        if (factory2 != null) {
+            view = factory2.onCreateView(parent, name, context, attrs);
+        }
+        if (view == null && factory != null) {
+            view = factory.onCreateView(name, context, attrs);
+        }
+        return view;
     }
 
     public Context getContext() {
         return context;
+    }
+
+    public final Factory getFactory() {
+        return factory != null ? factory : factory2;
+    }
+
+    public final Factory2 getFactory2() {
+        return factory2;
+    }
+
+    public void setFactory(Factory factory) {
+        if (this.factory != null || this.factory2 != null) {
+            throw new IllegalStateException("A factory has already been set on this LayoutInflater");
+        }
+        if (factory == null) {
+            throw new NullPointerException("Given factory can not be null");
+        }
+        this.factory = factory;
+    }
+
+    public void setFactory2(Factory2 factory) {
+        if (this.factory != null || this.factory2 != null) {
+            throw new IllegalStateException("A factory has already been set on this LayoutInflater");
+        }
+        if (factory == null) {
+            throw new NullPointerException("Given factory can not be null");
+        }
+        this.factory2 = factory;
+    }
+
+    public Filter getFilter() {
+        return filter;
+    }
+
+    public void setFilter(Filter filter) {
+        this.filter = filter;
     }
 
     public View inflate(int resource, ViewGroup root) {
@@ -29,7 +126,8 @@ public class LayoutInflater {
 
     /** attachToRoot가 참이면 만든 뷰를 root에 넣고 root를 돌려준다. */
     public View inflate(int resource, ViewGroup root, boolean attachToRoot) {
-        View view = Host.inflate(context, resource);
+        View view = Host.inflateWith(context, resource,
+                factory != null || factory2 != null ? this : null);
         if (root != null && attachToRoot) {
             root.addView(view);
             return root;
@@ -37,7 +135,22 @@ public class LayoutInflater {
         return view;
     }
 
+    /** 이름으로 뷰를 만든다 (공장을 거치지 않는다). prefix는 꾸러미 이름("android.widget." 등). */
+    public final View createView(String name, String prefix, AttributeSet attrs)
+            throws ClassNotFoundException {
+        String full = prefix != null ? prefix + name : name;
+        try {
+            Class<?> type = Class.forName(full);
+            return (View) type.getConstructor(Context.class, AttributeSet.class)
+                    .newInstance(context, attrs);
+        } catch (ClassNotFoundException e) {
+            throw e;
+        } catch (Exception e) {
+            throw new InflateException("Error inflating class " + full, e);
+        }
+    }
+
     public LayoutInflater cloneInContext(Context newContext) {
-        return new LayoutInflater(newContext);
+        return new LayoutInflater(this, newContext);
     }
 }

@@ -221,9 +221,38 @@ pub(crate) fn read_xml(runtime: &mut Runtime, id: u32, what: &str) -> Result<axm
 }
 
 /// 화면 리소스(`R.layout.*`)를 읽어 뷰들을 만들고 뿌리 뷰를 돌려준다.
-pub fn inflate(runtime: &mut Runtime, context: ObjRef, layout: u32) -> Result<ObjRef> {
+const LAYOUT_INFLATER: &str = "Landroid/view/LayoutInflater;";
+
+/// 화면 XML에서 뷰를 만드는 데 필요한 것: 만들 곳(Context)과, 앱이 공장을 끼워 넣은
+/// `LayoutInflater`가 있으면 그것.
+#[derive(Clone, Copy)]
+struct Maker {
+    context: ObjRef,
+    inflater: Option<ObjRef>,
+}
+
+/// 화면 파일을 읽어 뷰를 만든다. `inflater`를 주지 않으면 그 Context에 공장을 끼운
+/// `LayoutInflater`가 있는지 찾아본다 (`setContentView(int)`도 폰에서처럼 공장을 거친다).
+pub fn inflate(
+    runtime: &mut Runtime,
+    context: ObjRef,
+    layout: u32,
+    inflater: Option<ObjRef>,
+) -> Result<ObjRef> {
+    let inflater = match inflater {
+        Some(inflater) => Some(inflater),
+        None => match runtime.call(
+            LAYOUT_INFLATER,
+            "withFactory(Landroid/content/Context;)Landroid/view/LayoutInflater;",
+            &[context.into()],
+        )? {
+            Some(Value::Ref(found)) => found,
+            _ => None,
+        },
+    };
+    let context = Maker { context, inflater };
     let document = read_xml(runtime, layout, "화면 파일")?;
-    let mut views = inflate_any(runtime, context, &document.root, 0)?;
+    let mut views = inflate_any(runtime, context, &document.root, None, 0)?;
     if views.len() == 1 {
         return Ok(views.remove(0));
     }
@@ -233,7 +262,7 @@ pub fn inflate(runtime: &mut Runtime, context: ObjRef, layout: u32) -> Result<Ob
     runtime.call(
         "Landroid/widget/FrameLayout;",
         "<init>(Landroid/content/Context;)V",
-        &[frame.into(), context.into()],
+        &[frame.into(), context.context.into()],
     )?;
     for view in views {
         add_child(runtime, frame, view)?;
@@ -249,8 +278,9 @@ const FRAGMENTS: &str = "Landroid/app/FragmentManagerImpl;";
 /// 여럿일 수 있다.
 fn inflate_any(
     runtime: &mut Runtime,
-    context: ObjRef,
+    context: Maker,
     element: &Element,
+    parent: Option<ObjRef>,
     depth: usize,
 ) -> Result<Vec<ObjRef>> {
     if depth > MAX_DEPTH {
@@ -263,7 +293,7 @@ fn inflate_any(
         "merge" => {
             let mut views = Vec::new();
             for child in &element.children {
-                views.extend(inflate_any(runtime, context, child, depth + 1)?);
+                views.extend(inflate_any(runtime, context, child, parent, depth + 1)?);
             }
             Ok(views)
         }
@@ -280,7 +310,7 @@ fn inflate_any(
                 .into());
             };
             let document = read_xml(runtime, *layout, "화면 파일")?;
-            let views = inflate_any(runtime, context, &document.root, depth + 1)?;
+            let views = inflate_any(runtime, context, &document.root, parent, depth + 1)?;
             // <include>에 적힌 번호와 자리 속성은 넣은 뷰(하나일 때)의 것을 덮는다.
             if let [view] = views[..] {
                 apply_outer(runtime, view, element)?;
@@ -328,7 +358,12 @@ fn inflate_any(
                     "inflate(Landroid/content/Context;Ljava/lang/String;ILjava/lang/String;)",
                     "Landroid/view/View;"
                 ),
-                &[context.into(), name.into(), Value::Int(id), Value::Ref(tag)],
+                &[
+                    context.context.into(),
+                    name.into(),
+                    Value::Int(id),
+                    Value::Ref(tag),
+                ],
             )?;
             let Some(Value::Ref(Some(view))) = made else {
                 return Err(runtime.throw(
@@ -339,7 +374,9 @@ fn inflate_any(
             apply_outer(runtime, view, element)?;
             Ok(vec![view])
         }
-        _ => Ok(vec![inflate_element(runtime, context, element, depth)?]),
+        _ => Ok(vec![inflate_element(
+            runtime, context, element, parent, depth,
+        )?]),
     }
 }
 
@@ -480,8 +517,9 @@ pub(crate) fn bag_texts(runtime: &Runtime, items: &[(u32, ResValue)]) -> Vec<Str
 
 fn inflate_element(
     runtime: &mut Runtime,
-    context: ObjRef,
+    context: Maker,
     element: &Element,
+    parent: Option<ObjRef>,
     depth: usize,
 ) -> Result<ObjRef> {
     if depth > MAX_DEPTH {
@@ -502,24 +540,47 @@ fn inflate_element(
             .ok_or_else(|| unsupported("XML 화면의 <view>에 class 속성이 없습니다".into()))?,
         name => name,
     };
-    let class = find_view_class(runtime, tag)?;
-    let descriptor = runtime.class(class).descriptor.clone();
-    let view_class = runtime.find_class(VIEW)?;
-    if !runtime.is_subclass(class, view_class) {
-        return Err(
-            ErrorKind::InvalidCode(format!("XML 화면의 <{tag}>는 뷰 클래스가 아닙니다")).into(),
-        );
-    }
-
-    let object = runtime.new_object(class)?;
     let attributes_class = runtime.find_class(ATTRIBUTES_IMPL)?;
     let attributes = runtime.new_object(attributes_class)?;
     runtime.object_mut(attributes).native = Native::Attributes(Rc::new(element.attributes.clone()));
-    runtime.call(
-        &descriptor,
-        "<init>(Landroid/content/Context;Landroid/util/AttributeSet;)V",
-        &[object.into(), context.into(), attributes.into()],
-    )?;
+
+    // 앱이 끼워 넣은 공장이 있으면 먼저 묻는다. 공장이 뷰를 주면 그것을 쓴다.
+    let mut made = None;
+    if let Some(inflater) = context.inflater {
+        let name = runtime.new_string(tag)?;
+        let answer = runtime.call_virtual(
+            inflater,
+            concat!(
+                "viaFactory(Landroid/view/View;Ljava/lang/String;Landroid/util/AttributeSet;)",
+                "Landroid/view/View;"
+            ),
+            &[Value::Ref(parent), name.into(), attributes.into()],
+        )?;
+        if let Some(Value::Ref(Some(view))) = answer {
+            made = Some(view);
+        }
+    }
+    let object = match made {
+        Some(view) => view,
+        None => {
+            let class = find_view_class(runtime, tag)?;
+            let descriptor = runtime.class(class).descriptor.clone();
+            let view_class = runtime.find_class(VIEW)?;
+            if !runtime.is_subclass(class, view_class) {
+                return Err(ErrorKind::InvalidCode(format!(
+                    "XML 화면의 <{tag}>는 뷰 클래스가 아닙니다"
+                ))
+                .into());
+            }
+            let object = runtime.new_object(class)?;
+            runtime.call(
+                &descriptor,
+                "<init>(Landroid/content/Context;Landroid/util/AttributeSet;)V",
+                &[object.into(), context.context.into(), attributes.into()],
+            )?;
+            object
+        }
+    };
 
     for child in &element.children {
         // <requestFocus/>: 이 뷰가 키 입력을 받게 한다.
@@ -529,7 +590,7 @@ fn inflate_element(
             }
             continue;
         }
-        for child in inflate_any(runtime, context, child, depth + 1)? {
+        for child in inflate_any(runtime, context, child, Some(object), depth + 1)? {
             add_child(runtime, object, child)?;
         }
     }

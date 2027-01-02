@@ -755,4 +755,7 @@ public class WebView extends ScrollView {
     public WebBackForwardList restoreState(Bundle inState) {
         return null;
     }
+
+    public void setRendererPriorityPolicy(int rendererRequestedPriority, boolean waivedWhenNotVisible) {
+    }
 }
