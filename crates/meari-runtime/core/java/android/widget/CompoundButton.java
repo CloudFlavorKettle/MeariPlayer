@@ -42,7 +42,32 @@ public abstract class CompoundButton extends Button implements Checkable {
             setBackgroundColor(0);
         }
         setGravity(0x13);
-        setPadding(markWidth() + 14, 8, 8, 8);
+        // 화면 XML에 여백을 적었으면 그것을, 아니면 기본 여백을 쓴다.
+        int left = getPaddingLeft();
+        int top = getPaddingTop();
+        int right = getPaddingRight();
+        int bottom = getPaddingBottom();
+        if (left == 0 && top == 0 && right == 0 && bottom == 0) {
+            left = 6;
+            top = 8;
+            right = 8;
+            bottom = 8;
+        }
+        setPadding(left, top, right, bottom);
+    }
+
+    /** 앱이 정한 왼쪽 여백 (표시는 그 바로 오른쪽에 그린다). */
+    int markLeft;
+
+    /**
+     * 표시가 설 자리를 글자 왼쪽에 더 비운다 (폰에서도 표시의 너비가 여백에 더해진다). 그래서
+     * getPaddingLeft()는 앱이 준 값보다 표시의 자리만큼 크다.
+     */
+    @Override
+    public void setPadding(int left, int top, int right, int bottom) {
+        markLeft = left;
+        int mark = markWidth();
+        super.setPadding(mark == 0 ? left : left + mark + 8, top, right, bottom);
     }
 
     /** 표시(네모, 동그라미, 스위치)의 너비. */
@@ -107,6 +132,6 @@ public abstract class CompoundButton extends Button implements Checkable {
     @Override
     protected void onDraw(Canvas canvas) {
         float size = 20;
-        drawMark(canvas, 6, (getHeight() - size) / 2f, size);
+        drawMark(canvas, markLeft, (getHeight() - size) / 2f, size);
     }
 }

@@ -39,6 +39,8 @@ public class Switch extends CompoundButton {
     @Override
     protected void onDraw(Canvas canvas) {
         float top = (getHeight() - 20) / 2f;
+        canvas.save();
+        canvas.translate(markLeft - 6, 0);
         Paint paint = new Paint(Paint.ANTI_ALIAS_FLAG);
         paint.setColor(isChecked() ? Host.accentColor() : Host.dividerColor());
         paint.setAlpha(isChecked() ? 128 : 255);
@@ -46,6 +48,7 @@ public class Switch extends CompoundButton {
         paint.setColor(isChecked() ? Host.accentColor() : Host.dimTextColor());
         paint.setAlpha(255);
         canvas.drawCircle(isChecked() ? 36 : 16, top + 10, 10, paint);
+        canvas.restore();
     }
 
     // 손잡이와 길의 색 입히기: 메아리의 단추는 제 모양대로 그려진다. 받기만 한다.

@@ -42,6 +42,12 @@ public class ToggleButton extends CompoundButton {
     void plain() {
     }
 
+    /** 표시가 없다: 여백에 더할 것도 없다. */
+    @Override
+    int markWidth() {
+        return 0;
+    }
+
     private void sync() {
         setText(isChecked() ? textOn : textOff);
     }

@@ -169,6 +169,9 @@ public final class Host {
     /** 속성 묶음에 적힌 자리 값: 너비, 높이, 여백 넷(왼·위·오른·아래), 정렬, 몫(실수의 비트). */
     public static native int[] layoutAttrs(android.util.AttributeSet attributes);
 
+    /** 맨 위 화면, 없으면 앱 객체. 둘 다 없으면 null. */
+    public static native android.content.Context anyContext();
+
     /** 앱의 이름 (매니페스트의 label. 없으면 꾸러미 이름). */
     public static native String appLabel();
 

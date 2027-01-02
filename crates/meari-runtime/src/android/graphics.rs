@@ -1002,6 +1002,29 @@ fn register_canvas(runtime: &mut Runtime) {
         "(F)V",
         adjust(|state, args| state.rotate(float(args, 1))),
     );
+    // 지금 걸린 변환을 통째로 읽고 쓴다 (getMatrix·setMatrix·concat의 밑).
+    runtime.register_intrinsic(CANVAS, "nGetMatrix", "([F)V", |runtime, args| {
+        let matrix = with_canvas(runtime, this(args), |state| state.matrix)?;
+        if let Some(out) = reference(args, 1) {
+            if let Some(crate::ArrayData::Float(slots)) = runtime.array_mut(out) {
+                for (slot, value) in slots.iter_mut().zip(matrix) {
+                    *slot = value;
+                }
+            }
+        }
+        Ok(None)
+    });
+    runtime.register_intrinsic(
+        CANVAS,
+        "nSetMatrix",
+        "(FFFFFF)V",
+        adjust(|state, args| {
+            let wanted: [f32; 6] = std::array::from_fn(|index| float(args, index + 1));
+            if wanted.iter().all(|value| value.is_finite()) {
+                state.matrix = wanted;
+            }
+        }),
+    );
     runtime.register_intrinsic(CANVAS, "clipRect", "(FFFF)Z", |runtime, args| {
         let left = with_canvas(runtime, this(args), |state| {
             state.clip_rect(
@@ -1135,9 +1158,18 @@ fn register_canvas(runtime: &mut Runtime) {
         |runtime, args| {
             let source = pixmap_of(runtime, reference(args, 1))?;
             // Paint가 없으면 그대로, 있으면 그 비치는 정도만 쓴다.
-            let alpha = match reference(args, 10) {
-                Some(paint) => (paint_info(runtime, Some(paint))?.color >> 24) as u8,
-                None => 255,
+            let (alpha, tint) = match reference(args, 10) {
+                Some(paint) => {
+                    let alpha = (paint_info(runtime, Some(paint))?.color >> 24) as u8;
+                    // 색 거르개: 그림이 있는 곳을 그 색으로 칠한다.
+                    let tinted = matches!(runtime.get_field(paint, "tinted:Z")?, Value::Int(1));
+                    let tint = match runtime.get_field(paint, "tint:I")? {
+                        Value::Int(color) if tinted => Some(color as u32),
+                        _ => None,
+                    };
+                    (alpha, tint)
+                }
+                None => (255, None),
             };
             let from = Clip::new(int(args, 2), int(args, 3), int(args, 4), int(args, 5));
             let has_texts = with_canvas(runtime, this(args), |state| {
@@ -1151,7 +1183,10 @@ fn register_canvas(runtime: &mut Runtime) {
                 // 자기 자신을 자기에게 그리는 경우에는 먼저 베껴 둔다.
                 let copy;
                 let borrowed;
-                let picture: &Pixmap = if Rc::ptr_eq(&source, &state.target) {
+                let picture: &Pixmap = if let Some(color) = tint {
+                    copy = source.borrow().tinted(color);
+                    &copy
+                } else if Rc::ptr_eq(&source, &state.target) {
                     copy = source.borrow().clone();
                     &copy
                 } else {
@@ -1281,6 +1316,24 @@ fn register_path(runtime: &mut Runtime) {
             };
             let copy = with_path(runtime, other, |data| data.clone())?;
             with_path(runtime, this(args), |data| *data = copy)?;
+            Ok(None)
+        },
+    );
+    // 다른 경로의 선들을 이 경로 뒤에 덧붙인다.
+    runtime.register_intrinsic(
+        PATH,
+        "nAppend",
+        "(Landroid/graphics/Path;)V",
+        |runtime, args| {
+            let Some(other) = reference(args, 1) else {
+                return Err(runtime.throw(NULL_POINTER_EXCEPTION, "path"));
+            };
+            let copy = with_path(runtime, other, |data| data.clone())?;
+            with_path(runtime, this(args), |data| {
+                data.verbs.extend(copy.verbs.iter().copied());
+                data.last = copy.last;
+                data.start = copy.start;
+            })?;
             Ok(None)
         },
     );

@@ -4,7 +4,7 @@
  */
 package android.graphics;
 
-/** 색 하나를 섞는 방식으로 입히는 거르개. 메아리는 아직 색을 거르지 않는다: 값만 기억한다. */
+/** 색 하나를 섞는 방식으로 입히는 거르개. 그림을 그리는 Paint에 걸면 SRC_IN·SRC_ATOP만 따른다 (Paint.setColorFilter). */
 public class PorterDuffColorFilter extends ColorFilter {
     private final int color;
     private final PorterDuff.Mode mode;
@@ -12,6 +12,14 @@ public class PorterDuffColorFilter extends ColorFilter {
     public PorterDuffColorFilter(int color, PorterDuff.Mode mode) {
         this.color = color;
         this.mode = mode;
+    }
+
+    int color() {
+        return color;
+    }
+
+    PorterDuff.Mode mode() {
+        return mode;
     }
 
     public boolean equals(Object object) {

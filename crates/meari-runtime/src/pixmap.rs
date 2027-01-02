@@ -308,6 +308,24 @@ impl Pixmap {
         Clip::new(0, 0, self.width, self.height)
     }
 
+    /// 같은 모양에 색만 `argb` 하나로 바꾼 그림 (그림이 비치는 정도는 그대로 곱한다).
+    pub fn tinted(&self, argb: u32) -> Pixmap {
+        let pixels = self
+            .pixels
+            .iter()
+            .map(|pixel| {
+                let alpha = mul255(pixel >> 24, argb >> 24);
+                premultiply((alpha << 24) | (argb & 0x00FF_FFFF))
+            })
+            .collect();
+        Pixmap {
+            width: self.width,
+            height: self.height,
+            pixels,
+            texts: self.texts.clone(),
+        }
+    }
+
     /// `(x, y)`의 색을 보통의 색(`0xAARRGGBB`)으로. 그림 밖이면 `None`.
     pub fn pixel(&self, x: i32, y: i32) -> Option<u32> {
         if x < 0 || y < 0 || x >= self.width || y >= self.height {
@@ -988,5 +1006,17 @@ mod tests {
         assert_eq!(map.pixel(1, 1), Some(0xFFFF_0000));
         assert_eq!(map.pixel(2, 0), Some(0xFF00_00FF));
         assert_eq!(map.pixel(3, 1), Some(0xFF00_00FF));
+    }
+
+    #[test]
+    fn tinting_keeps_the_shape_and_changes_the_colour() {
+        let mut map = blank(2, 1);
+        map.set_pixel(0, 0, 0xFF00_0000);
+        map.set_pixel(1, 0, 0x8000_FF00);
+        let red = map.tinted(0xFFFF_0000);
+        assert_eq!(red.pixel(0, 0), Some(0xFFFF_0000));
+        assert_eq!(red.pixel(1, 0).map(|p| p >> 24), Some(0x80));
+        assert_eq!(red.pixel(1, 0).map(|p| (p >> 16) & 0xFF), Some(0xFF));
+        assert_eq!(blank(2, 1).tinted(0xFFFF_0000).pixel(0, 0), Some(0));
     }
 }

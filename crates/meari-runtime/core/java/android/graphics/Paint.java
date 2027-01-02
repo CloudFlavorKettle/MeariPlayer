@@ -51,6 +51,10 @@ public class Paint {
         setTextAlign(other.textAlign);
         filterBitmap = other.filterBitmap;
         dither = other.dither;
+        colorFilter = other.colorFilter;
+        tinted = other.tinted;
+        tint = other.tint;
+        shader = other.shader;
     }
 
     public int getColor() {
@@ -376,6 +380,33 @@ public class Paint {
 
     /** 굵게 흉내 내기: 받기만 한다. */
     public void setFakeBoldText(boolean fakeBoldText) {
+    }
+
+    private ColorFilter colorFilter;
+    /** 그림에 입힐 색이 있는가, 그 색. 런타임이 그림을 그릴 때 읽는다 (이름을 바꾸지 말 것). */
+    private boolean tinted;
+    private int tint;
+
+    /**
+     * 색 거르개. 그림(drawBitmap)을 그릴 때 "그림이 있는 곳을 이 색으로" 칠하는 것
+     * (PorterDuffColorFilter의 SRC_IN·SRC_ATOP)만 따르고, 나머지는 기억만 한다.
+     */
+    public ColorFilter setColorFilter(ColorFilter filter) {
+        colorFilter = filter;
+        tinted = false;
+        if (filter instanceof PorterDuffColorFilter) {
+            PorterDuffColorFilter duff = (PorterDuffColorFilter) filter;
+            PorterDuff.Mode mode = duff.mode();
+            if (mode == PorterDuff.Mode.SRC_IN || mode == PorterDuff.Mode.SRC_ATOP) {
+                tinted = true;
+                tint = duff.color();
+            }
+        }
+        return filter;
+    }
+
+    public ColorFilter getColorFilter() {
+        return colorFilter;
     }
 
     public void setStrokeMiter(float miter) {

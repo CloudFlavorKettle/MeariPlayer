@@ -930,6 +930,18 @@ pub(crate) fn register(runtime: &mut Runtime) -> Result<()> {
                 data.padding = Some([int(args, 1), int(args, 2), int(args, 3), int(args, 4)])
             }),
         )
+        // "시작·끝" 여백: 메아리는 언제나 왼쪽에서 오른쪽으로 쓴다. 자바 쪽이 재정의한
+        // setPadding(켜고 끄는 단추)을 거치게 이름으로 부른다.
+        .method("setPaddingRelative", "(IIII)V", |runtime, args| {
+            runtime.call_virtual(this(args), "setPadding(IIII)V", &args[1..])?;
+            Ok(None)
+        })
+        .method("getPaddingStart", "()I", |runtime, args| {
+            runtime.call_virtual(this(args), "getPaddingLeft()I", &[])
+        })
+        .method("getPaddingEnd", "()I", |runtime, args| {
+            runtime.call_virtual(this(args), "getPaddingRight()I", &[])
+        })
         .method(
             "setBackgroundColor",
             "(I)V",
@@ -1672,6 +1684,8 @@ pub(crate) fn register(runtime: &mut Runtime) -> Result<()> {
                 ("setEllipsize", "(Landroid/text/TextUtils$TruncateAt;)V"),
                 ("setMaxLines", "(I)V"),
                 ("setMinLines", "(I)V"),
+                ("setMaxWidth", "(I)V"),
+                ("setMaxHeight", "(I)V"),
                 ("setHintTextColor", "(I)V"),
                 ("setAllCaps", "(Z)V"),
                 ("setLetterSpacing", "(F)V"),

@@ -48,6 +48,45 @@ public class Canvas {
 
     public native void rotate(float degrees);
 
+    private native void nGetMatrix(float[] six);
+
+    private native void nSetMatrix(float a, float b, float c, float d, float e, float f);
+
+    /** 지금 걸린 변환 (옮기기·늘이기·돌리기를 모두 합친 것). */
+    public void getMatrix(Matrix out) {
+        float[] m = new float[6];
+        nGetMatrix(m);
+        out.setValues(new float[] {m[0], m[2], m[4], m[1], m[3], m[5], 0, 0, 1});
+    }
+
+    public Matrix getMatrix() {
+        Matrix out = new Matrix();
+        getMatrix(out);
+        return out;
+    }
+
+    /** 변환을 통째로 바꾼다. null이면 아무 변환도 없는 것으로. */
+    public void setMatrix(Matrix matrix) {
+        if (matrix == null) {
+            nSetMatrix(1, 0, 0, 1, 0, 0);
+            return;
+        }
+        float[] v = new float[9];
+        matrix.getValues(v);
+        nSetMatrix(v[Matrix.MSCALE_X], v[Matrix.MSKEW_Y], v[Matrix.MSKEW_X], v[Matrix.MSCALE_Y],
+                v[Matrix.MTRANS_X], v[Matrix.MTRANS_Y]);
+    }
+
+    /** 지금 변환 안쪽에 변환 하나를 더 건다. */
+    public void concat(Matrix matrix) {
+        if (matrix == null) {
+            return;
+        }
+        Matrix now = getMatrix();
+        now.preConcat(matrix);
+        setMatrix(now);
+    }
+
     public final void rotate(float degrees, float px, float py) {
         translate(px, py);
         rotate(degrees);
@@ -109,6 +148,10 @@ public class Canvas {
     public native void drawCircle(float cx, float cy, float radius, Paint paint);
 
     private native void nDrawOval(float left, float top, float right, float bottom, Paint paint);
+
+    public void drawOval(float left, float top, float right, float bottom, Paint paint) {
+        drawOval(new RectF(left, top, right, bottom), paint);
+    }
 
     public void drawOval(RectF oval, Paint paint) {
         nDrawOval(oval.left, oval.top, oval.right, oval.bottom, paint);

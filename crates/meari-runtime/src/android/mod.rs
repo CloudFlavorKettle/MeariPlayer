@@ -684,6 +684,11 @@ fn log_class() -> NativeClass {
                         runtime.string_value(shown).unwrap_or_default()
                     );
                 }
+                // 방금 잡힌 예외라면 지나온 자리도 안다.
+                for place in runtime.caught_trace(error) {
+                    line.push_str("\n\tat ");
+                    line.push_str(&place);
+                }
             }
             line.push('\n');
             let length = line.len() as i32;
@@ -939,9 +944,12 @@ pub fn register(runtime: &mut Runtime) -> Result<()> {
                 "obtainAttributes",
                 "(Landroid/util/AttributeSet;[I)Landroid/content/res/TypedArray;",
                 |runtime, args| {
+                    // 테마 없이 XML의 값만 읽는다. 값 묶음이 리소스를 찾을 때 쓸 Context로는
+                    // 맨 위 화면(없으면 앱)을 준다.
+                    let context = screens::top(runtime).or(runtime.application);
                     parts::styled_attributes(
                         runtime,
-                        None,
+                        context,
                         &[],
                         reference(args, 1),
                         0,

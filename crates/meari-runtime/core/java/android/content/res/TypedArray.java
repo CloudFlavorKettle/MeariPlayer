@@ -19,7 +19,8 @@ public class TypedArray {
     private final android.content.Context context;
 
     public TypedArray(android.content.Context context, Object[] values, int[] references) {
-        this.context = context;
+        // Context 없이 만든 테마에서 온 묶음도 리소스를 찾을 수 있어야 한다.
+        this.context = context != null ? context : Host.anyContext();
         this.values = values;
         this.references = references;
     }

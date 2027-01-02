@@ -551,11 +551,9 @@ ARM 번역, .so 로딩, OpenGL ES, 구글 플레이 서비스, 게임 호환, �
   - Enchanted Fortress(`hr.kravarscan.enchantedfortress`. AppCompat으로 만든 차례제 게임): 메뉴 →
     "New Game"(이름 입력창, 난이도 고르는 상자) → "Start game" → 게임 화면이 뜨고, 일꾼 비율을
     바꾸는 단추와 "End turn"이 된다 (차례가 넘어가고 인구가 는다). 위쪽 띠(제목과 뒤로 가기
-    화살표)는 AppCompat이 스스로 그린 것이다. 틀린 것: 더하기·빼기 단추의 그림이 둘 다 같은
-    작은 줄로 나온다. 끝까지 해 보지 않았고, 다른 메뉴(Hall of Fame 등)는 보지 않았다.
-  - 창 없이 켜 보기만 한 것 (오류 없이 첫 화면이 나온다. 눌러 보지 않았다): luke.kfz(AppCompat),
-    unote, nightlight, kingpong, simplefileexplorer, reteclock, sgaod, karui, cathunt, breakout,
-    PipePanic, keeply(웹 앱이라 "열 수 없습니다" 문서가 나온다).
+    화살표)는 AppCompat이 스스로 그린 것이다. 끝까지 해 보지 않았고, 다른 메뉴(Hall of Fame
+    등)는 보지 않았다.
+  - 그 뒤 새로 켜지는 앱들을 창에서 눌러 보며 고쳤다 (아래 "새로 켜지는 앱 눌러 보기").
 - 받아 둔 97개를 창 없이 켜 봤을 때 오류 없이 켜지는 앱: 49 → 62. 전에 켜지던 앱 가운데 안
   켜지게 된 것은 없다.
 - XML 읽기 (`org.xmlpull.v1.XmlPullParser`):
@@ -623,6 +621,43 @@ ARM 번역, .so 로딩, OpenGL ES, 구글 플레이 서비스, 게임 호환, �
   상수(2. 런타임이 Rust로 구현한 클래스에는 static 필드를 둘 수 없다), `java.time`, `java.net.URL`,
   `ContentProvider`, `SearchView`, `DatePickerDialog`, 주석을 읽는 리플렉션(EventBus),
   AndroidX의 `Fragment`·`ViewPager`.
+
+### 새로 켜지는 앱 눌러 보기 (완료)
+- 위에서 새로 켜지게 된 앱 13개를 폰 모양 창의 Wine에서 띄워 눌러 보고, 틀린 것을 고쳤다.
+  모두 F-Droid의 오픈소스 앱이고 저장소에 넣지 않는다.
+- 되는 앱:
+  - Cat Hunt(`io.github.xtratter.cathunt`. 고양이용 장난감): 물고기·새·벌레가 화면을 돌아다니고,
+    건드리면 점수가 오른다. 위쪽의 그림 글자(발바닥, 톱니)는 네모로 나온다. 설정은 보지 않았다.
+  - Enchanted Fortress: 더하기·빼기 단추에 −와 +가 나오고, 눌러서 일꾼 비율을 바꾸고 차례를
+    넘기는 것을 창에서 봤다. 뒤로 가기 화살표에 색이 입혀진다.
+  - uNote(`app.varlorg.unote`. 메모장): "Add note" → 글을 치고 "Save" → 목록에 나오고, 다시 켜도
+    남는다. 찾기, 메모 지우기, 설정은 보지 않았다. 목록의 줄에 제목과 내용이 붙어 나온다.
+  - Simple File Explorer: 앱의 공유 저장소(`sdcard`) 안을 폴더를 눌러 들어가고, 메뉴가 뜬다.
+    파일 열기·복사는 보지 않았다.
+  - Rete Clock(큰 글자 시계), NightLight(한 색으로 채운 화면): 첫 화면이 맞게 나온다.
+  - SG AOD: 설정 화면이 나온다 (폰의 "항상 켜진 화면"을 다루는 앱이라 메아리에서는 할 일이 없다).
+- 안 되는 종류로 확인된 것 (화면 전체가 스크립트로 된 웹 페이지): Karui, Keeply, King Pong,
+  Breakout, PipePanic(서랍 메뉴는 뜨지만 게임은 웹 화면이다), luke.kfz(Cordova).
+- 고친 것과 메운 것:
+  - 켜고 끄는 단추(`CheckBox`·`Switch` 등)에 앱이 여백을 다시 정하면 표시가 글자를 덮던 것:
+    폰에서처럼 표시의 자리만큼을 왼쪽 여백에 더한다 (`CompoundButton.setPadding`).
+  - XML로 된 그릴 것: 돌려 그리기(`<rotate>`, `RotateDrawable`. 단계에 따라 도는 것은 없고
+    언제나 처음 각도다), 줄 모양(`<shape android:shape="line">`).
+  - `Canvas.getMatrix`·`setMatrix`·`concat`(지금 걸린 변환을 통째로 읽고 쓰기), `Path.addPath`
+    (세 가지 꼴), `Canvas.drawOval(네 숫자)`.
+  - 그림에 색 입히기: `Paint.setColorFilter`에 건 `PorterDuffColorFilter`가 `SRC_IN`·`SRC_ATOP`이면
+    그 Paint로 그리는 그림(`drawBitmap`)이 그 색으로 칠해진다 (AppCompat의 그림들이 이 길로
+    색을 입는다). 다른 거르개와 다른 방식은 기억만 한다. `ImageView.setColorFilter`와
+    `Drawable.setColorFilter`·`setTint`는 여전히 받기만 한다.
+  - Context 없이 만든 값 묶음(`Resources.obtainAttributes`, 붙이지 않은 테마)도 리소스를 찾는다
+    (AppCompat이 벡터 그림을 읽다가 멈추던 곳).
+  - `View.setPaddingRelative`·`getPaddingStart`·`getPaddingEnd`, `TextView.setMaxWidth`·
+    `setMaxHeight`(받기만 한다).
+  - `Log`에 예외를 함께 넘기면, 방금 잡힌 예외일 때 지나온 자리도 적는다.
+- 확인: 위의 앱들(창에서), `pixmap.rs`의 단위 테스트 하나(색 입히기), 받아 둔 97개를 다시 켜 봐서
+  전에 켜지던 앱이 그대로 켜지는지 (62개 그대로).
+- 테스트 앱이 없어 확인하지 못한 것: `Canvas.concat`·`setMatrix`의 셈, `Path.addPath`의 옮긴 꼴,
+  돌려 그리기의 각도가 다른 경우 (Enchanted Fortress의 그림 하나로만 봤다).
 
 ### 테마 값 읽기, 화면 공장, 리플렉션의 생성자, 자잘한 부품 (완료)
 - 목표는 둘이었다: 요즘 방식(AndroidX)으로 만든 앱들의 다음 걸림돌을 치우는 것과, 가까운 앱을
@@ -793,8 +828,8 @@ ARM 번역, .so 로딩, OpenGL ES, 구글 플레이 서비스, 게임 호환, �
     그릴 때 따르고, 그림(`drawBitmap`)과 글자를 그릴 때는 따르지 않는다.
   - 호 (`Canvas.drawArc`, `Path.arcTo`·`addArc`): 90도 이하의 토막마다 굽은 선 하나로 그린다.
   - `Matrix`(자바로 썼다): 옮기기·늘이기·돌리기·기울이기와 그 앞뒤 곱하기, 거꾸로, 점·네모
-    옮기기. 원근은 없다. 쓰이는 곳은 `Path.transform`뿐이다: `Canvas`에 행렬을 통째로 거는 것
-    (`concat`·`setMatrix`)과 그림을 행렬로 그리는 것은 아직 없다.
+    옮기기. 원근은 없다. 그림을 행렬로 그리는 것은 아직 없다 (`Canvas.concat`·`setMatrix`는 그
+    뒤에 됐다).
   - `Path`의 `transform`·`offset`·`computeBounds`(굽은 선은 조절점까지 넣어 넉넉하게 센다).
   - `Paint`의 `setTextScaleX`·`setUnderlineText`·`setStrikeThruText`(기억만 한다),
     `TextView.getPaint()`(글자 크기를 담은 새 `TextPaint`를 준다. 고쳐도 뷰는 바뀌지 않는다).

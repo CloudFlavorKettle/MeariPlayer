@@ -162,6 +162,14 @@ public class GradientDrawable extends Drawable {
     }
 
     private void shape(Canvas canvas, RectF area, Paint paint) {
+        if (shape == LINE) {
+            // 줄: 자리의 한가운데를 가로지르는 테두리 굵기의 선. 칠은 없다.
+            if (paint.getStyle() == Paint.Style.STROKE) {
+                float middle = (area.top + area.bottom) / 2f;
+                canvas.drawLine(area.left, middle, area.right, middle, paint);
+            }
+            return;
+        }
         if (shape != OVAL && radii != null) {
             canvas.drawPath(corners(area), paint);
             return;

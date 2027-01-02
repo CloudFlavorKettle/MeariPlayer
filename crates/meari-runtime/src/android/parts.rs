@@ -856,6 +856,25 @@ fn drawable_element(
             }
             Ok(Some(made))
         }
+        "rotate" => {
+            // 돌려 그리기: 안의 것은 drawable 속성이나 자식 요소다.
+            let Some(inner) = item_drawable(runtime, context, element, depth)? else {
+                return Ok(None);
+            };
+            let degrees = |name: &str| {
+                attribute_float(runtime, element, name, 0)
+                    .filter(|value| value.is_finite())
+                    .unwrap_or(0.0)
+            };
+            let (from, to) = (degrees("fromDegrees"), degrees("toDegrees"));
+            let made = new_object(
+                runtime,
+                "Landroid/graphics/drawable/RotateDrawable;",
+                "(Landroid/graphics/drawable/Drawable;FF)V",
+                &[inner.into(), Value::Float(from), Value::Float(to)],
+            )?;
+            Ok(Some(made))
+        }
         "bitmap" | "nine-patch" => match attribute(element, "src", ATTR_SRC).map(|a| &a.value) {
             Some(XmlValue::Reference(id)) => drawable(runtime, context, *id),
             _ => Ok(None),
@@ -2012,6 +2031,16 @@ pub(crate) fn register_app_info(runtime: &mut Runtime) {
         let package = runtime.package().unwrap_or_default().to_string();
         Ok(Some(runtime.new_string(&package)?.into()))
     });
+    // 맨 위 화면, 없으면 앱 객체 (Context 없이 만들어진 것이 리소스를 찾을 때 쓴다).
+    runtime.register_intrinsic(
+        HOST,
+        "anyContext",
+        "()Landroid/content/Context;",
+        |runtime, _| {
+            let context = super::screens::top(runtime).or(runtime.application);
+            Ok(Some(Value::Ref(context)))
+        },
+    );
     runtime.register_intrinsic(HOST, "appLabel", "()Ljava/lang/String;", |runtime, _| {
         let label = match runtime.app_label.as_str() {
             "" => runtime.package().unwrap_or_default().to_string(),

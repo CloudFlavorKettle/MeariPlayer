@@ -88,6 +88,32 @@ public class Path {
                 v[Matrix.MTRANS_X], v[Matrix.MTRANS_Y]);
     }
 
+    private native void nAppend(Path source);
+
+    /** 다른 경로를 이 경로에 덧붙인다. */
+    public void addPath(Path src) {
+        if (src == this) {
+            src = new Path(src);
+        }
+        nAppend(src);
+    }
+
+    public void addPath(Path src, Matrix matrix) {
+        if (matrix == null) {
+            addPath(src);
+            return;
+        }
+        Path moved = new Path();
+        src.transform(matrix, moved);
+        nAppend(moved);
+    }
+
+    public void addPath(Path src, float dx, float dy) {
+        Path moved = new Path();
+        src.offset(dx, dy, moved);
+        nAppend(moved);
+    }
+
     public void transform(Matrix matrix, Path dst) {
         if (dst == null || dst == this) {
             transform(matrix);
