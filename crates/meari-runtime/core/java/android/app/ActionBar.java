@@ -7,77 +7,119 @@ package android.app;
 import dev.meari.android.Host;
 
 /**
- * 화면 위쪽의 제목 띠. 메아리의 앱 창에는 이 띠가 없어서 띠는 보이지 않는다.
- * `Activity.getActionBar()`는 앱이 띠에 하는 말(제목, 단추 등)을 받아 주기만 하는 것을 돌려준다.
+ * 화면 위쪽의 제목 띠. 메아리의 앱 창에는 평소에 이 띠가 보이지 않는다: 앱이 띠를 뷰
+ * (android.widget.Toolbar)로 찾을 때에만 보인다. `Activity.getActionBar()`는 앱이 띠에 하는
+ * 말 가운데 제목과 넣은 뷰를 기억하고, 나머지(단추, 탭 등)는 받기만 한다.
  */
 public abstract class ActionBar {
-    private static ActionBar inert;
+    /** 화면마다 하나씩. 화면이 사라지면 함께 사라진다. */
+    private static final java.util.WeakHashMap<Activity, ActionBar> BARS =
+            new java.util.WeakHashMap<Activity, ActionBar>();
 
-    /** 런타임이 부른다: 하는 일 없이 말을 받아 주기만 하는 띠. */
-    static ActionBar inert() {
-        if (inert == null) {
-            inert = new ActionBar() {
-            };
+    private Activity activity;
+    /** 화면에 보이는 띠. 앱이 띠를 뷰로 찾았을 때만 있다. */
+    private android.widget.Toolbar toolbar;
+    private CharSequence title;
+    private CharSequence subtitle;
+    private android.view.View custom;
+
+    /**
+     * 런타임이 부른다: 이 화면의 띠. 띠는 평소에 보이지 않고, 앱이 하는 말(제목, 넣은 뷰)을
+     * 기억해 두었다가 띠가 보이게 되면 거기에 보인다.
+     */
+    static ActionBar of(Activity activity) {
+        synchronized (BARS) {
+            ActionBar bar = BARS.get(activity);
+            if (bar == null) {
+                bar = new ActionBar() {
+                };
+                bar.activity = activity;
+                BARS.put(activity, bar);
+            }
+            return bar;
         }
-        return inert;
+    }
+
+    /** 보이는 띠(Toolbar)가 생겼다: 기억해 둔 것을 옮긴다. */
+    public static void attach(Activity activity, android.widget.Toolbar toolbar) {
+        ActionBar bar = of(activity);
+        bar.toolbar = toolbar;
+        if (bar.title != null) {
+            toolbar.setTitle(bar.title);
+        }
+        if (bar.subtitle != null) {
+            toolbar.setSubtitle(bar.subtitle);
+        }
+        if (bar.custom != null) {
+            toolbar.setCustomView(bar.custom);
+        }
     }
 
     public void hide() {
-        Host.notice("ActionBar.hide");
+        if (toolbar != null) {
+            toolbar.setVisibility(android.view.View.GONE);
+        }
     }
 
     public void show() {
-        Host.notice("ActionBar.show");
+        if (toolbar != null) {
+            toolbar.setVisibility(android.view.View.VISIBLE);
+        }
     }
 
     public boolean isShowing() {
-        return false;
+        return toolbar != null && toolbar.getVisibility() == android.view.View.VISIBLE;
     }
 
     public void setTitle(CharSequence title) {
-        Host.notice("ActionBar.setTitle");
+        this.title = title;
+        if (toolbar != null) {
+            toolbar.setTitle(title);
+        }
     }
 
     public void setSubtitle(CharSequence subtitle) {
-        Host.notice("ActionBar.setSubtitle");
+        this.subtitle = subtitle;
+        if (toolbar != null) {
+            toolbar.setSubtitle(subtitle);
+        }
     }
 
     public void setDisplayHomeAsUpEnabled(boolean showHomeAsUp) {
-        Host.notice("ActionBar.setDisplayHomeAsUpEnabled");
     }
 
     public void setDisplayShowTitleEnabled(boolean showTitle) {
-        Host.notice("ActionBar.setDisplayShowTitleEnabled");
     }
 
-    // 아래 것들도 받기만 한다: 띠가 보이지 않는다.
-
     public void setTitle(int resId) {
-        Host.notice("ActionBar.setTitle");
+        setTitle(activity == null ? null : activity.getText(resId));
     }
 
     public void setSubtitle(int resId) {
-        Host.notice("ActionBar.setSubtitle");
+        setSubtitle(activity == null ? null : activity.getText(resId));
     }
 
     public CharSequence getTitle() {
-        return null;
+        return title;
     }
 
     public CharSequence getSubtitle() {
-        return null;
+        return subtitle;
     }
 
     public void setCustomView(android.view.View view) {
-        Host.notice("ActionBar.setCustomView");
+        custom = view;
+        if (toolbar != null) {
+            toolbar.setCustomView(view);
+        }
     }
 
     public void setCustomView(int resId) {
-        Host.notice("ActionBar.setCustomView");
+        setCustomView(android.view.LayoutInflater.from(activity).inflate(resId, null));
     }
 
     public android.view.View getCustomView() {
-        return null;
+        return custom;
     }
 
     public void setIcon(int resId) {

@@ -35,6 +35,7 @@ pub(crate) fn with_constructors(class: NativeClass, widget: fn() -> Widget) -> N
         };
         data.custom_draw = overridden(runtime, ON_DRAW);
         data.size_hook = overridden(runtime, "onSizeChanged(IIII)V");
+        data.scroll_hook = overridden(runtime, "computeScroll()V");
         data.touch_hook = overridden(runtime, ON_TOUCH_EVENT);
         data.click_hook = overridden(runtime, PERFORM_CLICK);
         data.context = reference(args, 1);
@@ -71,6 +72,44 @@ pub(crate) fn with_constructors(class: NativeClass, widget: fn() -> Widget) -> N
             init,
         )
 }
+
+/// `View`의 static 필드 가운데 모양 값을 읽고 쓰는 것들: (필드 이름, 모양 값의 이름).
+const VIEW_PROPERTIES: [(&str, &str); 12] = [
+    ("ALPHA", "alpha"),
+    ("TRANSLATION_X", "translationX"),
+    ("TRANSLATION_Y", "translationY"),
+    ("TRANSLATION_Z", "translationZ"),
+    ("X", "x"),
+    ("Y", "y"),
+    ("Z", "z"),
+    ("ROTATION", "rotation"),
+    ("ROTATION_X", "rotationX"),
+    ("ROTATION_Y", "rotationY"),
+    ("SCALE_X", "scaleX"),
+    ("SCALE_Y", "scaleY"),
+];
+
+/// `View`의 static 필드 가운데 상태 묶음들.
+const VIEW_STATE_SETS: [&str; 18] = [
+    "EMPTY_STATE_SET",
+    "ENABLED_STATE_SET",
+    "FOCUSED_STATE_SET",
+    "SELECTED_STATE_SET",
+    "PRESSED_STATE_SET",
+    "WINDOW_FOCUSED_STATE_SET",
+    "ENABLED_FOCUSED_STATE_SET",
+    "ENABLED_SELECTED_STATE_SET",
+    "ENABLED_WINDOW_FOCUSED_STATE_SET",
+    "FOCUSED_SELECTED_STATE_SET",
+    "FOCUSED_WINDOW_FOCUSED_STATE_SET",
+    "SELECTED_WINDOW_FOCUSED_STATE_SET",
+    "ENABLED_FOCUSED_SELECTED_STATE_SET",
+    "ENABLED_FOCUSED_WINDOW_FOCUSED_STATE_SET",
+    "ENABLED_SELECTED_WINDOW_FOCUSED_STATE_SET",
+    "PRESSED_ENABLED_STATE_SET",
+    "PRESSED_ENABLED_FOCUSED_STATE_SET",
+    "PRESSED_ENABLED_SELECTED_STATE_SET",
+];
 
 /// 뷰에 걸린 옛 방식의 움직임을 그만두게 하고 그 모양을 거둔다.
 fn stop_animation(runtime: &mut Runtime, target: ObjRef) -> Result<()> {
@@ -461,11 +500,36 @@ fn offset_in_parent(runtime: &Runtime, object: ObjRef) -> Result<(i32, i32)> {
     let data = view(runtime, object)?;
     Ok(match data.parent {
         Parent::View(parent) => {
-            let outer = view(runtime, parent)?.frame;
-            (data.frame.x - outer.x, data.frame.y - outer.y)
+            let parent = view(runtime, parent)?;
+            let (outer, pan) = (parent.frame, parent.pan);
+            // 부모가 내용을 밀어 둔 만큼은 자리가 아니다 (그려지는 곳만 옮겨진 것이다).
+            (
+                data.frame.x - outer.x + pan.0,
+                data.frame.y - outer.y + pan.1,
+            )
         }
         _ => (data.frame.x, data.frame.y),
     })
+}
+
+/// `View.scrollTo`: 내용을 민 만큼을 적고, 바뀌었으면 뷰에 알린다.
+fn pan_to(runtime: &mut Runtime, object: ObjRef, to: (i32, i32)) -> Result<Option<Value>> {
+    let old = view(runtime, object)?.pan;
+    if old != to {
+        view_mut(runtime, object)?.pan = to;
+        runtime.request_redraw();
+        runtime.call_virtual(
+            object,
+            "onScrollChanged(IIII)V",
+            &[
+                Value::Int(to.0),
+                Value::Int(to.1),
+                Value::Int(old.0),
+                Value::Int(old.1),
+            ],
+        )?;
+    }
+    Ok(None)
 }
 
 /// 자식을 부모의 `index`번째 자리에 붙인다. 음수면 맨 뒤.
@@ -508,7 +572,7 @@ pub(crate) fn register(runtime: &mut Runtime) -> Result<()> {
             "(Landroid/view/View;Landroid/view/MotionEvent;)Z",
         ),
     )?;
-    runtime.define_class(
+    let view_class = runtime.define_class(
         ignored(
             with_constructors(NativeClass::new(VIEW, Some(OBJECT)), || Widget::Plain),
             "View",
@@ -611,6 +675,14 @@ pub(crate) fn register(runtime: &mut Runtime) -> Result<()> {
                 ("onRestoreInstanceState", "(Landroid/os/Parcelable;)V"),
                 ("setSaveEnabled", "(Z)V"),
                 ("setFitsSystemWindows", "(Z)V"),
+                // 뷰의 상태를 저장하고 되살리는 일은 없다 (화면과 마찬가지다).
+                ("setSaveFromParentEnabled", "(Z)V"),
+                // 놓인 자리를 조금 옮기라는 말: 메아리는 그릴 때마다 자리를 다시 잡아서 남지 않는다.
+                ("offsetTopAndBottom", "(I)V"),
+                ("offsetLeftAndRight", "(I)V"),
+                ("findFocus", "()Landroid/view/View;"),
+                ("saveHierarchyState", "(Landroid/util/SparseArray;)V"),
+                ("restoreHierarchyState", "(Landroid/util/SparseArray;)V"),
                 ("setNextFocusDownId", "(I)V"),
                 ("setNextFocusUpId", "(I)V"),
                 ("setNextFocusLeftId", "(I)V"),
@@ -722,6 +794,26 @@ pub(crate) fn register(runtime: &mut Runtime) -> Result<()> {
             })))
         })
         // 코드로 만든 뷰에 붙일 새 번호: 앱의 리소스 번호(0x7f…)와 겹치지 않게 작은 수를 준다.
+        // `View.inflate(context, 화면 번호, 부모)`: LayoutInflater를 거치는 지름길.
+        .static_method(
+            "inflate",
+            "(Landroid/content/Context;ILandroid/view/ViewGroup;)Landroid/view/View;",
+            |runtime, args| {
+                let inflater = runtime.call(
+                    "Landroid/view/LayoutInflater;",
+                    "from(Landroid/content/Context;)Landroid/view/LayoutInflater;",
+                    &[args[0]],
+                )?;
+                let Some(Value::Ref(Some(inflater))) = inflater else {
+                    return Ok(Some(Value::NULL));
+                };
+                runtime.call_virtual(
+                    inflater,
+                    "inflate(ILandroid/view/ViewGroup;)Landroid/view/View;",
+                    &[args[1], args[2]],
+                )
+            },
+        )
         .static_method("generateViewId", "()I", |runtime, _| {
             runtime.next_view_id = runtime.next_view_id % 0x00FF_FFFF + 1;
             Ok(Some(Value::Int(runtime.next_view_id)))
@@ -1037,6 +1129,11 @@ pub(crate) fn register(runtime: &mut Runtime) -> Result<()> {
             view_mut(runtime, this(args))?.focusable = int(args, 1) != 0;
             Ok(None)
         })
+        .method("hasFocusable", "()Z", |runtime, args| {
+            Ok(Some(Value::Int(
+                view(runtime, this(args))?.focusable as i32,
+            )))
+        })
         .method("isFocusable", "()Z", |runtime, args| {
             Ok(Some(Value::Int(
                 view(runtime, this(args))?.focusable as i32,
@@ -1207,6 +1304,92 @@ pub(crate) fn register(runtime: &mut Runtime) -> Result<()> {
                 Ok(Some(Value::Ref(animation)))
             },
         )
+        // 창 가장자리 셈: 메아리의 창에는 가장자리가 없어 받은 것을 그대로 돌려주고 네모는 비운다.
+        .method(
+            "computeSystemWindowInsets",
+            "(Landroid/view/WindowInsets;Landroid/graphics/Rect;)Landroid/view/WindowInsets;",
+            |runtime, args| {
+                if let Some(rect) = reference(args, 2) {
+                    runtime.call_virtual(rect, "setEmpty()V", &[])?;
+                }
+                Ok(Some(args[1]))
+            },
+        )
+        .method("focusSearch", "(I)Landroid/view/View;", |_, _| {
+            Ok(Some(Value::NULL))
+        })
+        // 메아리는 그릴 때마다 전부 다시 재므로, 다시 재 달라는 말은 언제나 걸려 있는 셈이다.
+        .method("isLayoutRequested", "()Z", |_, _| Ok(Some(Value::Int(1))))
+        .method("isInLayout", "()Z", |_, _| Ok(Some(Value::Int(0))))
+        // 내용 밀기: 앱이 직접 놓는 묶음(쪽 넘기는 부품 등)이 자식들을 이만큼 옮겨 보인다.
+        // 밀어 볼 수 있는 뷰(ScrollView 등)는 자기 것을 따로 갖는다.
+        .method("getScrollX", "()I", |runtime, args| {
+            Ok(Some(Value::Int(view(runtime, this(args))?.pan.0)))
+        })
+        .method("getScrollY", "()I", |runtime, args| {
+            Ok(Some(Value::Int(view(runtime, this(args))?.pan.1)))
+        })
+        .method("scrollTo", "(II)V", |runtime, args| {
+            pan_to(runtime, this(args), (int(args, 1), int(args, 2)))
+        })
+        .method("scrollBy", "(II)V", |runtime, args| {
+            let pan = view(runtime, this(args))?.pan;
+            let to = (
+                pan.0.saturating_add(int(args, 1)),
+                pan.1.saturating_add(int(args, 2)),
+            );
+            pan_to(runtime, this(args), to)
+        })
+        .method("setScrollX", "(I)V", |runtime, args| {
+            let pan = view(runtime, this(args))?.pan;
+            pan_to(runtime, this(args), (int(args, 1), pan.1))
+        })
+        .method("setScrollY", "(I)V", |runtime, args| {
+            let pan = view(runtime, this(args))?.pan;
+            pan_to(runtime, this(args), (pan.0, int(args, 1)))
+        })
+        // 이 뷰가 놓인 화면: 메아리에는 앱 창 하나뿐이다.
+        .method("getDisplay", "()Landroid/view/Display;", |runtime, _| {
+            let made = super::new_plain(runtime, "Ldev/meari/android/WindowManagerImpl;")?;
+            let Some(Value::Ref(Some(manager))) = made else {
+                return Ok(Some(Value::NULL));
+            };
+            runtime.call_virtual(manager, "getDefaultDisplay()Landroid/view/Display;", &[])
+        })
+        .method("onScrollChanged", "(IIII)V", |_, _| Ok(None))
+        .method("computeScroll", "()V", |_, _| Ok(None))
+        // 글자 밑줄의 자리: 모른다 (-1은 "없다"는 뜻이다).
+        .method("getBaseline", "()I", |_, _| Ok(Some(Value::Int(-1))))
+        .method("getOverScrollMode", "()I", |_, _| Ok(Some(Value::Int(2))))
+        .method("getWindowVisibility", "()I", |_, _| Ok(Some(Value::Int(0))))
+        .method("hasOnClickListeners", "()Z", |runtime, args| {
+            let data = view(runtime, this(args))?;
+            let has = data.on_click.is_some() || data.click_method.is_some();
+            Ok(Some(Value::Int(has as i32)))
+        })
+        .method("getHandler", "()Landroid/os/Handler;", |runtime, _| {
+            runtime.call(
+                "Ldev/meari/android/Host;",
+                "mainHandler()Landroid/os/Handler;",
+                &[],
+            )
+        })
+        .method(
+            "setOnDragListener",
+            "(Landroid/view/View$OnDragListener;)V",
+            |runtime, _| {
+                runtime.notice("View.setOnDragListener (끌어다 놓기는 없습니다)");
+                Ok(None)
+            },
+        )
+        .method(
+            "setOnScrollChangeListener",
+            "(Landroid/view/View$OnScrollChangeListener;)V",
+            |runtime, _| {
+                runtime.notice("View.setOnScrollChangeListener (부르지 않습니다)");
+                Ok(None)
+            },
+        )
         .method("clearAnimation", "()V", |runtime, args| {
             stop_animation(runtime, this(args))?;
             Ok(None)
@@ -1353,8 +1536,46 @@ pub(crate) fn register(runtime: &mut Runtime) -> Result<()> {
                 height: int(args, 2).clamp(0, super::ui::UNBOUNDED),
             };
             Ok(None)
+        })
+        // View의 static 필드들: 모양 값을 읽고 쓰는 것(ALPHA 등)과 상태 묶음들. View가 처음
+        // 쓰일 때 자바 쪽에서 만들어 온다.
+        .static_method("<clinit>", "()V", |runtime, _| {
+            const STATICS: &str = "Ldev/meari/android/ViewStatics;";
+            let view_class = runtime.find_class(VIEW)?;
+            for (field, name) in VIEW_PROPERTIES {
+                let name = runtime.new_string(name)?;
+                let made = runtime.call(
+                    STATICS,
+                    "property(Ljava/lang/String;)Landroid/util/Property;",
+                    &[name.into()],
+                )?;
+                let key = format!("{field}:Landroid/util/Property;");
+                if let (Some(value), Some((owner, slot))) =
+                    (made, runtime.find_static_field(view_class, &key))
+                {
+                    runtime.set_static_field(owner, slot, value);
+                }
+            }
+            for field in VIEW_STATE_SETS {
+                let name = runtime.new_string(field)?;
+                let made = runtime.call(STATICS, "states(Ljava/lang/String;)[I", &[name.into()])?;
+                if let (Some(value), Some((owner, slot))) = (
+                    made,
+                    runtime.find_static_field(view_class, &format!("{field}:[I")),
+                ) {
+                    runtime.set_static_field(owner, slot, value);
+                }
+            }
+            Ok(None)
         }),
     )?;
+    for (field, _) in VIEW_PROPERTIES {
+        let key = format!("{field}:Landroid/util/Property;");
+        runtime.add_static_field(view_class, &key, Value::NULL);
+    }
+    for field in VIEW_STATE_SETS {
+        runtime.add_static_field(view_class, &format!("{field}:[I"), Value::NULL);
+    }
 
     runtime.define_class(
         ignored(
@@ -1367,6 +1588,10 @@ pub(crate) fn register(runtime: &mut Runtime) -> Result<()> {
             "ViewGroup",
             &[
                 ("setClipChildren", "(Z)V"),
+                ("startViewTransition", "(Landroid/view/View;)V"),
+                ("getFocusedChild", "()Landroid/view/View;"),
+                ("focusableViewAvailable", "(Landroid/view/View;)V"),
+                ("endViewTransition", "(Landroid/view/View;)V"),
                 ("setScrollContainer", "(Z)V"),
                 ("setClipToPadding", "(Z)V"),
                 ("setDescendantFocusability", "(I)V"),
@@ -1379,6 +1604,10 @@ pub(crate) fn register(runtime: &mut Runtime) -> Result<()> {
                 ("setAlwaysDrawnWithCacheEnabled", "(Z)V"),
                 ("setChildrenDrawingOrderEnabled", "(Z)V"),
                 ("setForegroundGravity", "(I)V"),
+                (
+                    "setForegroundTintList",
+                    "(Landroid/content/res/ColorStateList;)V",
+                ),
             ],
         )
         .method(
@@ -1767,6 +1996,28 @@ pub(crate) fn register(runtime: &mut Runtime) -> Result<()> {
                 ("setLinksClickable", "(Z)V"),
                 ("setLineSpacing", "(FF)V"),
                 ("setIncludeFontPadding", "(Z)V"),
+                ("setHorizontallyScrolling", "(Z)V"),
+                ("setCompoundDrawablePadding", "(I)V"),
+                ("setCompoundDrawablesWithIntrinsicBounds", "(IIII)V"),
+                (
+                    "setCompoundDrawablesWithIntrinsicBounds",
+                    "(Landroid/graphics/drawable/Drawable;Landroid/graphics/drawable/Drawable;Landroid/graphics/drawable/Drawable;Landroid/graphics/drawable/Drawable;)V",
+                ),
+                (
+                    "setCompoundDrawables",
+                    "(Landroid/graphics/drawable/Drawable;Landroid/graphics/drawable/Drawable;Landroid/graphics/drawable/Drawable;Landroid/graphics/drawable/Drawable;)V",
+                ),
+                ("setCompoundDrawablesRelativeWithIntrinsicBounds", "(IIII)V"),
+                (
+                    "setCompoundDrawablesRelativeWithIntrinsicBounds",
+                    "(Landroid/graphics/drawable/Drawable;Landroid/graphics/drawable/Drawable;Landroid/graphics/drawable/Drawable;Landroid/graphics/drawable/Drawable;)V",
+                ),
+                (
+                    "setCompoundDrawablesRelative",
+                    "(Landroid/graphics/drawable/Drawable;Landroid/graphics/drawable/Drawable;Landroid/graphics/drawable/Drawable;Landroid/graphics/drawable/Drawable;)V",
+                ),
+                // 줄을 어떻게 나눴는지 담은 것: 메아리는 그릴 때에만 줄을 나눠서 줄 것이 없다.
+                ("getLayout", "()Landroid/text/Layout;"),
             ],
         )
         .method(
@@ -2144,7 +2395,14 @@ pub(crate) fn register(runtime: &mut Runtime) -> Result<()> {
     };
     runtime.define_class(
         with_constructors(
-            NativeClass::new(EDIT_TEXT, Some(TEXT_VIEW)),
+            NativeClass::new(EDIT_TEXT, Some(TEXT_VIEW)).method(
+                "setCursorVisible",
+                "(Z)V",
+                |runtime, _| {
+                    runtime.notice("EditText.setCursorVisible");
+                    Ok(None)
+                },
+            ),
             Widget::edit_text,
         )
         .method("getText", "()Landroid/text/Editable;", get_editable)

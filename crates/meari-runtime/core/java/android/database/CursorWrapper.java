@@ -16,6 +16,14 @@ public class CursorWrapper implements Cursor {
         return mCursor;
     }
 
+    public void setNotificationUri(android.content.ContentResolver cr, android.net.Uri uri) {
+        mCursor.setNotificationUri(cr, uri);
+    }
+
+    public android.net.Uri getNotificationUri() {
+        return mCursor.getNotificationUri();
+    }
+
     public void close() {
         mCursor.close();
     }

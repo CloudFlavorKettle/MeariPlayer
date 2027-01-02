@@ -19,6 +19,12 @@ public class LinearLayout extends android.view.ViewGroup {
             super(width, height);
             this.weight = weight;
         }
+        public LayoutParams(LayoutParams source) {
+            super(source);
+            weight = source.weight;
+            gravity = source.gravity;
+        }
+
         public LayoutParams(android.view.ViewGroup.LayoutParams source) {
             super(source);
         }

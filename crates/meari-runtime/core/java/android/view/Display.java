@@ -49,6 +49,15 @@ public final class Display {
         getMetrics(out);
     }
 
+    public void getSize(android.graphics.Point out) {
+        out.x = getWidth();
+        out.y = getHeight();
+    }
+
+    public void getRectSize(android.graphics.Rect out) {
+        out.set(0, 0, getWidth(), getHeight());
+    }
+
     public void getRealSize(android.graphics.Point out) {
         out.x = getWidth();
         out.y = getHeight();

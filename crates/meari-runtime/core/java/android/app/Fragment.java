@@ -152,6 +152,10 @@ public class Fragment {
     }
 
     /** 이 조각 안에 다시 조각을 넣을 때 쓰는 관리자. */
+    public LoaderManager getLoaderManager() {
+        return LoaderManager.of(this);
+    }
+
     public final FragmentManager getChildFragmentManager() {
         if (mChildManager == null) {
             mChildManager = new FragmentManagerImpl(attached(), this);

@@ -1228,6 +1228,15 @@ pub(crate) fn resources_methods(class: NativeClass) -> NativeClass {
             "(I)Landroid/content/res/TypedArray;",
             |runtime, args| resource_array(runtime, int(args, 1)),
         )
+        // 설정(언어 등)을 바꾸라는 말: 메아리의 리소스는 설정에 따라 달라지지 않는다.
+        .method(
+            "updateConfiguration",
+            "(Landroid/content/res/Configuration;Landroid/util/DisplayMetrics;)V",
+            |runtime, _| {
+                runtime.notice("Resources.updateConfiguration");
+                Ok(None)
+            },
+        )
         .method(
             "getConfiguration",
             "()Landroid/content/res/Configuration;",
@@ -1358,8 +1367,13 @@ pub(crate) fn resources_methods(class: NativeClass) -> NativeClass {
                     Some((kind, name)) => (kind.to_string(), name.to_string()),
                     None => (kind.unwrap_or_default(), name),
                 };
-                let id = runtime.resources().find(&kind, &name).unwrap_or(0);
-                Ok(Some(Value::Int(id as i32)))
+                let mut id = runtime.resources().find(&kind, &name).unwrap_or(0) as i32;
+                // 안드로이드 자체의 것 가운데 앱이 이름으로 찾는 것: 화면 위쪽의 띠.
+                let package = text_argument(runtime, args, 3).unwrap_or_default();
+                if id == 0 && package == "android" && kind == "id" && name == "action_bar" {
+                    id = super::ACTION_BAR_ID;
+                }
+                Ok(Some(Value::Int(id)))
             },
         )
         .method(
@@ -2001,11 +2015,18 @@ pub(crate) fn activity_methods(class: NativeClass) -> NativeClass {
         // 설정(화면 방향 등)이 바뀌어 화면이 다시 만들어지는 일은 없다.
         .method("isChangingConfigurations", "()Z", no)
         // 화면 위쪽의 제목 띠: 메아리의 창에는 띠가 없지만, 앱이 띠에 하는 말을 받아 줄 것을 준다.
-        .method("getActionBar", "()Landroid/app/ActionBar;", |runtime, _| {
+        .method("getLoaderManager", "()Landroid/app/LoaderManager;", |runtime, args| {
+            runtime.call(
+                "Landroid/app/LoaderManager;",
+                "of(Ljava/lang/Object;)Landroid/app/LoaderManager;",
+                &[args[0]],
+            )
+        })
+        .method("getActionBar", "()Landroid/app/ActionBar;", |runtime, args| {
             runtime.call(
                 "Landroid/app/ActionBar;",
-                "inert()Landroid/app/ActionBar;",
-                &[],
+                "of(Landroid/app/Activity;)Landroid/app/ActionBar;",
+                &[args[0]],
             )
         });
     super::views::ignored(
@@ -2039,6 +2060,15 @@ pub(crate) fn register_app_info(runtime: &mut Runtime) {
             Ok(Some(Value::Ref(context)))
         },
     );
+    // 매니페스트의 자료 창구들: [클래스 이름, 맡은 이름들, 클래스 이름, …].
+    runtime.register_intrinsic(HOST, "providers", "()[Ljava/lang/String;", |runtime, _| {
+        let flat: Vec<String> = runtime
+            .providers
+            .iter()
+            .flat_map(|(class, authorities)| [class.clone(), authorities.clone()])
+            .collect();
+        Ok(Some(super::string_array(runtime, &flat)?.into()))
+    });
     runtime.register_intrinsic(HOST, "appLabel", "()Ljava/lang/String;", |runtime, _| {
         let label = match runtime.app_label.as_str() {
             "" => runtime.package().unwrap_or_default().to_string(),

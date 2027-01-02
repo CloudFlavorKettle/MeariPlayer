@@ -36,6 +36,8 @@ public class LayoutInflater {
     private Factory factory;
     private Factory2 factory2;
     private Filter filter;
+    /** 공장은 한 번만 끼울 수 있다. 베낀 것(cloneInContext)은 물려받은 공장 위에 한 번 더 끼울 수 있다. */
+    private boolean factorySet;
 
     protected LayoutInflater(Context context) {
         this.context = context;
@@ -93,23 +95,61 @@ public class LayoutInflater {
     }
 
     public void setFactory(Factory factory) {
-        if (this.factory != null || this.factory2 != null) {
+        if (factorySet) {
             throw new IllegalStateException("A factory has already been set on this LayoutInflater");
         }
         if (factory == null) {
             throw new NullPointerException("Given factory can not be null");
         }
-        this.factory = factory;
+        factorySet = true;
+        if (this.factory == null && this.factory2 == null) {
+            this.factory = factory;
+        } else {
+            merge(factory, null);
+        }
     }
 
     public void setFactory2(Factory2 factory) {
-        if (this.factory != null || this.factory2 != null) {
+        if (factorySet) {
             throw new IllegalStateException("A factory has already been set on this LayoutInflater");
         }
         if (factory == null) {
             throw new NullPointerException("Given factory can not be null");
         }
-        this.factory2 = factory;
+        factorySet = true;
+        if (this.factory == null && this.factory2 == null) {
+            this.factory2 = factory;
+        } else {
+            merge(factory, factory);
+        }
+    }
+
+    /** 새 공장에 먼저 묻고, 뷰를 주지 않으면 물려받은 공장에 묻는다 (폰과 같은 차례). */
+    private void merge(final Factory first, final Factory2 first2) {
+        final Factory old = this.factory;
+        final Factory2 old2 = this.factory2;
+        this.factory = null;
+        this.factory2 = new Factory2() {
+            public View onCreateView(String name, Context context, AttributeSet attrs) {
+                View view = first.onCreateView(name, context, attrs);
+                if (view != null) {
+                    return view;
+                }
+                return old2 != null ? old2.onCreateView(name, context, attrs)
+                        : old.onCreateView(name, context, attrs);
+            }
+
+            public View onCreateView(View parent, String name, Context context,
+                    AttributeSet attrs) {
+                View view = first2 != null ? first2.onCreateView(parent, name, context, attrs)
+                        : first.onCreateView(name, context, attrs);
+                if (view != null) {
+                    return view;
+                }
+                return old2 != null ? old2.onCreateView(parent, name, context, attrs)
+                        : old.onCreateView(name, context, attrs);
+            }
+        };
     }
 
     public Filter getFilter() {

@@ -6,6 +6,7 @@ const ATTR_THEME: u32 = 0x0101_0000;
 const ATTR_LABEL: u32 = 0x0101_0001;
 const ATTR_ICON: u32 = 0x0101_0002;
 const ATTR_NAME: u32 = 0x0101_0003;
+const ATTR_AUTHORITIES: u32 = 0x0101_0018;
 const ATTR_VALUE: u32 = 0x0101_0024;
 const ATTR_RESOURCE: u32 = 0x0101_0025;
 const ATTR_TARGET_ACTIVITY: u32 = 0x0101_0202;
@@ -34,6 +35,8 @@ pub struct Manifest {
     /// 앱 전체에 하나 있는 객체의 클래스 (`<application android:name>`). 완전한 이름.
     pub application_class: Option<String>,
     pub activities: Vec<Activity>,
+    /// 앱이 자료를 내주는 창구(`<provider>`)들: (클래스 이름, 맡은 이름들. `;`로 나뉜다).
+    pub providers: Vec<(String, String)>,
 }
 
 #[derive(Debug, Clone, PartialEq)]
@@ -102,7 +105,20 @@ impl Manifest {
             });
         }
 
+        let providers = application
+            .iter()
+            .flat_map(|app| app.children_named("provider"))
+            .filter_map(|element| {
+                let name = element.android_attr(ATTR_NAME, "name")?.as_str()?;
+                let authorities = element
+                    .android_attr(ATTR_AUTHORITIES, "authorities")?
+                    .as_str()?;
+                Some((resolve_class_name(&package, name), authorities.to_string()))
+            })
+            .collect();
+
         Ok(Manifest {
+            providers,
             version_code: root
                 .android_attr(ATTR_VERSION_CODE, "versionCode")
                 .and_then(Value::as_int),

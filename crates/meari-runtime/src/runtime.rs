@@ -127,6 +127,8 @@ pub struct Runtime {
     pub(crate) text_measure: Option<Rc<dyn crate::canvas::TextMeasure>>,
     /// 앱의 이름 (매니페스트의 label). 모르면 비어 있다.
     pub(crate) app_label: String,
+    /// 매니페스트에 적힌 자료 창구들: (클래스 이름, 맡은 이름들).
+    pub(crate) providers: Vec<(String, String)>,
     notices_taken: usize,
     /// 키보드 입력을 먼저 받는 뷰.
     pub(crate) focused_view: Option<ObjRef>,
@@ -282,6 +284,7 @@ impl Runtime {
             notices: Vec::new(),
             text_measure: None,
             app_label: String::new(),
+            providers: Vec::new(),
             notices_taken: 0,
             focused_view: None,
             activities: Vec::new(),

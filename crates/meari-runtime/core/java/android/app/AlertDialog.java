@@ -42,6 +42,11 @@ public class AlertDialog extends Dialog {
         refresh();
     }
 
+    public void setView(View view, int viewSpacingLeft, int viewSpacingTop,
+            int viewSpacingRight, int viewSpacingBottom) {
+        setView(view);
+    }
+
     public void setView(View view) {
         detach();
         this.view = view;

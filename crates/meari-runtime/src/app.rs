@@ -170,6 +170,7 @@ impl App {
             runtime.set_manifest_theme(None, style);
         }
         runtime.app_label = title.clone();
+        runtime.providers = manifest.providers.clone();
         let virtual_dir = android::data_dir(&manifest.package);
         if let Some(root) = data_root.filter(|_| package_is_safe(&manifest.package)) {
             let host = root.join(&manifest.package);

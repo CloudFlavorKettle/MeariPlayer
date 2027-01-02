@@ -31,7 +31,9 @@ public final class Themes {
                 }
                 theme.applyStyle(((ContextThemeWrapper) context).getThemeResId(), true);
             } else if (context instanceof ContextWrapper
-                    && ((ContextWrapper) context).getBaseContext() != null) {
+                    && !(context instanceof android.app.Activity)
+                    && ((ContextWrapper) context).getBaseContext() != null
+                    && ((ContextWrapper) context).getBaseContext() != context) {
                 theme.setTo(of(((ContextWrapper) context).getBaseContext()));
             } else {
                 theme.applyStyle(Host.manifestTheme(context), true);

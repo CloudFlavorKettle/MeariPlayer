@@ -380,6 +380,50 @@ pub(crate) fn register(runtime: &mut Runtime) -> Result<()> {
                     (runtime.class(class).descriptor.len() == 1) as i32,
                 )))
             })
+            // 이름 없는 클래스는 이름이 "바깥$숫자" 꼴이다.
+            .method("isAnonymousClass", "()Z", |runtime, args| {
+                let class = class_of_mirror(runtime, this(args))?;
+                let descriptor = &runtime.class(class).descriptor;
+                let last = descriptor.trim_end_matches(';').rsplit('$').next();
+                let anonymous = descriptor.contains('$')
+                    && last.is_some_and(|part| {
+                        !part.is_empty() && part.bytes().all(|b| b.is_ascii_digit())
+                    });
+                Ok(Some(Value::Int(anonymous as i32)))
+            })
+            .method("isMemberClass", "()Z", |runtime, args| {
+                let class = class_of_mirror(runtime, this(args))?;
+                let descriptor = &runtime.class(class).descriptor;
+                let last = descriptor.trim_end_matches(';').rsplit('$').next();
+                let member = descriptor.contains('$')
+                    && last.is_some_and(|part| !part.bytes().all(|b| b.is_ascii_digit()));
+                Ok(Some(Value::Int(member as i32)))
+            })
+            .method("isLocalClass", "()Z", |_, _| Ok(Some(Value::Int(0))))
+            .method("isEnum", "()Z", |runtime, args| {
+                let class = class_of_mirror(runtime, this(args))?;
+                let parent = runtime.class(class).superclass;
+                let is_enum = runtime.class(class).access_flags & 0x4000 != 0
+                    && parent.is_some_and(|parent| {
+                        runtime.class(parent).descriptor == "Ljava/lang/Enum;"
+                    });
+                Ok(Some(Value::Int(is_enum as i32)))
+            })
+            .method("getModifiers", "()I", |runtime, args| {
+                let class = class_of_mirror(runtime, this(args))?;
+                // 자바가 Class에 알려 주는 표시만 남긴다 (public, final, interface, abstract 등).
+                let flags = runtime.class(class).access_flags & 0x7631;
+                // 안쪽 클래스가 static인지는 DEX의 클래스 표시에 없다: 바깥 객체를 쥐는
+                // 필드(this$0)가 없으면 static으로 본다.
+                let descriptor = runtime.class(class).descriptor.clone();
+                let outer = descriptor
+                    .rfind('$')
+                    .map(|at| format!("this$0:{};", &descriptor[..at]));
+                let is_static = outer.is_some_and(|key| runtime.find_field(class, &key).is_none());
+                Ok(Some(Value::Int(
+                    (flags | if is_static { 0x8 } else { 0 }) as i32,
+                )))
+            })
             .method("isInterface", "()Z", |runtime, args| {
                 let class = class_of_mirror(runtime, this(args))?;
                 let flags = runtime.class(class).access_flags;

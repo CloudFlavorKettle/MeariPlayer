@@ -297,8 +297,12 @@ pub(crate) fn measure_super(runtime: &mut Runtime, object: ObjRef, w: i32, h: i3
 pub(crate) fn place_at(runtime: &mut Runtime, object: ObjRef, edges: [i32; 4]) -> Result<()> {
     let origin = match view(runtime, object)?.parent {
         super::Parent::View(parent) => {
-            let frame = view(runtime, parent)?.frame;
-            (frame.x, frame.y)
+            // 부모가 내용을 밀어 두었으면(scrollTo) 그만큼 옮겨진 곳에 놓인다.
+            let parent = view(runtime, parent)?;
+            (
+                parent.frame.x.saturating_sub(parent.pan.0),
+                parent.frame.y.saturating_sub(parent.pan.1),
+            )
         }
         _ => (0, 0),
     };

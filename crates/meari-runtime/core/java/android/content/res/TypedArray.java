@@ -197,4 +197,9 @@ public class TypedArray {
 
     public void recycle() {
     }
+
+    /** 설정(화면 방향 등)이 바뀌면 달라지는 값이 있는가: 메아리의 리소스는 달라지지 않는다. */
+    public int getChangingConfigurations() {
+        return 0;
+    }
 }

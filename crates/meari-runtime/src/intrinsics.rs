@@ -433,6 +433,29 @@ fn register_newer_statics(runtime: &mut Runtime) {
         let (a, b) = longs(args);
         Ok(Some(Value::Long(a.min(b))))
     });
+    runtime.add_static_method("Ljava/lang/Float;", "hashCode", "(F)I", |_, args| {
+        let Value::Float(value) = args[0] else {
+            return Ok(Some(Value::Int(0)));
+        };
+        // floatToIntBits: NaN은 모두 한 값으로 본다.
+        let bits = if value.is_nan() {
+            0x7fc0_0000
+        } else {
+            value.to_bits()
+        };
+        Ok(Some(Value::Int(bits as i32)))
+    });
+    runtime.add_static_method("Ljava/lang/Double;", "hashCode", "(D)I", |_, args| {
+        let Value::Double(value) = args[0] else {
+            return Ok(Some(Value::Int(0)));
+        };
+        let bits = if value.is_nan() {
+            0x7ff8_0000_0000_0000
+        } else {
+            value.to_bits()
+        };
+        Ok(Some(Value::Int((bits ^ (bits >> 32)) as i32)))
+    });
     runtime.add_static_method("Ljava/lang/Boolean;", "hashCode", "(Z)I", |_, args| {
         Ok(Some(Value::Int(if int(args, 0) != 0 {
             1231

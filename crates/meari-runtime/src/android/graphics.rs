@@ -1593,6 +1593,7 @@ pub(crate) fn prepare(runtime: &mut Runtime, object: ObjRef, depth: usize) -> Re
     }
     let size = (data.frame.width, data.frame.height);
     let (custom_draw, size_hook) = (data.custom_draw, data.size_hook);
+    let scroll_hook = data.scroll_hook;
     let children = match &data.widget {
         super::Widget::Group { children, .. } => children.clone(),
         _ => Vec::new(),
@@ -1635,6 +1636,10 @@ pub(crate) fn prepare(runtime: &mut Runtime, object: ObjRef, depth: usize) -> Re
                 ],
             )?;
         }
+    }
+    // 폰에서처럼 그릴 때마다 묻는다: 미는 움직임이 남았으면 앱이 여기서 한 걸음 더 민다.
+    if scroll_hook {
+        runtime.call_virtual(object, "computeScroll()V", &[])?;
     }
     // 바탕(Drawable)은 뷰 크기의 그림에 그려 두었다가, 뷰의 내용보다 먼저 올린다.
     if let Some(backdrop) = view(runtime, object)?.backdrop {

@@ -178,6 +178,39 @@ fn open(
     Ok(object)
 }
 
+/// 화면을 다른 화면 안에 품는다 (탭 안의 화면): 만들어서 `onCreate`~`onResume`을 부르고 그
+/// 내용 뷰를 부모 없이 돌려준다. 화면 더미에는 쌓지 않는다: 그 화면은 내용 뷰가 쥐고 있는
+/// 동안 살아 있고(뷰의 Context다), 닫힐 때의 알림(`onPause` 등)은 받지 못한다.
+fn embed(runtime: &mut Runtime, intent: ObjRef) -> Result<Option<ObjRef>> {
+    let target = runtime.call_virtual(intent, "targetClass()Ljava/lang/Class;", &[])?;
+    let class = match target {
+        Some(Value::Ref(Some(mirror))) => match runtime.object(mirror).native {
+            Native::Class(class) => class,
+            _ => return Ok(None),
+        },
+        _ => return Ok(None),
+    };
+    let activity_class = runtime.find_class(ACTIVITY)?;
+    if !runtime.is_subclass(class, activity_class) {
+        return Ok(None);
+    }
+    let descriptor = runtime.class(class).descriptor.clone();
+    let object = runtime.new_object(class)?;
+    // 만드는 동안에는 쓰레기 수집이 돌지 않는다 (조용한 때에만 돈다).
+    runtime.call(&descriptor, "<init>()V", &[object.into()])?;
+    if let Some(data) = activity_mut(runtime, object) {
+        data.intent = Some(intent);
+    }
+    lifecycle(runtime, object, "onCreate(Landroid/os/Bundle;)V")?;
+    lifecycle(runtime, object, "onStart()V")?;
+    lifecycle(runtime, object, "onResume()V")?;
+    let content = activity_mut(runtime, object).and_then(|data| data.content);
+    if let Some(content) = content {
+        super::view_mut(runtime, content)?.parent = super::Parent::None;
+    }
+    Ok(content)
+}
+
 /// 지금 보이는 (맨 위) 화면.
 pub(crate) fn top(runtime: &Runtime) -> Option<ObjRef> {
     runtime.activities.last().copied()
@@ -336,6 +369,15 @@ pub(crate) fn shut_down(runtime: &mut Runtime) -> Result<()> {
 /// 자바로 쓴 대화 상자·알림·설정 화면이 런타임에 부탁하는 것들 (`Host`의 네이티브).
 pub(crate) fn register_host(runtime: &mut Runtime) {
     const HOST: &str = "Ldev/meari/android/Host;";
+    runtime.register_intrinsic(
+        HOST,
+        "embed",
+        "(Landroid/content/Intent;)Landroid/view/View;",
+        |runtime, args| match reference(args, 0) {
+            Some(intent) => Ok(Some(Value::Ref(embed(runtime, intent)?))),
+            None => Ok(Some(Value::NULL)),
+        },
+    );
     runtime.register_intrinsic(
         HOST,
         "showDialog",

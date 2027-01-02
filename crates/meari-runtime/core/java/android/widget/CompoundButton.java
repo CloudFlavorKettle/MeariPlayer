@@ -134,4 +134,9 @@ public abstract class CompoundButton extends Button implements Checkable {
         float size = 20;
         drawMark(canvas, markLeft, (getHeight() - size) / 2f, size);
     }
+
+    /** 표시의 그림: 표시는 메아리가 직접 그려서 내줄 그림이 없다. */
+    public android.graphics.drawable.Drawable getButtonDrawable() {
+        return null;
+    }
 }

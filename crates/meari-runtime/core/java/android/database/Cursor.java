@@ -72,6 +72,11 @@ public interface Cursor extends Closeable {
 
     void close();
 
+    /** 자료가 바뀌면 알려 달라는 말. 메아리의 커서는 다시 찾지 않으므로 기억만 한다. */
+    void setNotificationUri(android.content.ContentResolver cr, android.net.Uri uri);
+
+    android.net.Uri getNotificationUri();
+
     boolean isClosed();
 
     void registerDataSetObserver(DataSetObserver observer);

@@ -142,6 +142,17 @@ public class Paint {
         color = (alpha << 24) | (color & 0x00FFFFFF);
     }
 
+    /** 표시들 가운데 메아리가 아는 것: 매끄럽게(1), 그림 부드럽게(2), 색 섞어 보이기(4). */
+    public int getFlags() {
+        return (antiAlias ? 1 : 0) | (filterBitmap ? 2 : 0) | (dither ? 4 : 0);
+    }
+
+    public void setFlags(int flags) {
+        antiAlias = (flags & 1) != 0;
+        filterBitmap = (flags & 2) != 0;
+        dither = (flags & 4) != 0;
+    }
+
     public boolean isAntiAlias() {
         return antiAlias;
     }
@@ -231,6 +242,14 @@ public class Paint {
 
     public boolean isDither() {
         return dither;
+    }
+
+    /** 글자 모양 다듬기: 글자는 창이 그리므로 기억하지 않는다. */
+    public void setHinting(int mode) {
+    }
+
+    public int getHinting() {
+        return 1;
     }
 
     public void setDither(boolean dither) {

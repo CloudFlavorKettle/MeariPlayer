@@ -129,6 +129,10 @@ fn res<T>(result: Result<T>) -> Result<T> {
 /// 값은 폰에 들어 있는 것이라, 공개된 값을 여기에 적어 둔다. 상태에 따라 달라지는 글자색은
 /// 평소의 색 하나로 답한다.
 const FRAMEWORK_COLORS: &[(u32, ResValue)] = &[
+    // 안드로이드 자체의 숫자 셋 (`android.R.integer`): 움직임의 길이(밀리초).
+    (0x010e_0000, ResValue::Int(200)), // config_shortAnimTime
+    (0x010e_0001, ResValue::Int(400)), // config_mediumAnimTime
+    (0x010e_0002, ResValue::Int(500)), // config_longAnimTime
     (0x0106_0000, ResValue::Color(0xFFAA_AAAA)), // darker_gray
     (0x0106_0001, ResValue::Color(0xFFFF_FFFF)), // primary_text_dark
     (0x0106_0002, ResValue::Color(0xFFFF_FFFF)), // primary_text_dark_nodisable

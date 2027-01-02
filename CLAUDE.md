@@ -546,6 +546,101 @@ ARM 번역, .so 로딩, OpenGL ES, 구글 플레이 서비스, 게임 호환, �
   - 다음에 넓힌다면: `java.util.concurrent`와 약한 참조가 가장 많은 앱의 첫 걸림돌이다 (AndroidX를
     담아 온 앱은 거의 모두 여기서 멈춘다). 그다음이 리플렉션의 생성자, 색의 흐름, 움직임이다.
 
+### 남은 걸림돌 치우기: 위쪽 띠, 탭, 자료 창구, 쪽 넘기기의 밑 (완료)
+- 받아 둔 97개를 창 없이 켜 봤을 때 오류 없이 켜지는 앱: 62 → 81. 전에 켜지던 62개의 화면은
+  그대로다. 남은 16개: OpenGL 3(하지 않는다), 열 화면이 없는 앱 3, 그리고 아래 "아직 막는 것" 10.
+- 새로 되는 앱 (F-Droid의 오픈소스 앱. 저장소에 넣지 않는다. 폰 모양 창의 Wine에서 첫 화면을
+  보고, 누른 것은 적힌 만큼만 확인했다):
+  - Crossword(`org.billthefarmer.crossword`): 위쪽 띠(제목, "⋮")가 나오고, 글자를 치면 맞는 낱말
+    목록이 나온다. "⋮"를 누르면 메뉴(About, Theme, Dictionary)가 뜬다.
+  - Hash Droid(`com.hobbyone.HashDroid`): 탭 셋이 나오고 탭을 누르면 넘어간다. 글을 넣고
+    "Calculate"를 누르면 검사합이 나온다 ("hello"의 MD5가 맞다).
+  - BMI Calculator(`com.zola.bmi`. 옛 지원 라이브러리의 조각을 쓴다): 몸무게·키를 넣고 누르면
+    값과 설명이 나온다.
+  - CEToolbox(`com.github.cetoolbox`): 탭 넷과 입력 칸들이 나온다 ("Calculate"는 보지 않았다).
+  - Tuning fork(`io.github.poretsky.tuningfork`. AndroidX의 조각): 음 이름 목록이 나오고 누르면
+    그 줄이 골라진다 (소리는 확인하지 못했다). 위쪽 띠의 제목이 어두운 바탕에 어두운 글자다.
+  - Cubit(`de.taymaerz.cubit`): 화살표가 그려진 입체 퍼즐과 시계가 나온다. 눌러서 풀어 보지는
+    않았다.
+  - Open Chaos Chess: 메뉴가 나오고 "Solo Play"에서 판이 뜬다 ("Host Game"·"Join Game"은
+    블루투스가 없어 할 수 없다).
+  - 첫 화면만 본 것: WordleSolver, Signal Generator(손잡이 둘레의 배치가 틀리다), ChromaDoze,
+    InkOrb·KidOrb(안내 화면), Voucher Calc, Notes, Editor, SubRead Overlay. Alarm Klock은 "+"를
+    눌러도 시각 고르는 대화 상자가 뜨지 않는다.
+- 위쪽 띠 (`android.widget.Toolbar`; 자바로 썼다): 왼쪽 그림 단추, 제목·작은 제목, 메뉴를 여는
+  "⋮". 메뉴 항목을 띠에 그림으로 늘어놓지는 않는다 (모두 "⋮" 안에 있다).
+  - 안드로이드 자체의 액션 바는 여전히 평소에 보이지 않는다. 앱이 그 띠를 뷰로 찾을 때에만
+    (`findViewById`에 `android:id/action_bar`. `getIdentifier("action_bar", "id", "android")`로
+    번호를 얻는다) 화면을 [띠, 내용] 두 줄로 다시 짜고 띠가 보인다.
+  - `getActionBar()`는 화면마다 하나인 띠를 주고, 제목·작은 제목·넣은 뷰(`setCustomView`)를
+    기억한다 (띠가 보이면 거기에 나온다). 나머지(단추, 탭, 내비게이션 방식)는 받기만 한다.
+- 탭 (`TabHost`·`TabWidget`·`TabActivity`·`ActivityGroup`; 자바로 썼다): 탭 단추의 줄과, 고른 탭의
+  내용만 보이는 자리. 탭의 내용은 뷰 번호, 앱이 만들어 주는 뷰(`TabContentFactory`), 또는 다른
+  화면(`setContent(Intent)`)이다. 마지막 것은 그 화면(Activity)을 쌓지 않고 만들어
+  (`screens::embed`: onCreate → onStart → onResume까지 부른다) 그 내용을 탭 안에 넣는다. 품긴
+  화면은 그 뒤의 생명주기(onPause 등)와 뒤로 가기·메뉴 키를 받지 못한다.
+- 자료 창구 (`ContentProvider`·`ContentResolver`·`ContentUris`·`UriMatcher`; 자바로 썼다): 메아리에는
+  다른 앱이 없으므로, 앱이 매니페스트에 적어 둔 자기 창구(`<provider>`의 `authorities`)만 찾는다.
+  창구는 처음 물을 때 만들어 `onCreate`를 부르고, 그 뒤로 `query`·`insert`·`update`·`delete`·
+  `getType`·`openInputStream` 등을 그 객체에 바로 부른다. 지켜보는 것(`ContentObserver`)은 같은
+  앱이 `notifyChange`를 부르면 메인 스레드에서 알려 준다. 그 밖의 주소(연락처, 사진첩 등)에는
+  폰에 그 자료가 없을 때처럼 답한다: 찾으면 null, 고치면 0, 열면 `FileNotFoundException`.
+  `file:` 주소는 앱 폴더 안의 파일을 연다. 폰과 달리 창구는 앱이 켜질 때가 아니라 처음 쓸 때 만든다.
+  - 그 위의 것: `CursorAdapter`·`ResourceCursorAdapter`·`SimpleCursorAdapter`(커서를 목록에 잇기.
+    그림 칸은 채우지 않는다), `Loader`·`AsyncTaskLoader`·`CursorLoader`·`LoaderManager`(번호마다
+    하나를 만들어 시작하고 자료가 오면 알린다. 화면이 멈추고 다시 시작할 때 멈추고 잇지는 않는다).
+- 날짜·시각 고르기 (`DatePicker`·`TimePicker`·`DatePickerDialog`·`TimePickerDialog`): 숫자 고르는
+  상자(`NumberPicker`) 셋·둘이다 (폰의 달력·시계 모양은 없다). 시각은 언제나 24시간으로 보인다.
+  `android.text.format.DateFormat`(24시간제라고 답하고, 모양 글자는 자바의 것으로 옮긴다).
+- 찾기 창 (`SearchView`): 입력창 하나다. 글이 바뀔 때와 Enter를 누를 때 앱에 알린다. 접혀
+  있다가 펴지는 모양은 없다. `SearchManager`는 찾기 설정을 물으면 null이다.
+- 내용 밀기 (`View.scrollTo`·`scrollBy`·`getScrollX`·`getScrollY`): 앱이 직접 놓는 묶음이 내용을
+  밀면 자식들이 그만큼 옮겨진 곳에 놓인다 (`ViewData.pan`. `View.layout`으로 놓은 자식만:
+  메아리가 놓는 묶음(LinearLayout 등)에는 걸리지 않는다). `getLeft` 등은 밀기 전의 자리다.
+  `computeScroll`을 재정의한 뷰에는 폰에서처럼 그릴 때마다 묻는다 (미는 움직임이 이어진다).
+  쪽 넘기는 부품(ViewPager)이 이것으로 첫 쪽을 놓는다. 보이는 곳 밖은 잘라 내지 않는다.
+- 화면 XML의 요소를 화면이 스스로 만들 기회 (`Activity.onCreateView`. 폰의 "숨은 공장"): 앱의
+  공장 다음에 화면에 묻는다. 지원 라이브러리·AndroidX의 조각이 `<fragment>`와
+  `FragmentContainerView`를 이 길로 받는다. 화면(Activity)은 이제 폰에서처럼 `ContextWrapper`다
+  (`getBaseContext()`는 앱 전체의 Context).
+- 베낀 `LayoutInflater`(`cloneInContext`)에는 공장을 한 번 더 끼울 수 있고, 새 공장에 먼저 묻고
+  물려받은 공장에 그다음 묻는다 (폰과 같다. AndroidX의 조각이 이렇게 한다).
+- 런타임이 Rust로 구현한 클래스에도 static 필드를 둘 수 있게 됐다: `View.ALPHA`·`TRANSLATION_X`·
+  `SCALE_X`·`ROTATION` 등 뷰의 `Property` 상수 12개(`ObjectAnimator.ofFloat(view, View.ALPHA, …)`)와
+  상태 묶음 상수 18개(`EMPTY_STATE_SET`, `PRESSED_ENABLED_STATE_SET` 등. 값은
+  `dev.meari.android.ViewStatics`가 만든다).
+- 인터넷 주소 (`java.net.URL`·`URLConnection`·`HttpURLConnection`과 예외 넷; 직접 썼다): 주소를
+  조각으로 나누는 일은 하지만 메아리는 인터넷에 나가지 않는다. 이으려고 하면 그 컴퓨터를 찾지
+  못했을 때처럼 `UnknownHostException`이 난다 (앱이 받을 수 있는 자바 예외다).
+- 자바 기본 부품: AOSP의 `EnumSet`(과 `MiniEnumSet`·`HugeEnumSet`. 가져온 파일은 248개),
+  `Class.getModifiers`(안쪽 클래스가 static인지는 바깥 객체를 쥐는 필드가 없는지로 어림한다)·
+  `isAnonymousClass`·`isMemberClass`·`isLocalClass`(언제나 아니다)·`isEnum`, `Float.hashCode(값)`·
+  `Double.hashCode(값)`.
+- 받아 주는 것들 (하는 일은 없거나 적다): 안드로이드 자체의 숫자 셋(`android.R.integer`의 움직임
+  길이), `android.util.Pair`·`ArrayMap`(넣은 차례를 기억하는 보통 표다: 자리 번호가 폰과 다르다)·
+  `SparseLongArray`, `android.os.Trace`, `AccessibilityManager`(꺼져 있다)·
+  `AccessibilityNodeProvider`, `NotificationListenerService`(알림이 오지 않는다),
+  `AppWidgetProvider`·`AppWidgetManager`(놓인 위젯이 없다), `TelephonyManager`·`PhoneStateListener`
+  (전화가 없다), `BluetoothAdapter`(없다: null), `BackupManager`, `OrientationEventListener`,
+  `KeyCharacterMap`, `DragEvent`·`View.OnDragListener`·`OnScrollChangeListener`(부르지 않는다),
+  `PathInterpolator`(조절점으로 만든 것은 셈이 진짜다), `Animatable`, `Display.getSize`,
+  `Uri.getPathSegments`·`fromParts`·`decode`, `Resources`의 세 인자 생성자·`updateConfiguration`,
+  `Context.getClassLoader`·`getNoBackupFilesDir`·`getCodeCacheDir`, `View.inflate`(static)·
+  `getDisplay`·`getHandler`·`hasOnClickListeners`·`isLayoutRequested`(언제나 참)·`getBaseline`(−1)·
+  `computeSystemWindowInsets`, `TextView.setCompoundDrawables…`(글자 곁의 그림은 그리지 않는다)·
+  `getLayout`(null), `Paint.getFlags`·`setFlags`, `TypedArray.getChangingConfigurations` 등.
+- 고친 것: 화면이 `ContextWrapper`가 되면서 테마를 찾는 길이 끝없이 돌던 것.
+- 확인: 실제 앱(위)과, 받아 둔 97개를 다시 켜 본 것, 있던 테스트 전부. 이번에 새로 쓴 검사는 없다.
+- 확인하지 못한 것: 자료 창구(앱이 자기 창구에 묻는 길이 실제로 도는 앱을 눌러 보지 않았다)와
+  그 위의 Loader·커서 어댑터, 날짜·시각 고르는 대화 상자의 모양과 값, 찾기 창, 탭 안에 품긴
+  화면이 여럿일 때, `View.ALPHA` 등으로 움직이는 것, ViewPager의 쪽 넘기기(끌어서 넘어가는지),
+  `PathInterpolator`의 셈, `EnumSet`.
+- 아직 막는 것 (받아 둔 앱이 멈추는 곳): `java.time`, `Map.putIfAbsent` 등 요즘 자바가 `Map`·
+  `List`에 덧붙인 메서드(가져온 인터페이스에 없다), `ViewStub`(Equate: RecyclerView까지 갔다),
+  주석을 읽는 리플렉션(EventBus), `VarHandle`, 파일 채널(`FileChannel`), XML 읽기의 다른 길
+  (`javax.xml.parsers`), 보안 연결(`javax.net.ssl`: 인터넷을 쓰는 앱이다), `Paint.getTextLocales`
+  (Blitz: Compose로 만든 앱이다), 동적 대리 객체(`InvocationHandler`로 보인다: liftmath).
+
 ### 움직임을 실제로 보이게 하기 (완료)
 - 뷰의 모양 값이 이제 화면에 보인다: 비침(`setAlpha`), 옮기기(`setTranslationX`·`Y`, `setX`·`Y`),
   늘이기(`setScaleX`·`Y`), 돌리기(`setRotation`), 그 가운데 정하기(`setPivotX`·`Y`. 정하지 않으면
@@ -592,8 +687,7 @@ ARM 번역, .so 로딩, OpenGL ES, 구글 플레이 서비스, 게임 호환, �
   나머지 속성.
 - 아직 없는 것: 3차원 돌리기(`setRotationX`·`Y`: 받기만 한다), 움직임 XML의 빠르기 곡선
   (`interpolator` 속성)과 묶음의 `shareInterpolator`, 화면이 넘어갈 때의 움직임
-  (`overridePendingTransition`), 배치가 바뀔 때의 움직임(`LayoutTransition`), 뷰의 `Property`
-  상수(`View.ALPHA` 등), 밀어 볼 수 있는 곳 안에서 옮겨진 뷰가 보이는 곳 밖인지 따지기(자리로만
+  (`overridePendingTransition`), 배치가 바뀔 때의 움직임(`LayoutTransition`), 밀어 볼 수 있는 곳 안에서 옮겨진 뷰가 보이는 곳 밖인지 따지기(자리로만
   따진다), 부모 밖으로 나간 부분 잘라 내기.
 
 ### XML 읽기, 앱이 직접 놓는 뷰 묶음, 움직임, 색의 흐름 (완료)
@@ -668,7 +762,9 @@ ARM 번역, .so 로딩, OpenGL ES, 구글 플레이 서비스, 게임 호환, �
   앱들이다), OpenGL(3개: 하지 않는다), `TabActivity`(2), `View.ALPHA` 같은 뷰의 `Property`
   상수(2. 런타임이 Rust로 구현한 클래스에는 static 필드를 둘 수 없다), `java.time`, `java.net.URL`,
   `ContentProvider`, `SearchView`, `DatePickerDialog`, 주석을 읽는 리플렉션(EventBus),
-  AndroidX의 `Fragment`·`ViewPager`.
+  AndroidX의 `Fragment`·`ViewPager`. (이 가운데 `Toolbar`·`TabActivity`·`View.ALPHA`·
+  `java.net.URL`·`ContentProvider`·`SearchView`·`DatePickerDialog`와 AndroidX의 조각은 그 뒤에 됐다:
+  "남은 걸림돌 치우기".)
 
 ### 새로 켜지는 앱 눌러 보기 (완료)
 - 위에서 새로 켜지게 된 앱 13개를 폰 모양 창의 Wine에서 띄워 눌러 보고, 틀린 것을 고쳤다.
@@ -744,7 +840,8 @@ ARM 번역, .so 로딩, OpenGL ES, 구글 플레이 서비스, 게임 호환, �
   (운영체제의 난수. `getrandom` 크레이트), AOSP의 `IdentityHashMap`(가져온 파일은 243개).
 - 받아 주는 것들 (하는 일은 없거나 적다):
   - 액션 바: `getActionBar()`가 null 대신 "말을 받아 주기만 하는 띠"를 준다 (띠는 보이지 않는다.
-    띠가 없다고 null을 기대하는 앱은 없었고, null이라서 멈추는 앱이 있었다).
+    띠가 없다고 null을 기대하는 앱은 없었고, null이라서 멈추는 앱이 있었다. 그 뒤 앱이 띠를
+    뷰로 찾으면 보이게 됐다: "남은 걸림돌 치우기").
   - 창에 일어난 일을 받는 것(`Window.Callback`): 화면(Activity)이 이것이고, 앱의 부품이 자기 것을
     끼우면 기억만 한다 (메아리는 일을 화면에 바로 전한다). `ActionMode`는 시작되지 않는다.
   - 움직임의 박자(`Choreographer`: 16밀리초 뒤에 부른다), 빠르기 곡선(`Interpolator`들: 셈은
@@ -1197,8 +1294,9 @@ ARM 번역, .so 로딩, OpenGL ES, 구글 플레이 서비스, 게임 호환, �
   느리고 메모리를 쓴다). 글 비교 방식 `LOCALIZED`·`UNICODE`는 글자 번호순이다. 미리 쓰기
   기록(WAL)은 켜지 않는다. 앱이 닫지 않고 버린 데이터베이스는 열린 채 남는다 (64개까지).
   커서가 바뀐 것을 알려 주는 일(`ContentObserver`, `requery`가 다시 찾기)은 없다.
-- 아직 없는 것: `ContentProvider`·`ContentResolver`(다른 앱과 자료 주고받기), `CursorAdapter`·
-  `SimpleCursorAdapter`(커서를 목록에 잇기), `SQLiteDatabase.query`의 취소, Room(AndroidX).
+- 아직 없는 것: 다른 앱과 자료 주고받기, `SQLiteDatabase.query`의 취소, Room(AndroidX).
+  (앱이 자기 자료 창구에 묻는 `ContentProvider`·`ContentResolver`와 커서를 목록에 잇는
+  `CursorAdapter`·`SimpleCursorAdapter`는 그 뒤에 됐다: "남은 걸림돌 치우기".)
 - 확인: `testapps/ledger`와 `crates/meari-runtime/tests/ledger.rs`(6개: 넣고 고치고 지우기와
   정수·실수·바이트들이 그대로 나오는지, 묶음의 확정과 되돌리기, 오류가 자바 예외인지, 다시
   켜도 남는지와 파일이 진짜 SQLite 파일인지, 망가진 파일, 수집 뒤에도 도는지).

@@ -330,6 +330,15 @@ fn inflate_any(
         }
         // 화면 조각: 조각을 만들고, 조각이 만든 뷰를 이 자리에 넣는다.
         "fragment" => {
+            // 앱이 가져온 조각 부품(AndroidX 등)은 화면(Activity)이 이 요소를 스스로 받는다.
+            let attributes_class = runtime.find_class(ATTRIBUTES_IMPL)?;
+            let attributes = runtime.new_object(attributes_class)?;
+            runtime.object_mut(attributes).native =
+                Native::Attributes(Rc::new(element.attributes.clone()));
+            if let Some(view) = ask_screen(runtime, context, parent, "fragment", attributes)? {
+                apply_outer(runtime, view, element)?;
+                return Ok(vec![view]);
+            }
             let text = |wanted: &dyn Fn(&Attribute) -> bool| {
                 element
                     .attributes
@@ -389,6 +398,51 @@ fn inflate_any(
             runtime, context, element, parent, depth,
         )?]),
     }
+}
+
+/// 화면(Activity)이 화면 XML의 요소를 스스로 만들겠다고 했으면(`onCreateView`를 재정의했으면)
+/// 화면에 묻는다. 화면이 준 뷰, 또는 없음.
+fn ask_screen(
+    runtime: &mut Runtime,
+    context: Maker,
+    parent: Option<ObjRef>,
+    tag: &str,
+    attributes: ObjRef,
+) -> Result<Option<ObjRef>> {
+    const LONG: &str = concat!(
+        "onCreateView(Landroid/view/View;Ljava/lang/String;",
+        "Landroid/content/Context;Landroid/util/AttributeSet;)Landroid/view/View;"
+    );
+    const SHORT: &str = concat!(
+        "onCreateView(Ljava/lang/String;Landroid/content/Context;",
+        "Landroid/util/AttributeSet;)Landroid/view/View;"
+    );
+    if !matches!(runtime.object(context.context).native, Native::Activity(_)) {
+        return Ok(None);
+    }
+    let base = runtime.find_class(super::ACTIVITY)?;
+    let class = runtime.class_of(context.context);
+    let overridden = [LONG, SHORT]
+        .iter()
+        .any(|key| runtime.find_virtual(class, key) != runtime.find_method(base, key));
+    if !overridden {
+        return Ok(None);
+    }
+    let name = runtime.new_string(tag)?;
+    let answer = runtime.call_virtual(
+        context.context,
+        LONG,
+        &[
+            Value::Ref(parent),
+            name.into(),
+            context.context.into(),
+            attributes.into(),
+        ],
+    )?;
+    Ok(match answer {
+        Some(Value::Ref(Some(view))) => Some(view),
+        _ => None,
+    })
 }
 
 /// `<include>`·`<fragment>` 요소에 적힌 속성(번호, 자리 등)을 그 자리에 들어온 뷰에 적용한다.
@@ -568,6 +622,10 @@ fn inflate_element(
         if let Some(Value::Ref(Some(view))) = answer {
             made = Some(view);
         }
+    }
+    // 그다음은 폰에서처럼 화면(Activity)에 묻는다 (화면이 스스로 만드는 요소가 있다).
+    if made.is_none() {
+        made = ask_screen(runtime, context, parent, tag, attributes)?;
     }
     let object = match made {
         Some(view) => view,

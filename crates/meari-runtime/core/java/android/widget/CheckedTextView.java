@@ -55,4 +55,15 @@ public class CheckedTextView extends TextView implements Checkable {
         float top = (getHeight() - size) / 2f;
         Host.drawMark(canvas, left, top, size, checked, round, isEnabled());
     }
+
+    /** 표시의 그림을 바꾸라는 말: 표시는 메아리가 그리는 것 하나뿐이라 받기만 한다. */
+    public void setCheckMarkDrawable(android.graphics.drawable.Drawable drawable) {
+    }
+
+    public void setCheckMarkDrawable(int resId) {
+    }
+
+    public android.graphics.drawable.Drawable getCheckMarkDrawable() {
+        return null;
+    }
 }

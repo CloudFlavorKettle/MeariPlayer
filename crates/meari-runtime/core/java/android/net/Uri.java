@@ -269,6 +269,132 @@ public final class Uri implements Comparable<Uri>, android.os.Parcelable {
         }
     }
 
+    /** 경로를 "/"로 나눈 조각들 (%XX는 풀어서). */
+    public java.util.List<String> getPathSegments() {
+        java.util.ArrayList<String> out = new java.util.ArrayList<String>();
+        String path = getEncodedPath();
+        if (path != null) {
+            String[] pieces = path.split("/");
+            for (int i = 0; i < pieces.length; i++) {
+                if (pieces[i].length() > 0) {
+                    out.add(decode(pieces[i]));
+                }
+            }
+        }
+        return out;
+    }
+
+    /** %XX를 풀지 않은 경로. */
+    public String getEncodedPath() {
+        String whole = toString();
+        int from = whole.indexOf(':');
+        if (from < 0) {
+            return null;
+        }
+        from++;
+        if (whole.startsWith("//", from)) {
+            from = whole.indexOf('/', from + 2);
+            if (from < 0) {
+                return "";
+            }
+        } else if (from >= whole.length() || whole.charAt(from) != '/') {
+            return null;
+        }
+        int end = whole.length();
+        int mark = whole.indexOf('?', from);
+        if (mark >= 0) {
+            end = mark;
+        }
+        mark = whole.indexOf('#', from);
+        if (mark >= 0 && mark < end) {
+            end = mark;
+        }
+        return whole.substring(from, end);
+    }
+
+    /** "종류:내용#조각" 꼴의 주소를 만든다 (mailto: 등). */
+    public static Uri fromParts(String scheme, String ssp, String fragment) {
+        if (scheme == null || ssp == null) {
+            throw new NullPointerException(scheme == null ? "scheme" : "ssp");
+        }
+        String text = scheme + ":" + encode(ssp, "@:/");
+        if (fragment != null) {
+            text += "#" + encode(fragment);
+        }
+        return parse(text);
+    }
+
+    /** %XX(UTF-8)를 글자로 되돌린다. 틀린 곳은 그대로 둔다. */
+    public static String decode(String text) {
+        if (text == null) {
+            return null;
+        }
+        if (text.indexOf('%') < 0) {
+            return text;
+        }
+        java.io.ByteArrayOutputStream bytes = new java.io.ByteArrayOutputStream();
+        StringBuilder out = new StringBuilder();
+        int i = 0;
+        while (i < text.length()) {
+            char c = text.charAt(i);
+            if (c == '%' && i + 2 < text.length() && hex(text.charAt(i + 1)) >= 0
+                    && hex(text.charAt(i + 2)) >= 0) {
+                bytes.write(hex(text.charAt(i + 1)) * 16 + hex(text.charAt(i + 2)));
+                i += 3;
+                continue;
+            }
+            flush(bytes, out);
+            out.append(c);
+            i++;
+        }
+        flush(bytes, out);
+        return out.toString();
+    }
+
+    private static int hex(char c) {
+        if (c >= '0' && c <= '9') {
+            return c - '0';
+        }
+        if (c >= 'a' && c <= 'f') {
+            return c - 'a' + 10;
+        }
+        if (c >= 'A' && c <= 'F') {
+            return c - 'A' + 10;
+        }
+        return -1;
+    }
+
+    private static void flush(java.io.ByteArrayOutputStream bytes, StringBuilder out) {
+        if (bytes.size() > 0) {
+            try {
+                out.append(new String(bytes.toByteArray(), "UTF-8"));
+            } catch (java.io.UnsupportedEncodingException impossible) {
+                // UTF-8은 언제나 있다.
+            }
+            bytes.reset();
+        }
+    }
+
+    /** encode와 같되 `allow`의 글자들은 그대로 둔다. */
+    public static String encode(String text, String allow) {
+        if (text == null) {
+            return null;
+        }
+        StringBuilder out = new StringBuilder();
+        for (int i = 0; i < text.length(); i++) {
+            String one = text.substring(i, i + 1);
+            if (allow != null && allow.indexOf(one) >= 0) {
+                out.append(one);
+            } else if (Character.isHighSurrogate(text.charAt(i)) && i + 1 < text.length()) {
+                out.append(encode(text.substring(i, i + 2)));
+                i++;
+            } else {
+                out.append(encode(one));
+            }
+        }
+        return out.toString();
+    }
+
     /** 글자와 숫자, "-_.~" 말고는 %XX(UTF-8)로 바꾼다. */
     public static String encode(String text) {
         if (text == null) {

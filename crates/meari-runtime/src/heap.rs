@@ -190,6 +190,8 @@ impl Native {
                     layout: _,
                     custom_draw: _,
                     size_hook: _,
+                    scroll_hook: _,
+                    pan: _,
                     known_size: _,
                     surface: _,
                     picture: _,

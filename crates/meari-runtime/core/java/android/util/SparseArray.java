@@ -20,6 +20,16 @@ public class SparseArray<E> implements Cloneable {
         values = new Object[capacity];
     }
 
+    /** 표를 베낀다 (담긴 값들은 같은 객체다). */
+    @Override
+    public SparseArray<E> clone() {
+        SparseArray<E> copy = new SparseArray<E>(keys.length);
+        System.arraycopy(keys, 0, copy.keys, 0, size);
+        System.arraycopy(values, 0, copy.values, 0, size);
+        copy.size = size;
+        return copy;
+    }
+
     private int find(int key) {
         int low = 0;
         int high = size - 1;

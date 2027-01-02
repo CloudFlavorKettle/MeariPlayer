@@ -53,6 +53,16 @@ public abstract class AbstractCursor implements Cursor {
         return mClosed;
     }
 
+    private android.net.Uri notificationUri;
+
+    public void setNotificationUri(android.content.ContentResolver cr, android.net.Uri uri) {
+        notificationUri = uri;
+    }
+
+    public android.net.Uri getNotificationUri() {
+        return notificationUri;
+    }
+
     public void close() {
         mClosed = true;
         observers.notifyInvalidated();

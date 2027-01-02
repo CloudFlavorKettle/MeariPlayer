@@ -4,23 +4,128 @@
  */
 package android.content;
 
+import android.database.ContentObserver;
+import android.database.Cursor;
 import android.net.Uri;
 import dev.meari.android.Host;
 import java.io.FileNotFoundException;
 import java.io.InputStream;
 import java.io.OutputStream;
+import java.util.ArrayList;
 
 /**
- * 다른 앱이 내주는 자료를 읽고 쓰는 곳. 메아리에는 다른 앱이 없어서, 무엇을 열라고 하든
- * 폰에서 그 자료가 없을 때처럼 "없다"고 답한다.
+ * 자료 창구(ContentProvider)에 묻는 곳. 메아리에는 다른 앱이 없어서, 앱이 매니페스트에 적어 둔
+ * 자기 창구만 찾는다. 그 밖의 주소(연락처, 사진첩 등 안드로이드의 것)에는 폰에서 그 자료가
+ * 없을 때처럼 답한다: 찾으면 null, 넣고 고치고 지우면 한 것이 없다, 열면 "없다".
  */
 public class ContentResolver {
+    public static final String SCHEME_CONTENT = "content";
+    public static final String SCHEME_FILE = "file";
+    public static final String SCHEME_ANDROID_RESOURCE = "android.resource";
+    public static final String CURSOR_ITEM_BASE_TYPE = "vnd.android.cursor.item";
+    public static final String CURSOR_DIR_BASE_TYPE = "vnd.android.cursor.dir";
+
+    /** 앱의 창구들: 맡은 이름과 그 객체. 처음 쓸 때 모두 만든다. */
+    private static ArrayList<String> names;
+    private static ArrayList<ContentProvider> providers;
+    private static final ArrayList<Object[]> observers = new ArrayList<Object[]>();
+
+    private static synchronized ContentProvider find(Uri uri) {
+        if (names == null) {
+            names = new ArrayList<String>();
+            providers = new ArrayList<ContentProvider>();
+            String[] listed = Host.providers();
+            for (int i = 0; i + 1 < listed.length; i += 2) {
+                Object made;
+                try {
+                    made = Host.newInstance(listed[i]);
+                } catch (RuntimeException e) {
+                    Host.notice("ContentProvider " + listed[i] + " (만들지 못했다)");
+                    continue;
+                }
+                if (!(made instanceof ContentProvider)) {
+                    continue;
+                }
+                ContentProvider provider = (ContentProvider) made;
+                String[] parts = listed[i + 1].split(";");
+                for (int j = 0; j < parts.length; j++) {
+                    names.add(parts[j].trim());
+                    providers.add(provider);
+                }
+            }
+            // 이름을 다 적어 둔 뒤에 연다: 창구가 열리면서 다른 창구에 물을 수 있다.
+            android.content.pm.ProviderInfo info = new android.content.pm.ProviderInfo();
+            for (int i = 0; i < providers.size(); i++) {
+                providers.get(i).attachInfo(Host.anyContext(), info);
+            }
+        }
+        String authority = uri == null ? null : uri.getAuthority();
+        for (int i = 0; authority != null && i < names.size(); i++) {
+            if (names.get(i).equals(authority)) {
+                return providers.get(i);
+            }
+        }
+        Host.notice("ContentResolver (앱의 것이 아닌 자료: " + authority + ")");
+        return null;
+    }
+
+    public final Cursor query(Uri uri, String[] projection, String selection,
+            String[] selectionArgs, String sortOrder) {
+        ContentProvider provider = find(uri);
+        return provider == null ? null
+                : provider.query(uri, projection, selection, selectionArgs, sortOrder);
+    }
+
+    public final Cursor query(Uri uri, String[] projection, String selection,
+            String[] selectionArgs, String sortOrder,
+            android.os.CancellationSignal cancellationSignal) {
+        return query(uri, projection, selection, selectionArgs, sortOrder);
+    }
+
+    public final Uri insert(Uri uri, ContentValues values) {
+        ContentProvider provider = find(uri);
+        return provider == null ? null : provider.insert(uri, values);
+    }
+
+    public final int bulkInsert(Uri uri, ContentValues[] values) {
+        ContentProvider provider = find(uri);
+        return provider == null ? 0 : provider.bulkInsert(uri, values);
+    }
+
+    public final int delete(Uri uri, String where, String[] selectionArgs) {
+        ContentProvider provider = find(uri);
+        return provider == null ? 0 : provider.delete(uri, where, selectionArgs);
+    }
+
+    public final int update(Uri uri, ContentValues values, String where,
+            String[] selectionArgs) {
+        ContentProvider provider = find(uri);
+        return provider == null ? 0 : provider.update(uri, values, where, selectionArgs);
+    }
+
+    public final android.os.Bundle call(Uri uri, String method, String arg,
+            android.os.Bundle extras) {
+        ContentProvider provider = find(uri);
+        return provider == null ? null : provider.call(method, arg, extras);
+    }
+
+    public String getType(Uri uri) {
+        ContentProvider provider = find(uri);
+        return provider == null ? null : provider.getType(uri);
+    }
+
     public InputStream openInputStream(Uri uri) throws FileNotFoundException {
+        if (uri != null && SCHEME_FILE.equals(uri.getScheme())) {
+            return new java.io.FileInputStream(uri.getPath());
+        }
         Host.notice("ContentResolver.openInputStream (다른 앱의 자료는 없음)");
         throw new FileNotFoundException("No content provider: " + uri);
     }
 
     public OutputStream openOutputStream(Uri uri) throws FileNotFoundException {
+        if (uri != null && SCHEME_FILE.equals(uri.getScheme())) {
+            return new java.io.FileOutputStream(uri.getPath());
+        }
         Host.notice("ContentResolver.openOutputStream (다른 앱의 자료는 없음)");
         throw new FileNotFoundException("No content provider: " + uri);
     }
@@ -29,22 +134,58 @@ public class ContentResolver {
         return openOutputStream(uri);
     }
 
-    public String getType(Uri uri) {
-        return null;
-    }
-
     public void takePersistableUriPermission(Uri uri, int modeFlags) {
     }
 
-    /** 자료가 바뀐 것을 알려 달라는 말: 알려 줄 쪽이 없어서 받기만 한다. */
+    public void releasePersistableUriPermission(Uri uri, int modeFlags) {
+    }
+
+    /** 자료가 바뀌면 알려 달라는 말. 앱이 notifyChange를 부를 때 알린다. */
     public final void registerContentObserver(Uri uri, boolean notifyForDescendants,
-            android.database.ContentObserver observer) {
-        Host.notice("ContentResolver.registerContentObserver (알려 줄 쪽이 없다)");
+            ContentObserver observer) {
+        synchronized (observers) {
+            observers.add(new Object[] {uri, Boolean.valueOf(notifyForDescendants), observer});
+        }
     }
 
-    public final void unregisterContentObserver(android.database.ContentObserver observer) {
+    public final void unregisterContentObserver(ContentObserver observer) {
+        synchronized (observers) {
+            for (int i = observers.size() - 1; i >= 0; i--) {
+                if (observers.get(i)[2] == observer) {
+                    observers.remove(i);
+                }
+            }
+        }
     }
 
-    public void notifyChange(Uri uri, android.database.ContentObserver observer) {
+    public void notifyChange(Uri uri, ContentObserver observer) {
+        if (uri == null) {
+            return;
+        }
+        Object[][] copy;
+        synchronized (observers) {
+            copy = observers.toArray(new Object[observers.size()][]);
+        }
+        String changed = uri.toString();
+        for (int i = 0; i < copy.length; i++) {
+            String watched = String.valueOf(copy[i][0]);
+            boolean below = ((Boolean) copy[i][1]).booleanValue();
+            // 지켜보는 주소 자신이거나, 그 아래이거나(아래도 보겠다고 했을 때), 그 위가 바뀌었을 때.
+            if (changed.equals(watched) || (below && changed.startsWith(watched))
+                    || watched.startsWith(changed)) {
+                ContentObserver target = (ContentObserver) copy[i][2];
+                if (target != observer || target.deliverSelfNotifications()) {
+                    target.dispatchChange(target == observer, uri);
+                }
+            }
+        }
+    }
+
+    public void notifyChange(Uri uri, ContentObserver observer, boolean syncToNetwork) {
+        notifyChange(uri, observer);
+    }
+
+    public void notifyChange(Uri uri, ContentObserver observer, int flags) {
+        notifyChange(uri, observer);
     }
 }

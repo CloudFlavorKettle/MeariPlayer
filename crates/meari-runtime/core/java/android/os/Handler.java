@@ -88,6 +88,10 @@ public class Handler {
         return sendMessageDelayed(Message.obtain(this, r), delayMillis);
     }
 
+    public final boolean postDelayed(Runnable r, Object token, long delayMillis) {
+        return postAtTime(r, token, android.os.SystemClock.uptimeMillis() + delayMillis);
+    }
+
     public final boolean postAtTime(Runnable r, long uptimeMillis) {
         return sendMessageAtTime(Message.obtain(this, r), uptimeMillis);
     }

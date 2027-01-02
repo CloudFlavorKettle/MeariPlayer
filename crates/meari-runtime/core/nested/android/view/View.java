@@ -8,6 +8,15 @@
 package android.view;
 
 public class View {
+    public interface OnDragListener {
+        boolean onDrag(android.view.View v, android.view.DragEvent event);
+    }
+
+    public interface OnScrollChangeListener {
+        void onScrollChange(android.view.View v, int scrollX, int scrollY, int oldScrollX,
+                int oldScrollY);
+    }
+
     public interface OnLongClickListener {
         boolean onLongClick(View v);
     }

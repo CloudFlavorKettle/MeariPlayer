@@ -60,6 +60,15 @@ public final class Host {
     /** 받아 주기만 하고 하는 일이 없는 기능의 이름을 적어 둔다. */
     public static native void notice(String what);
 
+    /**
+     * 화면(Activity)을 다른 화면 안에 품는다 (탭): 그 화면을 만들어 onCreate~onResume을 부르고
+     * 그 내용 뷰를 돌려준다. 화면 더미에는 쌓지 않는다. 열 수 없으면 null.
+     */
+    public static native android.view.View embed(android.content.Intent intent);
+
+    /** 매니페스트의 자료 창구들: [클래스 이름, 맡은 이름들(;로 나뉨), 클래스 이름, …]. */
+    public static native String[] providers();
+
     /** 뷰에 옛 방식 움직임의 지금 모양을 건다: shape[0]은 비침, [1..7]은 변환. */
     public static native void setMotion(android.view.View view, float[] shape);
 
@@ -86,7 +95,8 @@ public final class Host {
 
     private static android.os.Handler main;
 
-    private static android.os.Handler mainHandler() {
+    /** 메인 스레드에 일을 맡기는 것 (View.getHandler도 이것을 준다). */
+    public static android.os.Handler mainHandler() {
         if (main == null) {
             main = new android.os.Handler(android.os.Looper.getMainLooper());
         }
@@ -275,6 +285,15 @@ public final class Host {
     public static Object service(android.content.Context context, String name) {
         if ("layout_inflater".equals(name)) {
             return android.view.LayoutInflater.from(context);
+        }
+        if ("phone".equals(name)) {
+            return new android.telephony.TelephonyManager();
+        }
+        if ("search".equals(name)) {
+            return new android.app.SearchManager();
+        }
+        if ("accessibility".equals(name)) {
+            return new android.view.accessibility.AccessibilityManager();
         }
         if ("clipboard".equals(name)) {
             return new android.content.ClipboardManager();

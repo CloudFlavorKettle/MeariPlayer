@@ -98,6 +98,10 @@ pub struct ViewData {
     pub custom_draw: bool,
     /// 앱의 클래스가 `onSizeChanged`를 재정의했는가.
     pub size_hook: bool,
+    /// 앱의 클래스가 `computeScroll`을 재정의했는가 (그릴 때마다 부른다: 미는 움직임을 잇는다).
+    pub scroll_hook: bool,
+    /// 앱이 `scrollTo`로 내용을 민 만큼 (가로, 세로). 앱이 직접 놓는 자식들이 그만큼 옮겨진다.
+    pub pan: (i32, i32),
     /// 마지막으로 뷰에 알려 준 크기.
     pub known_size: (i32, i32),
     /// SurfaceView의 그릴 곳.
@@ -461,6 +465,8 @@ impl ViewData {
             layout: None,
             custom_draw: false,
             size_hook: false,
+            scroll_hook: false,
+            pan: (0, 0),
             known_size: (0, 0),
             surface: None,
             picture: None,
@@ -974,6 +980,13 @@ pub fn register(runtime: &mut Runtime) -> Result<()> {
     runtime.define_class(
         NativeClass::new(RESOURCES, Some(OBJECT))
             .with(parts::resources_methods)
+            // 앱이 Resources를 물려받아 감싸는 경우 (AppCompat 등): 메아리의 리소스는 앱에
+            // 하나뿐이라, 어떻게 만들든 같은 것을 본다.
+            .method(
+                "<init>",
+                "(Landroid/content/res/AssetManager;Landroid/util/DisplayMetrics;Landroid/content/res/Configuration;)V",
+                |_, _| Ok(None),
+            )
             // 앱 안의 XML을 앱이 직접 읽어 간다 (화면·움직임 XML도 같은 길이다).
             .method(
                 "getXml",
@@ -1117,6 +1130,23 @@ pub fn register(runtime: &mut Runtime) -> Result<()> {
                 app_dir(runtime, "cache")
             })
             .method(
+                "getClassLoader",
+                "()Ljava/lang/ClassLoader;",
+                |runtime, _| {
+                    runtime.call(
+                        "Ljava/lang/ClassLoader;",
+                        "getSystemClassLoader()Ljava/lang/ClassLoader;",
+                        &[],
+                    )
+                },
+            )
+            .method("getNoBackupFilesDir", "()Ljava/io/File;", |runtime, _| {
+                app_dir(runtime, "no_backup")
+            })
+            .method("getCodeCacheDir", "()Ljava/io/File;", |runtime, _| {
+                app_dir(runtime, "code_cache")
+            })
+            .method(
                 "getDir",
                 "(Ljava/lang/String;I)Ljava/io/File;",
                 |runtime, args| {
@@ -1196,6 +1226,9 @@ pub fn register(runtime: &mut Runtime) -> Result<()> {
                         "Landroid/os/PowerManager;" => "power",
                         "Landroid/app/ActivityManager;" => "activity",
                         "Landroid/app/KeyguardManager;" => "keyguard",
+                        "Landroid/app/SearchManager;" => "search",
+                        "Landroid/telephony/TelephonyManager;" => "phone",
+                        "Landroid/view/accessibility/AccessibilityManager;" => "accessibility",
                         "Landroid/hardware/SensorManager;" => "sensor",
                         "Landroid/view/inputmethod/InputMethodManager;" => "input_method",
                         _ => {
@@ -1325,8 +1358,34 @@ pub fn register(runtime: &mut Runtime) -> Result<()> {
             ),
     )?;
     runtime.define_class(
-        NativeClass::new(ACTIVITY, Some(CONTEXT))
+        // 폰에서처럼 화면은 "다른 Context를 감싼 Context"다: 앱의 부품이 감싼 것을 벗겨 가며
+        // 화면을 찾는다 (벗기면 앱 전체의 Context가 나온다).
+        NativeClass::new(ACTIVITY, Some("Landroid/content/ContextWrapper;"))
             .implements("Landroid/view/Window$Callback;")
+            .implements("Landroid/view/LayoutInflater$Factory2;")
+            // 화면 XML의 요소를 화면이 직접 만들 기회 (조각 부품이 재정의한다).
+            .method(
+                "onCreateView",
+                concat!(
+                    "(Landroid/view/View;Ljava/lang/String;Landroid/content/Context;",
+                    "Landroid/util/AttributeSet;)Landroid/view/View;"
+                ),
+                |runtime, args| {
+                    let key = concat!(
+                        "onCreateView(Ljava/lang/String;Landroid/content/Context;",
+                        "Landroid/util/AttributeSet;)Landroid/view/View;"
+                    );
+                    runtime.call_virtual(this(args), key, &[args[2], args[3], args[4]])
+                },
+            )
+            .method(
+                "onCreateView",
+                concat!(
+                    "(Ljava/lang/String;Landroid/content/Context;",
+                    "Landroid/util/AttributeSet;)Landroid/view/View;"
+                ),
+                |_, _| Ok(Some(Value::NULL)),
+            )
             .with(screens::activity_methods)
             .with(parts::activity_methods)
             .method("<init>", "()V", |runtime, args| {
@@ -1453,6 +1512,10 @@ pub fn register(runtime: &mut Runtime) -> Result<()> {
                 if found.is_none() && int(args, 1) == CONTENT_FRAME_ID {
                     return Ok(Some(Value::Ref(content_frame(runtime, this(args))?)));
                 }
+                // 화면 위쪽의 띠도 앱이 찾을 때 만든다.
+                if found.is_none() && int(args, 1) == ACTION_BAR_ID {
+                    return Ok(Some(Value::Ref(Some(action_bar(runtime, this(args))?))));
+                }
                 Ok(Some(Value::Ref(found)))
             }),
     )?;
@@ -1496,6 +1559,81 @@ fn window_owner(runtime: &Runtime, window: Option<ObjRef>) -> Option<ObjRef> {
 
 /// 화면을 담는 틀의 번호 (`android.R.id.content`).
 const CONTENT_FRAME_ID: i32 = 0x0102_0002;
+/// 화면 위쪽의 띠의 번호. 폰에서는 숨겨진 번호라 앱이 이름("android:id/action_bar")으로
+/// 찾는다. 이 수는 메아리만의 것이다.
+pub(crate) const ACTION_BAR_ID: i32 = 0x0102_0fe0;
+/// 띠와 화면을 담는 틀을 함께 담는 뷰의 번호 (메아리만의 것).
+const DECOR_ID: i32 = 0x0102_0fe1;
+
+/// 화면에 이미 있는, 화면을 담는 틀.
+fn frame_in(runtime: &Runtime, content: ObjRef) -> Result<Option<ObjRef>> {
+    Ok(match view(runtime, content)?.id {
+        CONTENT_FRAME_ID => Some(content),
+        DECOR_ID => ui::find_by_id(runtime, content, CONTENT_FRAME_ID)?,
+        _ => None,
+    })
+}
+
+/// 화면 위쪽의 띠 (`android.widget.Toolbar`). 메아리의 화면에는 평소에 띠가 없고, 앱이 띠를
+/// 뷰로 찾을 때 처음 만든다: 띠와 화면을 담는 틀을 위아래로 담는 뷰가 화면의 뿌리가 된다.
+fn action_bar(runtime: &mut Runtime, activity_object: ObjRef) -> Result<ObjRef> {
+    if let Some(content) = activity(runtime, activity_object)?.content {
+        if view(runtime, content)?.id == DECOR_ID {
+            if let Some(bar) = ui::find_by_id(runtime, content, ACTION_BAR_ID)? {
+                return Ok(bar);
+            }
+        }
+    }
+    let Some(frame) = content_frame(runtime, activity_object)? else {
+        return Err(ErrorKind::Unsupported("화면을 담는 틀".into()).into());
+    };
+    const DECOR: &str = "Landroid/widget/LinearLayout;";
+    const BAR: &str = "Landroid/widget/Toolbar;";
+    const PARAMS: &str = "Landroid/widget/LinearLayout$LayoutParams;";
+    const ADD: &str = "addView(Landroid/view/View;Landroid/view/ViewGroup$LayoutParams;)V";
+    let context = Value::from(activity_object);
+    let class = runtime.find_class(DECOR)?;
+    let decor = runtime.new_object(class)?;
+    // 만든 것은 곧바로 화면에 걸린다: 그 사이에 쓰레기 수집이 돌 틈은 없다.
+    runtime.call(
+        DECOR,
+        "<init>(Landroid/content/Context;)V",
+        &[decor.into(), context],
+    )?;
+    runtime.call_virtual(decor, "setOrientation(I)V", &[Value::Int(1)])?;
+    view_mut(runtime, decor)?.id = DECOR_ID;
+    let class = runtime.find_class(BAR)?;
+    let bar = runtime.new_object(class)?;
+    runtime.call(
+        BAR,
+        "<init>(Landroid/content/Context;)V",
+        &[bar.into(), context],
+    )?;
+    view_mut(runtime, bar)?.id = ACTION_BAR_ID;
+    runtime.call_virtual(bar, "asActionBar(Landroid/app/Activity;)V", &[context])?;
+    let class = runtime.find_class(PARAMS)?;
+    for (child, height, weight) in [(bar, -2, 0.0), (frame, 0, 1.0)] {
+        let params = runtime.new_object(class)?;
+        runtime.call(
+            PARAMS,
+            "<init>(IIF)V",
+            &[
+                params.into(),
+                Value::Int(-1),
+                Value::Int(height),
+                Value::Float(weight),
+            ],
+        )?;
+        view_mut(runtime, child)?.parent = Parent::None;
+        runtime.call_virtual(decor, ADD, &[child.into(), params.into()])?;
+    }
+    attach(runtime, decor, Parent::Window)?;
+    if let Native::Activity(data) = &mut runtime.object_mut(activity_object).native {
+        data.content = Some(decor);
+    }
+    runtime.request_redraw();
+    Ok(bar)
+}
 
 /// 뷰를 화면을 담는 틀에 꽉 차게 넣는다.
 fn put_in_frame(runtime: &mut Runtime, frame: ObjRef, content: ObjRef) -> Result<Option<Value>> {
@@ -1522,8 +1660,8 @@ fn put_in_frame(runtime: &mut Runtime, frame: ObjRef, content: ObjRef) -> Result
 fn content_frame(runtime: &mut Runtime, activity_object: ObjRef) -> Result<Option<ObjRef>> {
     let content = activity(runtime, activity_object)?.content;
     if let Some(content) = content {
-        if view(runtime, content)?.id == CONTENT_FRAME_ID {
-            return Ok(Some(content));
+        if let Some(frame) = frame_in(runtime, content)? {
+            return Ok(Some(frame));
         }
     }
     const FRAME: &str = "Landroid/widget/FrameLayout;";
@@ -1557,8 +1695,8 @@ fn set_content(
     content: ObjRef,
 ) -> Result<Option<Value>> {
     // 화면을 담는 틀이 있으면 그 안의 것만 바꾼다.
-    if let Some(frame) = activity(runtime, activity_object)?.content {
-        if frame != content && view(runtime, frame)?.id == CONTENT_FRAME_ID {
+    if let Some(root) = activity(runtime, activity_object)?.content {
+        if let Some(frame) = frame_in(runtime, root)?.filter(|&frame| frame != content) {
             runtime.call_virtual(frame, "removeAllViews()V", &[])?;
             return put_in_frame(runtime, frame, content);
         }

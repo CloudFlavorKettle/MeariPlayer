@@ -150,6 +150,17 @@ public class Intent implements Parcelable {
         return extras;
     }
 
+    public void removeExtra(String name) {
+        if (extras != null) {
+            extras.remove(name);
+        }
+    }
+
+    /** 이 부탁을 들어줄 화면. 같은 앱의 클래스를 가리킨 것만 찾는다 (다른 앱은 없다). */
+    public android.content.ComponentName resolveActivity(android.content.pm.PackageManager pm) {
+        return targetClass() == null ? null : getComponent();
+    }
+
     public boolean hasExtra(String name) {
         return extras != null && extras.containsKey(name);
     }
