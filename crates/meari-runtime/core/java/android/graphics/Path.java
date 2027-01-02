@@ -81,6 +81,47 @@ public class Path {
     /** 점들을 에워싸는 네모(왼쪽, 위, 오른쪽, 아래)를 `out`에 적는다. */
     private native void nBounds(float[] out);
 
+    /** 곧은 선들로 편 것: 선마다 [점의 수, 닫혔으면 1, x, y, …]. PathMeasure가 쓴다. */
+    native float[] nFlatten();
+
+    /** 두 경로를 셈하는 방식 (합치기, 겹친 곳만 등). */
+    public enum Op {
+        DIFFERENCE, INTERSECT, UNION, XOR, REVERSE_DIFFERENCE
+    }
+
+    /**
+     * 경로끼리의 셈. 메아리는 합치기(UNION)만 하고(두 경로를 함께 담는다), 나머지는 하지 않고
+     * 폰에서 셈에 실패했을 때처럼 false를 돌려준다.
+     */
+    public boolean op(Path path, Op op) {
+        if (op == Op.UNION) {
+            addPath(path);
+            return true;
+        }
+        dev.meari.android.Host.notice("Path.op(" + op + ") (경로끼리의 셈 없음)");
+        return false;
+    }
+
+    public boolean op(Path path1, Path path2, Op op) {
+        set(path1);
+        return op(path2, op);
+    }
+
+    public boolean isConvex() {
+        return false;
+    }
+
+    public boolean isRect(RectF rect) {
+        return false;
+    }
+
+    public void incReserve(int extraPtCount) {
+    }
+
+    public void setLastPoint(float dx, float dy) {
+        dev.meari.android.Host.notice("Path.setLastPoint");
+    }
+
     public void transform(Matrix matrix) {
         float[] v = new float[9];
         matrix.getValues(v);

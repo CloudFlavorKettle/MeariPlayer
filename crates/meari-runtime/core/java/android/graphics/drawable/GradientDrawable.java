@@ -97,6 +97,15 @@ public class GradientDrawable extends Drawable {
         invalidateSelf();
     }
 
+    public void setStroke(int width, android.content.res.ColorStateList colorStateList) {
+        setStroke(width, colorStateList == null ? 0 : colorStateList.getDefaultColor());
+    }
+
+    public void setStroke(int width, android.content.res.ColorStateList colorStateList,
+            float dashWidth, float dashGap) {
+        setStroke(width, colorStateList);
+    }
+
     public void setStroke(int width, int color, float dashWidth, float dashGap) {
         setStroke(width, color);
     }

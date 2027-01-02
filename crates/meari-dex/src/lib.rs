@@ -12,6 +12,7 @@
 //! 확인하므로, [`Dex`]가 만들어진 뒤에는 안에 든 번호를 믿고 쓸 수 있다.
 
 pub mod access;
+pub mod annotations;
 pub mod insn;
 mod mutf8;
 mod reader;
@@ -101,6 +102,8 @@ pub struct ClassDef {
     /// static 필드의 초기값. `static_fields`의 앞에서부터 차례로 대응하고,
     /// 여기에 없는 필드는 0/null로 시작한다.
     pub static_values: Vec<EncodedValue>,
+    /// 클래스와 그 필드·메서드에 붙은 주석. 읽지 못한 것은 없는 것으로 둔다.
+    pub annotations: annotations::ClassAnnotations,
     pub static_fields: Vec<EncodedField>,
     pub instance_fields: Vec<EncodedField>,
     /// static, private, 생성자.
@@ -350,7 +353,23 @@ impl Dex {
                         parse_static_values(data, offset as usize, strings.len(), types.len())?
                     }
                 };
+                // 주석은 실행에 꼭 필요하지 않다: 깨져 있으면 없는 것으로 둔다.
+                let annotations = match u32_at(b, 20)? {
+                    0 => annotations::ClassAnnotations::default(),
+                    offset => annotations::parse_directory(
+                        data,
+                        offset as usize,
+                        annotations::Limits {
+                            strings: strings.len(),
+                            types: types.len(),
+                            fields: fields.len(),
+                            methods: methods.len(),
+                        },
+                    )
+                    .unwrap_or_default(),
+                };
                 Ok(ClassDef {
+                    annotations,
                     class: check(u32_at(b, 0)?, types.len(), "타입")?,
                     access_flags: u32_at(b, 4)?,
                     superclass: optional(u32_at(b, 8)?, types.len(), "타입")?,

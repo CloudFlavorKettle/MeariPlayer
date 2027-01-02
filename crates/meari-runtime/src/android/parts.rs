@@ -1428,10 +1428,18 @@ pub(crate) fn resources_methods(class: NativeClass) -> NativeClass {
             "(ILandroid/util/TypedValue;Z)V",
             |runtime, args| {
                 let id = int(args, 1);
-                super::resource(runtime, id)?;
                 let Some(out) = reference(args, 2) else {
                     return Err(runtime.throw(NULL_POINTER_EXCEPTION, "outValue == null"));
                 };
+                // 안드로이드 자체의 그림은 메아리에 없다: 그림 파일을 가리키는 값인 것처럼 답하고
+                // (앱의 부품이 종류를 보려고 먼저 묻는다), 그림을 달라고 하면 null을 준다.
+                if (id as u32) >> 16 == 0x0108 && runtime.resources().resolve(id as u32).is_none() {
+                    let path =
+                        ResValue::String(format!("res/drawable/android_{:04x}.png", id & 0xffff));
+                    fill_typed_value(runtime, out, Some(&path), id as u32)?;
+                    return Ok(None);
+                }
+                super::resource(runtime, id)?;
                 let value = ResValue::Reference(id as u32);
                 let found = if int(args, 3) != 0 {
                     through_theme(runtime, &[], &value)
@@ -1568,6 +1576,33 @@ pub(crate) fn resources_methods(class: NativeClass) -> NativeClass {
             },
         )
         .method(
+            "getResourceTypeName",
+            "(I)Ljava/lang/String;",
+            |runtime, args| {
+                let id = int(args, 1);
+                match runtime
+                    .resources()
+                    .name(id as u32)
+                    .map(|(kind, _)| kind.to_string())
+                {
+                    Some(kind) => Ok(Some(runtime.new_string(&kind)?.into())),
+                    None => Err(not_found(runtime, id)),
+                }
+            },
+        )
+        .method(
+            "getResourcePackageName",
+            "(I)Ljava/lang/String;",
+            |runtime, args| {
+                let id = int(args, 1);
+                if runtime.resources().name(id as u32).is_none() {
+                    return Err(not_found(runtime, id));
+                }
+                let package = runtime.package().unwrap_or("app").to_string();
+                Ok(Some(runtime.new_string(&package)?.into()))
+            },
+        )
+        .method(
             "getResourceName",
             "(I)Ljava/lang/String;",
             |runtime, args| {
@@ -1646,6 +1681,15 @@ pub(crate) fn context_methods(class: NativeClass) -> NativeClass {
             "()Landroid/content/Context;",
             |runtime, _| Ok(Some(application(runtime)?.into())),
         )
+        // 폰을 풀기 전에도 쓸 수 있는 저장소를 보는 Context. 메아리에는 그런 구분이 없다.
+        .method(
+            "createDeviceProtectedStorageContext",
+            "()Landroid/content/Context;",
+            |_, args| Ok(Some(args[0])),
+        )
+        .method("isDeviceProtectedStorage", "()Z", |_, _| {
+            Ok(Some(Value::Int(0)))
+        })
         .method(
             "getAssets",
             "()Landroid/content/res/AssetManager;",

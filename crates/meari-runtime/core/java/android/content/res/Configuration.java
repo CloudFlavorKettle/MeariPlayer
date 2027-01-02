@@ -60,6 +60,20 @@ public final class Configuration {
         locale = other.locale;
     }
 
+    public boolean equals(Configuration that) {
+        return that != null && (that == this || diff(that) == 0);
+    }
+
+    @Override
+    public boolean equals(Object that) {
+        return that instanceof Configuration && equals((Configuration) that);
+    }
+
+    @Override
+    public int hashCode() {
+        return orientation * 31 + uiMode;
+    }
+
     /** 다른 것과 달라진 항목들 (ActivityInfo.CONFIG_*). 메아리가 아는 항목만 가린다. */
     public int diff(Configuration other) {
         int changed = 0;

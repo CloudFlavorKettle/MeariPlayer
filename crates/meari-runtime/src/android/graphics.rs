@@ -1463,6 +1463,25 @@ fn register_path(runtime: &mut Runtime) {
             path.transform(m);
         }),
     );
+    // 경로를 곧은 선들로 편 것 (PathMeasure의 밑): 선마다 [점의 수, 닫혔으면 1, x, y, x, y, …].
+    runtime.register_intrinsic(PATH, "nFlatten", "()[F", |runtime, args| {
+        let contours = with_path(runtime, this(args), |path| path.flatten(1.0))?;
+        let mut flat = Vec::new();
+        for contour in contours {
+            flat.push(contour.points.len() as f32);
+            flat.push(if contour.closed { 1.0 } else { 0.0 });
+            for (x, y) in contour.points {
+                flat.push(x);
+                flat.push(y);
+            }
+        }
+        let class = runtime.find_class("[F")?;
+        let array = runtime.new_array(class, flat.len() as i32)?;
+        if let Some(ArrayData::Float(slots)) = runtime.array_mut(array) {
+            slots.copy_from_slice(&flat);
+        }
+        Ok(Some(array.into()))
+    });
     runtime.register_intrinsic(PATH, "nBounds", "([F)V", |runtime, args| {
         let bounds = with_path(runtime, this(args), |path| path.bounds())?;
         if let Some(ArrayData::Float(out)) = reference(args, 1).and_then(|a| runtime.array_mut(a)) {

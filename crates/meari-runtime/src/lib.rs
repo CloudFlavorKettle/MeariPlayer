@@ -10,6 +10,7 @@
 //! - [`App`]: APK 하나를 열어 실행하는 가장 바깥의 창구.
 
 pub mod android;
+mod annot;
 mod app;
 pub mod audio;
 mod bigint;

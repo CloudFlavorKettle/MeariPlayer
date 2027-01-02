@@ -6,6 +6,33 @@ package android.view;
 
 /** 키 하나를 누르거나 뗀 것. */
 public class KeyEvent {
+    /** 키가 눌린 채인지 따라가는 것. 메아리는 따라가지 않는다: 기억하는 것이 없다고 답한다. */
+    public static class DispatcherState {
+        static final DispatcherState SHARED = new DispatcherState();
+
+        public DispatcherState() {
+        }
+
+        public void reset() {
+        }
+
+        public void reset(Object target) {
+        }
+
+        public void startTracking(KeyEvent event, Object target) {
+        }
+
+        public boolean isTracking(KeyEvent event) {
+            return false;
+        }
+
+        public void performedLongPress(KeyEvent event) {
+        }
+
+        public void handleUpEvent(KeyEvent event) {
+        }
+    }
+
     public static final int ACTION_DOWN = 0;
     public static final int ACTION_UP = 1;
 

@@ -111,6 +111,8 @@ pub struct Class {
     /// 정적 초기화 블록(`<clinit>`).
     pub(crate) clinit: Option<MethodId>,
     pub(crate) init: InitState,
+    /// 이 클래스가 온 DEX와 그 안의 번호 (주석을 읽을 때 쓴다). 런타임이 만든 클래스는 없다.
+    pub(crate) source: Option<(Rc<LoadedDex>, usize)>,
     /// 배열 클래스라면 원소의 타입.
     pub element: Option<Element>,
     /// 이 클래스를 나타내는 `java.lang.Class` 객체 (처음 쓰일 때 만든다).

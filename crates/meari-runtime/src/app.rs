@@ -220,7 +220,7 @@ impl App {
             return Err(ErrorKind::Apk("APK 안에 classes.dex가 없습니다".into()).into());
         }
         for name in dex_names {
-            runtime.load_dex(Dex::parse(&apk.read_file(&name)?)?)?;
+            runtime.load_app_dex(Dex::parse(&apk.read_file(&name)?)?)?;
         }
 
         // 테마가 어두운 바탕인지 본다. Activity에 따로 없으면 앱 전체의 테마.

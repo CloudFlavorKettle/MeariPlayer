@@ -313,11 +313,9 @@ fn text_and_colors_come_from_resources() {
     );
     let (x, y) = button_rect(&canvas).center();
     assert!(app.click(x, y).unwrap());
-    // 없는 번호와 종류가 다른 리소스는 앱이 잡을 수 있는 예외가 된다.
-    assert_eq!(
-        render(&mut app).texts()[2],
-        "ff1b2450 80ffd98a 없음 글자아님"
-    );
+    // 없는 번호는 앱이 잡을 수 있는 예외가 된다. 글자가 아닌 리소스(색)를 글자로 달라고 하면
+    // 폰에서처럼 글자로 바꿔 주고 예외는 나지 않는다.
+    assert_eq!(render(&mut app).texts()[2], "ff1b2450 80ffd98a 없음");
 }
 
 /// 다른 앱들을 조사하며 메운 작은 부품들: 색상·채도·밝기, 언어 이름, 글자 뷰의 링크 방식.

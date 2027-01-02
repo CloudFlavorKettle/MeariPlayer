@@ -191,6 +191,7 @@ pub fn render(
     let window = Rect::new(0, 0, width, height);
     adopt_measurer(runtime, canvas);
     canvas.fill_rect(window, palette(runtime).window);
+    super::announce_attached(runtime, root)?;
     layout(runtime, root, canvas, window)?;
     // 화면이 자리를 잡은 뒤에야 앱에 "창이 초점을 얻었다"고 알린다 (폰에서도 그렇다: 앱이
     // 이때 뷰의 크기를 읽는다). 앱이 그 알림에서 화면을 고쳤을 수 있으니 다시 배치한다.
@@ -250,6 +251,7 @@ fn print_tree(runtime: &Runtime, object: ObjRef, depth: usize) {
 fn notify_observers(runtime: &mut Runtime, root: ObjRef) -> Result<bool> {
     // 알림을 받은 앱이 뷰를 넣고 뺄 수 있으므로, 부를 것을 먼저 모두 모은다.
     let mut observers = Vec::new();
+    let mut watches = Vec::new();
     let mut pending = vec![(root, 0usize)];
     while let Some((object, depth)) = pending.pop() {
         if depth > MAX_DEPTH {
@@ -257,9 +259,15 @@ fn notify_observers(runtime: &mut Runtime, root: ObjRef) -> Result<bool> {
         }
         let data = view(runtime, object)?;
         observers.extend(data.observer);
+        // 자리가 바뀌면 알려 달라고 한 것 (`addOnLayoutChangeListener`): 바뀌었는지는 그쪽이 본다.
+        let watch = super::TAG_LAYOUT_WATCH;
+        watches.extend(data.keyed_tags.iter().filter(|(key, _)| *key == watch));
         if let Widget::Group { children, .. } = &data.widget {
             pending.extend(children.iter().map(|&child| (child, depth + 1)));
         }
+    }
+    for (_, watch) in watches {
+        runtime.call_virtual(watch, "check()V", &[])?;
     }
     let mut told = false;
     for observer in observers {
@@ -470,6 +478,7 @@ pub fn render_overlays(
     for root in super::screens::shown_dialogs(runtime) {
         canvas.blend_rect(window, Color::BLACK, 128);
         let dialog_width = (width - 2 * DIALOG_MARGIN).clamp(0, DIALOG_MAX_WIDTH);
+        super::announce_attached(runtime, root)?;
         let size = measure(
             runtime,
             canvas,

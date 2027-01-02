@@ -316,6 +316,12 @@ public final class Host {
         if ("activity".equals(name)) {
             return new android.app.ActivityManager(context);
         }
+        if ("connectivity".equals(name)) {
+            return new android.net.ConnectivityManager();
+        }
+        if ("location".equals(name)) {
+            return new android.location.LocationManager();
+        }
         if ("keyguard".equals(name)) {
             return new android.app.KeyguardManager();
         }

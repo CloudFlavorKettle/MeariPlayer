@@ -172,6 +172,14 @@ fn open(
     }
     runtime.activities.push(object);
     lifecycle(runtime, object, "onCreate(Landroid/os/Bundle;)V")?;
+    // `onCreate`에서 스스로 닫은 화면(다른 화면으로 넘기기만 하는 화면 등)은 폰에서처럼
+    // 시작되지 않고 바로 없어진다.
+    if activity(runtime, object)?.finishing {
+        if let Some(data) = activity_mut(runtime, object) {
+            data.unstarted = true;
+        }
+        return Ok(object);
+    }
     lifecycle(runtime, object, "onStart()V")?;
     lifecycle(runtime, object, "onResume()V")?;
     runtime.request_redraw();
@@ -294,7 +302,10 @@ fn close_buried(runtime: &mut Runtime) -> Result<()> {
 
 /// 맨 위 화면을 닫고 아래 화면을 다시 보인다.
 fn close_top(runtime: &mut Runtime, closing: ObjRef) -> Result<()> {
-    lifecycle(runtime, closing, "onPause()V")?;
+    let unstarted = activity(runtime, closing)?.unstarted;
+    if !unstarted {
+        lifecycle(runtime, closing, "onPause()V")?;
+    }
     runtime.activities.pop();
     // 닫히는 화면이 띄워 둔 대화 상자도 함께 사라진다.
     let (gone, kept): (Vec<_>, Vec<_>) = std::mem::take(&mut runtime.dialogs)
@@ -337,7 +348,9 @@ fn close_top(runtime: &mut Runtime, closing: ObjRef) -> Result<()> {
         let focus = activity(runtime, below)?.saved_focus;
         runtime.set_focused_view(focus);
     }
-    lifecycle(runtime, closing, "onStop()V")?;
+    if !unstarted {
+        lifecycle(runtime, closing, "onStop()V")?;
+    }
     lifecycle(runtime, closing, "onDestroy()V")?;
     runtime.request_redraw();
     Ok(())
@@ -378,9 +391,14 @@ fn start(runtime: &mut Runtime, current: ObjRef, intent: ObjRef, request: i32) -
         data.saved_focus = focus;
     }
     runtime.set_focused_view(None);
-    lifecycle(runtime, current, "onPause()V")?;
+    let unstarted = activity(runtime, current)?.unstarted;
+    if !unstarted {
+        lifecycle(runtime, current, "onPause()V")?;
+    }
     open(runtime, &descriptor, Some(intent), request)?;
-    lifecycle(runtime, current, "onStop()V")?;
+    if !unstarted {
+        lifecycle(runtime, current, "onStop()V")?;
+    }
     Ok(())
 }
 
@@ -389,7 +407,7 @@ pub(crate) fn shut_down(runtime: &mut Runtime) -> Result<()> {
     let mut first = true;
     while let Some(object) = runtime.activities.pop() {
         // 아래에 깔려 있던 화면은 이미 멈춘 상태다.
-        if std::mem::take(&mut first) {
+        if std::mem::take(&mut first) && !activity(runtime, object)?.unstarted {
             lifecycle(runtime, object, "onPause()V")?;
             lifecycle(runtime, object, "onStop()V")?;
         }

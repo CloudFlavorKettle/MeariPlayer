@@ -64,6 +64,77 @@ public class TextUtils {
     }
 
     /** 숫자로만 된 글인가. */
+    /** 글을 구분하는 글로 나눈다 (정규식이 아니다). 빈 글은 빈 배열. */
+    public static String[] split(String text, String expression) {
+        if (text.length() == 0) {
+            return new String[0];
+        }
+        java.util.ArrayList<String> parts = new java.util.ArrayList<String>();
+        int from = 0;
+        if (expression.length() == 0) {
+            return new String[] {text};
+        }
+        while (true) {
+            int at = text.indexOf(expression, from);
+            if (at < 0) {
+                break;
+            }
+            parts.add(text.substring(from, at));
+            from = at + expression.length();
+        }
+        parts.add(text.substring(from));
+        // 자바의 split처럼 끝의 빈 토막은 버린다.
+        while (!parts.isEmpty() && parts.get(parts.size() - 1).length() == 0) {
+            parts.remove(parts.size() - 1);
+        }
+        return parts.toArray(new String[parts.size()]);
+    }
+
+    public static String[] split(String text, java.util.regex.Pattern pattern) {
+        return text.length() == 0 ? new String[0] : pattern.split(text, -1);
+    }
+
+    public static CharSequence concat(CharSequence... text) {
+        StringBuilder out = new StringBuilder();
+        for (int i = 0; i < text.length; i++) {
+            out.append(text[i]);
+        }
+        return out.toString();
+    }
+
+    public static int indexOf(CharSequence s, char ch) {
+        return s.toString().indexOf(ch);
+    }
+
+    public static int indexOf(CharSequence s, char ch, int start) {
+        return s.toString().indexOf(ch, start);
+    }
+
+    public static int indexOf(CharSequence s, CharSequence needle) {
+        return s.toString().indexOf(needle.toString());
+    }
+
+    public static int lastIndexOf(CharSequence s, char ch) {
+        return s.toString().lastIndexOf(ch);
+    }
+
+    public static String substring(CharSequence source, int start, int end) {
+        return source.toString().substring(start, end);
+    }
+
+    public static boolean isGraphic(CharSequence str) {
+        for (int i = 0; i < str.length(); i++) {
+            if (!Character.isWhitespace(str.charAt(i)) && !Character.isISOControl(str.charAt(i))) {
+                return true;
+            }
+        }
+        return false;
+    }
+
+    public static CharSequence stringOrSpannedString(CharSequence source) {
+        return source;
+    }
+
     public static boolean isDigitsOnly(CharSequence text) {
         for (int i = 0; i < text.length(); i++) {
             if (!Character.isDigit(text.charAt(i))) {

@@ -21,6 +21,29 @@ public final class WindowInsets {
     }
 
     /** 가장자리를 차지하는 것들의 종류 (비트로 모은다). */
+    /** 가장자리 값을 만들어 내는 것. 메아리의 가장자리는 언제나 0이라 무엇을 넣어도 0이 나온다. */
+    public static final class Builder {
+        public Builder() {
+        }
+
+        public Builder(WindowInsets insets) {
+        }
+
+        public Builder setSystemWindowInsets(android.graphics.Insets insets) { return this; }
+        public Builder setSystemGestureInsets(android.graphics.Insets insets) { return this; }
+        public Builder setMandatorySystemGestureInsets(android.graphics.Insets insets) { return this; }
+        public Builder setTappableElementInsets(android.graphics.Insets insets) { return this; }
+        public Builder setStableInsets(android.graphics.Insets insets) { return this; }
+        public Builder setInsets(int typeMask, android.graphics.Insets insets) { return this; }
+        public Builder setInsetsIgnoringVisibility(int typeMask, android.graphics.Insets insets) { return this; }
+        public Builder setVisible(int typeMask, boolean visible) { return this; }
+        public Builder setDisplayCutout(android.view.DisplayCutout displayCutout) { return this; }
+
+        public WindowInsets build() {
+            return new WindowInsets();
+        }
+    }
+
     public static final class Type {
         private Type() {
         }

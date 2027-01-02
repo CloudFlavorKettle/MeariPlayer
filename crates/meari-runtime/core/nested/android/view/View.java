@@ -8,6 +8,58 @@
 package android.view;
 
 public class View {
+    /** 뷰의 자리가 바뀔 때 알려 달라고 맡기는 것. */
+    public interface OnLayoutChangeListener {
+        void onLayoutChange(View v, int left, int top, int right, int bottom, int oldLeft,
+                int oldTop, int oldRight, int oldBottom);
+    }
+
+    /** 끌어다 놓을 때 손가락을 따라다니는 그림. 메아리에는 끌어다 놓기가 없다. */
+    public static class DragShadowBuilder {
+        private final View view;
+
+        public DragShadowBuilder(View view) {
+            this.view = view;
+        }
+
+        public DragShadowBuilder() {
+            this.view = null;
+        }
+
+        public final View getView() {
+            return view;
+        }
+
+        public void onProvideShadowMetrics(android.graphics.Point outShadowSize,
+                android.graphics.Point outShadowTouchPoint) {
+        }
+
+        public void onDrawShadow(android.graphics.Canvas canvas) {
+        }
+    }
+
+    /** 뷰가 저장해 두는 상태의 바탕. 메아리는 화면의 상태를 저장하고 되살리지 않는다. */
+    public static class BaseSavedState extends AbsSavedState {
+        public static final android.os.Parcelable.Creator<BaseSavedState> CREATOR =
+                new android.os.Parcelable.Creator<BaseSavedState>() {
+                    public BaseSavedState createFromParcel(android.os.Parcel in) {
+                        return new BaseSavedState(in);
+                    }
+
+                    public BaseSavedState[] newArray(int size) {
+                        return new BaseSavedState[size];
+                    }
+                };
+
+        public BaseSavedState(android.os.Parcel source) {
+            super(source);
+        }
+
+        public BaseSavedState(android.os.Parcelable superState) {
+            super(superState);
+        }
+    }
+
     public interface OnDragListener {
         boolean onDrag(android.view.View v, android.view.DragEvent event);
     }

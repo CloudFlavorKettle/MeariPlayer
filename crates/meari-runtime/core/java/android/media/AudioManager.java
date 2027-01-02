@@ -11,6 +11,18 @@ import dev.meari.android.Host;
  * 전체가 커지고 작아진다 (윈도우의 소리 크기는 건드리지 않는다).
  */
 public class AudioManager {
+    public static final String PROPERTY_OUTPUT_SAMPLE_RATE = "android.media.property.OUTPUT_SAMPLE_RATE";
+    public static final String PROPERTY_OUTPUT_FRAMES_PER_BUFFER =
+            "android.media.property.OUTPUT_FRAMES_PER_BUFFER";
+
+    /** 소리 장치의 성질. 메아리의 믹서는 44100Hz이고, 나머지는 모른다(null). */
+    public String getProperty(String key) {
+        if (PROPERTY_OUTPUT_SAMPLE_RATE.equals(key)) {
+            return "44100";
+        }
+        return null;
+    }
+
     public static final int STREAM_VOICE_CALL = 0;
     public static final int STREAM_SYSTEM = 1;
     public static final int STREAM_RING = 2;

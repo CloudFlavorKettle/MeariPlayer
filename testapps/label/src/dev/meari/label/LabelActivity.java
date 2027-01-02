@@ -41,7 +41,8 @@ public class LabelActivity extends Activity {
                 String text = Integer.toHexString(res.getColor(R.color.sky))
                         + " " + Integer.toHexString(res.getColor(R.color.moon));
                 try {
-                    // 없는 번호와, 글자가 아닌 리소스는 예외가 되어야 한다.
+                    // 없는 번호는 예외가 되어야 한다. (글자가 아닌 리소스는 폰에서처럼 글자로
+                    // 바뀌어 나오므로 아래의 "글자아님"은 붙지 않는다.)
                     res.getString(0x7f990000);
                 } catch (Resources.NotFoundException e) {
                     text += " 없음";

@@ -18,7 +18,7 @@ import dev.meari.android.Host;
  * 화면 위에 뜨는 작은 창. 내용은 보통 뷰들로 만들고, 런타임이 화면 가운데에 올려
  * 그 아래를 어둡게 덮는다. 떠 있는 동안에는 대화 상자만 입력을 받는다.
  */
-public class Dialog implements DialogInterface {
+public class Dialog implements DialogInterface, android.view.Window.Callback {
     private final Context context;
     private CharSequence title;
     private View content;
@@ -66,6 +66,8 @@ public class Dialog implements DialogInterface {
     public Window getWindow() {
         if (window == null) {
             window = new Window();
+            // 폰에서처럼 대화 상자의 창은 대화 상자를 부른다 (앱의 부품이 감싸려고 꺼내 본다).
+            window.setCallback(this);
         }
         return window;
     }
@@ -239,5 +241,87 @@ public class Dialog implements DialogInterface {
         if (cancelable && cancelOutside) {
             cancel();
         }
+    }
+
+    // ---- 창에 일어난 일을 받는 것 (Window.Callback). 메아리는 대화 상자의 뷰에 바로 전하므로
+    // 이 메서드들은 앱의 부품이 부를 때만 돈다. ----
+
+    public boolean dispatchKeyEvent(android.view.KeyEvent event) {
+        return event.getAction() == android.view.KeyEvent.ACTION_DOWN
+                ? onKeyDown(event.getKeyCode(), event) : onKeyUp(event.getKeyCode(), event);
+    }
+
+    public boolean dispatchPopulateAccessibilityEvent(
+            android.view.accessibility.AccessibilityEvent event) {
+        return false;
+    }
+
+    public boolean dispatchKeyShortcutEvent(android.view.KeyEvent event) {
+        return false;
+    }
+
+    public boolean dispatchTouchEvent(android.view.MotionEvent event) {
+        return false;
+    }
+
+    public boolean dispatchTrackballEvent(android.view.MotionEvent event) {
+        return false;
+    }
+
+    public boolean dispatchGenericMotionEvent(android.view.MotionEvent event) {
+        return false;
+    }
+
+    public android.view.View onCreatePanelView(int featureId) {
+        return null;
+    }
+
+    public boolean onCreatePanelMenu(int featureId, android.view.Menu menu) {
+        return false;
+    }
+
+    public boolean onPreparePanel(int featureId, android.view.View view, android.view.Menu menu) {
+        return true;
+    }
+
+    public boolean onMenuOpened(int featureId, android.view.Menu menu) {
+        return true;
+    }
+
+    public boolean onMenuItemSelected(int featureId, android.view.MenuItem item) {
+        return false;
+    }
+
+    public void onWindowAttributesChanged(android.view.WindowManager.LayoutParams attrs) {
+    }
+
+    public void onContentChanged() {
+    }
+
+    public void onWindowFocusChanged(boolean hasFocus) {
+    }
+
+    public void onAttachedToWindow() {
+    }
+
+    public void onDetachedFromWindow() {
+    }
+
+    public void onPanelClosed(int featureId, android.view.Menu menu) {
+    }
+
+    public boolean onSearchRequested() {
+        return false;
+    }
+
+    public android.view.ActionMode onWindowStartingActionMode(
+            android.view.ActionMode.Callback callback) {
+        return null;
+    }
+
+    public void onActionModeStarted(android.view.ActionMode mode) {
+    }
+
+    public void onActionModeFinished(android.view.ActionMode mode) {
     }
 }

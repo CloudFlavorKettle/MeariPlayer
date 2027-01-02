@@ -165,6 +165,21 @@ public class Intent implements Parcelable {
         return extras != null && extras.containsKey(name);
     }
 
+    public Intent replaceExtras(Bundle more) {
+        Bundle old = getExtras();
+        if (old != null) {
+            Object[] keys = old.keySet().toArray();
+            for (int i = 0; i < keys.length; i++) {
+                removeExtra((String) keys[i]);
+            }
+        }
+        return more == null ? this : putExtras(more);
+    }
+
+    public Intent replaceExtras(Intent src) {
+        return replaceExtras(src == null ? null : src.getExtras());
+    }
+
     public Intent putExtras(Bundle more) {
         extras().putAll(more);
         return this;

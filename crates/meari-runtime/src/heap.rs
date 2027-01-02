@@ -223,6 +223,7 @@ impl Native {
                     observer,
                     table: _,
                     on_insets,
+                    attached: _,
                 } = &**view;
                 maybe(observer);
                 maybe(animator);
@@ -293,6 +294,7 @@ impl Native {
                     saved_focus,
                     back_pressed: _,
                     window_focus: _,
+                    unstarted: _,
                     menu,
                     dialogs,
                 } = activity;

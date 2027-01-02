@@ -5,10 +5,7 @@
 package android.content.pm;
 
 /** 다른 앱과 자료를 나누는 곳 하나에 대한 것. 메아리에는 그런 곳이 없어 만들어지지 않는다. */
-public final class ProviderInfo {
+public final class ProviderInfo extends ComponentInfo {
     public String authority;
-    public String name;
-    public String packageName;
-    public boolean exported;
     public boolean grantUriPermissions;
 }

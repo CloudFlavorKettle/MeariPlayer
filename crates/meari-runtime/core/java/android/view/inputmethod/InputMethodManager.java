@@ -24,6 +24,15 @@ public final class InputMethodManager {
     public InputMethodManager() {
     }
 
+    /** 켜져 있는 화면 키보드들. 메아리에는 없다. */
+    public java.util.List<Object> getEnabledInputMethodList() {
+        return new java.util.ArrayList<Object>();
+    }
+
+    public java.util.List<Object> getInputMethodList() {
+        return new java.util.ArrayList<Object>();
+    }
+
     public boolean showSoftInput(View view, int flags) {
         return false;
     }

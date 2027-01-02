@@ -71,6 +71,8 @@ pub struct ActivityData {
     pub menu: Option<ObjRef>,
     /// 이 화면이 입력을 받고 있다고 앱에 알려 두었다 (`onWindowFocusChanged(true)`).
     pub window_focus: bool,
+    /// `onCreate` 안에서 스스로 닫혔다: 폰에서처럼 시작·보임·가려짐·멈춤 없이 바로 없어진다.
+    pub unstarted: bool,
 }
 
 /// `android.view.View`의 상태.
@@ -167,6 +169,93 @@ pub struct ViewData {
     pub table: Option<Box<Table>>,
     /// 창 가장자리를 알려 달라고 맡긴 것 (`setOnApplyWindowInsetsListener`).
     pub on_insets: Option<ObjRef>,
+    /// 화면에 붙었다고 뷰에 알렸는가 (`onAttachedToWindow`). 떼어 낼 때 알리고 끈다.
+    pub attached: bool,
+}
+
+/// 런타임과 자바로 쓴 부품이 뷰에 달아 두는 것들의 번호. 번호 붙인 꼬리표(`setTag(int, Object)`)의
+/// 자리를 빌린다: 앱의 번호(`0x7f…`)나 안드로이드의 번호(`0x01…`)와 겹치지 않는다.
+pub(crate) const TAG_TRANSFORMATION: i32 = 0x00AE_0002;
+/// 자리가 바뀔 때 알릴 것들 (`addOnLayoutChangeListener`). 자바의 `ViewMore`가 만든다.
+pub(crate) const TAG_LAYOUT_WATCH: i32 = 0x00AE_0003;
+const VIEW_MORE: &str = "Landroid/view/ViewMore;";
+
+/// 이 뷰 아래에서 아직 "화면에 붙었다"는 알림을 받지 못한 뷰들에 알린다 (`onAttachedToWindow`와
+/// 맡겨 둔 `OnAttachStateChangeListener`). 화면을 재고 놓기 전에 부른다.
+pub(crate) fn announce_attached(runtime: &mut Runtime, root: ObjRef) -> Result<()> {
+    let mut fresh = Vec::new();
+    let mut pending = vec![root];
+    while let Some(object) = pending.pop() {
+        let data = view_mut(runtime, object)?;
+        if !data.attached {
+            data.attached = true;
+            fresh.push(object);
+        }
+        if let Widget::Group { children, .. } = &data.widget {
+            pending.extend(children.iter().copied());
+        }
+        if fresh.len() > 100_000 {
+            break;
+        }
+    }
+    for object in fresh {
+        runtime.call(
+            VIEW_MORE,
+            "attached(Landroid/view/View;)V",
+            &[object.into()],
+        )?;
+    }
+    Ok(())
+}
+
+/// 화면에서 떼어 낸 뷰와 그 아래의 뷰들에 알린다 (`onDetachedFromWindow`).
+pub(crate) fn announce_detached(runtime: &mut Runtime, root: ObjRef) -> Result<()> {
+    let mut gone = Vec::new();
+    let mut pending = vec![root];
+    while let Some(object) = pending.pop() {
+        let Ok(data) = view_mut(runtime, object) else {
+            continue;
+        };
+        if data.attached {
+            data.attached = false;
+            gone.push(object);
+        }
+        if let Widget::Group { children, .. } = &data.widget {
+            pending.extend(children.iter().copied());
+        }
+    }
+    for object in gone {
+        runtime.call(
+            VIEW_MORE,
+            "detached(Landroid/view/View;)V",
+            &[object.into()],
+        )?;
+    }
+    Ok(())
+}
+
+/// 뷰에 달아 둔 것을 번호로 찾는다.
+pub(crate) fn extra(runtime: &Runtime, object: ObjRef, key: i32) -> Result<Option<ObjRef>> {
+    Ok(view(runtime, object)?
+        .keyed_tags
+        .iter()
+        .find(|(other, _)| *other == key)
+        .map(|(_, value)| *value))
+}
+
+/// 뷰에 번호를 붙여 달아 둔다. `None`이면 뗀다.
+pub(crate) fn set_extra(
+    runtime: &mut Runtime,
+    object: ObjRef,
+    key: i32,
+    value: Option<ObjRef>,
+) -> Result<()> {
+    let tags = &mut view_mut(runtime, object)?.keyed_tags;
+    tags.retain(|(other, _)| *other != key);
+    if let Some(value) = value {
+        tags.push((key, value));
+    }
+    Ok(())
 }
 
 /// `View.VISIBLE`(0), `INVISIBLE`(4), `GONE`(8).
@@ -496,6 +585,7 @@ impl ViewData {
             on_key: None,
             layout_object: None,
             observer: None,
+            attached: false,
             table: None,
             on_insets: None,
         })
@@ -684,7 +774,78 @@ fn log_class() -> NativeClass {
         "(Ljava/lang/String;I)Z",
         |_, _| Ok(Some(Value::Int(0))),
     );
-    for (name, letter) in [("v", 'V'), ("d", 'D'), ("i", 'I'), ("w", 'W'), ("e", 'E')] {
+    class = class
+        .static_method(
+            "println",
+            "(ILjava/lang/String;Ljava/lang/String;)I",
+            |runtime: &mut Runtime, args: &[Value]| -> Result<Option<Value>> {
+                let text = |runtime: &Runtime, index: usize| {
+                    reference(args, index)
+                        .and_then(|text| runtime.string_value(text))
+                        .unwrap_or_else(|| "null".to_string())
+                };
+                let letter = match int(args, 0) {
+                    2 => 'V',
+                    3 => 'D',
+                    4 => 'I',
+                    5 => 'W',
+                    6 => 'E',
+                    _ => 'A',
+                };
+                let line = format!("{letter}/{}: {}\n", text(runtime, 1), text(runtime, 2));
+                runtime.write_console(true, line.as_bytes());
+                Ok(Some(Value::Int(line.len() as i32)))
+            },
+        )
+        .static_method(
+            "getStackTraceString",
+            "(Ljava/lang/Throwable;)Ljava/lang/String;",
+            |runtime: &mut Runtime, args: &[Value]| -> Result<Option<Value>> {
+                let mut shown = String::new();
+                if let Some(error) = reference(args, 0) {
+                    let key = "toString()Ljava/lang/String;";
+                    if let Some(Value::Ref(Some(text))) = runtime.call_virtual(error, key, &[])? {
+                        shown = runtime.string_value(text).unwrap_or_default();
+                    }
+                    for place in runtime.caught_trace(error) {
+                        shown.push_str("\n\tat ");
+                        shown.push_str(&place);
+                    }
+                }
+                Ok(Some(runtime.new_string(&shown)?.into()))
+            },
+        );
+    // 글 없이 예외만 넘기는 꼴.
+    for (name, letter) in [("w", 'W'), ("wtf", 'E')] {
+        class = class.static_method(
+            name,
+            "(Ljava/lang/String;Ljava/lang/Throwable;)I",
+            move |runtime: &mut Runtime, args: &[Value]| -> Result<Option<Value>> {
+                let tag = reference(args, 0)
+                    .and_then(|text| runtime.string_value(text))
+                    .unwrap_or_else(|| "null".to_string());
+                let mut shown = "null".to_string();
+                if let Some(error) = reference(args, 1) {
+                    let key = "toString()Ljava/lang/String;";
+                    if let Some(Value::Ref(Some(text))) = runtime.call_virtual(error, key, &[])? {
+                        shown = runtime.string_value(text).unwrap_or_default();
+                    }
+                }
+                let line = format!("{letter}/{tag}: {shown}\n");
+                runtime.write_console(true, line.as_bytes());
+                Ok(Some(Value::Int(line.len() as i32)))
+            },
+        );
+    }
+    let levels = [
+        ("v", 'V'),
+        ("d", 'D'),
+        ("i", 'I'),
+        ("w", 'W'),
+        ("e", 'E'),
+        ("wtf", 'E'),
+    ];
+    for (name, letter) in levels {
         let write = move |runtime: &mut Runtime, args: &[Value]| -> Result<Option<Value>> {
             let text = |runtime: &Runtime, index: usize| {
                 reference(args, index)
@@ -721,6 +882,15 @@ fn log_class() -> NativeClass {
             );
     }
     class
+}
+
+const APP_HOOKS: &str = "Ldev/meari/android/AppHooks;";
+
+/// 화면의 기본 생명주기 메서드: 앱 전체에 걸어 둔 지켜보는 것들에 알린다.
+fn lifecycle_hook(runtime: &mut Runtime, args: &[Value], what: i32) -> Result<Option<Value>> {
+    let key = "dispatch(Landroid/app/Activity;I)V";
+    runtime.call(APP_HOOKS, key, &[args[0], Value::Int(what)])?;
+    Ok(None)
 }
 
 /// 자바로 쓴 안드로이드 부품이 런타임에 묻는 것들 (`dev.meari.android.Host`).
@@ -1003,8 +1173,31 @@ fn resource_string(runtime: &mut Runtime, args: &[Value]) -> Result<Option<Value
     let id = int(args, 1);
     match resource(runtime, id)? {
         meari_apk::ResValue::String(text) => Ok(Some(runtime.new_string(&text)?.into())),
-        _ => Err(wrong_resource(runtime, id, "글자")),
+        // 글자가 아닌 값(숫자, 참·거짓, 색)도 폰에서처럼 글자로 바꿔 준다.
+        other => match coerce_to_string(&other) {
+            Some(text) => Ok(Some(runtime.new_string(&text)?.into())),
+            None => Err(wrong_resource(runtime, id, "글자")),
+        },
     }
+}
+
+/// 글자가 아닌 리소스 값을 폰이 하는 것처럼 글자로 적는다.
+pub(crate) fn coerce_to_string(value: &meari_apk::ResValue) -> Option<String> {
+    use meari_apk::ResValue;
+    Some(match value {
+        ResValue::String(text) => text.clone(),
+        ResValue::Int(number) => number.to_string(),
+        ResValue::Bool(flag) => flag.to_string(),
+        ResValue::Float(number) => {
+            if number.fract() == 0.0 && number.abs() < 1e15 {
+                format!("{number:.1}")
+            } else {
+                number.to_string()
+            }
+        }
+        ResValue::Color(color) => format!("#{color:08x}"),
+        _ => return None,
+    })
 }
 
 /// 안드로이드 클래스들을 런타임에 등록한다.
@@ -1268,6 +1461,8 @@ pub fn register(runtime: &mut Runtime) -> Result<()> {
                         "Landroid/os/PowerManager;" => "power",
                         "Landroid/app/ActivityManager;" => "activity",
                         "Landroid/app/KeyguardManager;" => "keyguard",
+                        "Landroid/net/ConnectivityManager;" => "connectivity",
+                        "Landroid/location/LocationManager;" => "location",
                         "Landroid/app/SearchManager;" => "search",
                         "Landroid/telephony/TelephonyManager;" => "phone",
                         "Landroid/view/accessibility/AccessibilityManager;" => "accessibility",
@@ -1397,6 +1592,23 @@ pub fn register(runtime: &mut Runtime) -> Result<()> {
                 "onConfigurationChanged",
                 "(Landroid/content/res/Configuration;)V",
                 |_, _| Ok(None),
+            )
+            // 화면들의 생명주기를 지켜보는 것. 화면의 기본 생명주기 메서드가 알린다.
+            .method(
+                "registerActivityLifecycleCallbacks",
+                "(Landroid/app/Application$ActivityLifecycleCallbacks;)V",
+                |runtime, args| {
+                    runtime.call(APP_HOOKS, "add(Ljava/lang/Object;)V", &[args[1]])?;
+                    Ok(None)
+                },
+            )
+            .method(
+                "unregisterActivityLifecycleCallbacks",
+                "(Landroid/app/Application$ActivityLifecycleCallbacks;)V",
+                |runtime, args| {
+                    runtime.call(APP_HOOKS, "remove(Ljava/lang/Object;)V", &[args[1]])?;
+                    Ok(None)
+                },
             ),
     )?;
     runtime.define_class(
@@ -1437,17 +1649,31 @@ pub fn register(runtime: &mut Runtime) -> Result<()> {
                 });
                 Ok(None)
             })
-            .method("onCreate", "(Landroid/os/Bundle;)V", |_, _| Ok(None))
             // 생명주기: 켜질 때 onCreate → onStart → onResume, 닫힐 때 onPause → onStop →
-            // onDestroy 순서로 불린다. 앱이 재정의한다.
-            .method("onStart", "()V", |_, _| Ok(None))
+            // onDestroy 순서로 불린다. 앱이 재정의한다. 기본 구현은 폰에서처럼 앱 전체에 걸어 둔
+            // 지켜보는 것(`ActivityLifecycleCallbacks`)에 알린다.
+            .method("onCreate", "(Landroid/os/Bundle;)V", |runtime, args| {
+                lifecycle_hook(runtime, args, 0)
+            })
+            .method("onStart", "()V", |runtime, args| {
+                lifecycle_hook(runtime, args, 1)
+            })
             .method("onRestart", "()V", |_, _| Ok(None))
-            .method("onResume", "()V", |_, _| Ok(None))
+            .method("onResume", "()V", |runtime, args| {
+                lifecycle_hook(runtime, args, 2)
+            })
             .method("onPostCreate", "(Landroid/os/Bundle;)V", |_, _| Ok(None))
             .method("onPostResume", "()V", |_, _| Ok(None))
-            .method("onPause", "()V", |_, _| Ok(None))
-            .method("onStop", "()V", |_, _| Ok(None))
-            .method("onDestroy", "()V", |_, _| Ok(None))
+            .method("onPause", "()V", |runtime, args| {
+                lifecycle_hook(runtime, args, 3)
+            })
+            .method("onStop", "()V", |runtime, args| {
+                lifecycle_hook(runtime, args, 4)
+            })
+            .method("onDestroy", "()V", |runtime, args| {
+                lifecycle_hook(runtime, args, 5)
+            })
+            .method("isChild", "()Z", |_, _| Ok(Some(Value::Int(0))))
             .method("onSaveInstanceState", "(Landroid/os/Bundle;)V", |_, _| {
                 Ok(None)
             })
@@ -1561,7 +1787,22 @@ pub fn register(runtime: &mut Runtime) -> Result<()> {
                 Ok(Some(Value::Ref(found)))
             }),
     )?;
-    views::register(runtime)
+    views::register(runtime)?;
+    // 자바로 쓴 곁 클래스의 메서드들을 Rust로 구현한 클래스에 덧붙인다 (`Runtime::graft`).
+    for (target, helper) in [
+        ("Landroid/view/View;", "Landroid/view/ViewMore;"),
+        ("Landroid/view/ViewGroup;", "Landroid/view/ViewGroupMore;"),
+        ("Landroid/widget/TextView;", "Landroid/widget/TextViewMore;"),
+        ("Landroid/app/Activity;", "Landroid/app/ActivityMore;"),
+        ("Landroid/content/Context;", "Landroid/content/ContextMore;"),
+        (
+            "Landroid/content/res/Resources;",
+            "Landroid/content/res/ResourcesMore;",
+        ),
+    ] {
+        runtime.graft(target, helper)?;
+    }
+    Ok(())
 }
 
 /// 글자들로 `String[]`을 만든다.

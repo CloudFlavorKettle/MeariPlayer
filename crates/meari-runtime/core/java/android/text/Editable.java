@@ -33,4 +33,17 @@ public interface Editable extends CharSequence, Spannable {
     void setFilters(InputFilter[] filters);
 
     InputFilter[] getFilters();
+
+    /** 글에서 고칠 수 있는 글을 만들어 주는 것. */
+    public static class Factory {
+        private static final Factory instance = new Factory();
+
+        public static Factory getInstance() {
+            return instance;
+        }
+
+        public Editable newEditable(CharSequence source) {
+            return new SpannableStringBuilder(source);
+        }
+    }
 }

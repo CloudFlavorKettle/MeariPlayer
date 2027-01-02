@@ -22,6 +22,207 @@ public class PackageManager {
         }
     }
 
+    public static final int GET_SERVICES = 4;
+    public static final int GET_RECEIVERS = 2;
+    public static final int GET_PROVIDERS = 8;
+    public static final int GET_SIGNATURES = 64;
+    public static final int GET_PERMISSIONS = 4096;
+    public static final int GET_CONFIGURATIONS = 16384;
+    public static final int GET_SHARED_LIBRARY_FILES = 1024;
+    public static final int GET_INTENT_FILTERS = 32;
+    public static final int GET_RESOLVED_FILTER = 64;
+    public static final int MATCH_DEFAULT_ONLY = 65536;
+    public static final int MATCH_ALL = 131072;
+    public static final int DONT_KILL_APP = 1;
+    public static final int SIGNATURE_MATCH = 0;
+    public static final int SIGNATURE_NO_MATCH = -3;
+    public static final int SIGNATURE_UNKNOWN_PACKAGE = -4;
+    public static final String FEATURE_TOUCHSCREEN = "android.hardware.touchscreen";
+    public static final String FEATURE_CAMERA = "android.hardware.camera";
+    public static final String FEATURE_CAMERA_ANY = "android.hardware.camera.any";
+    public static final String FEATURE_CAMERA_FLASH = "android.hardware.camera.flash";
+    public static final String FEATURE_BLUETOOTH = "android.hardware.bluetooth";
+    public static final String FEATURE_BLUETOOTH_LE = "android.hardware.bluetooth_le";
+    public static final String FEATURE_LOCATION = "android.hardware.location";
+    public static final String FEATURE_LOCATION_GPS = "android.hardware.location.gps";
+    public static final String FEATURE_MICROPHONE = "android.hardware.microphone";
+    public static final String FEATURE_NFC = "android.hardware.nfc";
+    public static final String FEATURE_TELEPHONY = "android.hardware.telephony";
+    public static final String FEATURE_WIFI = "android.hardware.wifi";
+    public static final String FEATURE_SENSOR_ACCELEROMETER = "android.hardware.sensor.accelerometer";
+    public static final String FEATURE_SENSOR_COMPASS = "android.hardware.sensor.compass";
+    public static final String FEATURE_FINGERPRINT = "android.hardware.fingerprint";
+    public static final String FEATURE_LEANBACK = "android.software.leanback";
+    public static final String FEATURE_TELEVISION = "android.hardware.type.television";
+    public static final String FEATURE_WATCH = "android.hardware.type.watch";
+    public static final String FEATURE_APP_WIDGETS = "android.software.app_widgets";
+    public static final String FEATURE_WEBVIEW = "android.software.webview";
+
+    // 부탁(Intent)을 들어줄 다른 앱을 찾는 것: 메아리에는 다른 앱이 없어서 언제나 비어 있다
+    // (폰에 그런 앱이 하나도 깔려 있지 않을 때와 같다).
+    public java.util.List<ResolveInfo> queryIntentActivities(android.content.Intent intent, int flags) {
+        return new java.util.ArrayList<ResolveInfo>();
+    }
+
+    public java.util.List<ResolveInfo> queryIntentActivityOptions(android.content.ComponentName caller,
+            android.content.Intent[] specifics, android.content.Intent intent, int flags) {
+        return new java.util.ArrayList<ResolveInfo>();
+    }
+
+    public java.util.List<ResolveInfo> queryIntentServices(android.content.Intent intent, int flags) {
+        return new java.util.ArrayList<ResolveInfo>();
+    }
+
+    public java.util.List<ResolveInfo> queryBroadcastReceivers(android.content.Intent intent, int flags) {
+        return new java.util.ArrayList<ResolveInfo>();
+    }
+
+    public java.util.List<ResolveInfo> queryIntentContentProviders(android.content.Intent intent, int flags) {
+        return new java.util.ArrayList<ResolveInfo>();
+    }
+
+    public ResolveInfo resolveActivity(android.content.Intent intent, int flags) {
+        return null;
+    }
+
+    public ResolveInfo resolveService(android.content.Intent intent, int flags) {
+        return null;
+    }
+
+    public java.util.List<PackageInfo> getInstalledPackages(int flags) {
+        java.util.ArrayList<PackageInfo> out = new java.util.ArrayList<PackageInfo>();
+        try {
+            out.add(getPackageInfo(Host.packageName(), flags));
+        } catch (NameNotFoundException e) {
+            // 자기 앱은 언제나 있다.
+        }
+        return out;
+    }
+
+    public java.util.List<ApplicationInfo> getInstalledApplications(int flags) {
+        java.util.ArrayList<ApplicationInfo> out = new java.util.ArrayList<ApplicationInfo>();
+        out.add(appInfo());
+        return out;
+    }
+
+    public String[] getPackagesForUid(int uid) {
+        return new String[] {Host.packageName()};
+    }
+
+    public String getNameForUid(int uid) {
+        return Host.packageName();
+    }
+
+    /** 서명 견주기: 메아리는 서명을 확인하지 않는다. 자기 앱끼리만 같다고 답한다. */
+    public int checkSignatures(String pkg1, String pkg2) {
+        String mine = Host.packageName();
+        if (mine.equals(pkg1) && mine.equals(pkg2)) {
+            return SIGNATURE_MATCH;
+        }
+        return SIGNATURE_UNKNOWN_PACKAGE;
+    }
+
+    public int checkSignatures(int uid1, int uid2) {
+        return SIGNATURE_MATCH;
+    }
+
+    public ServiceInfo getServiceInfo(android.content.ComponentName component, int flags)
+            throws NameNotFoundException {
+        if (!Host.packageName().equals(component.getPackageName())) {
+            throw new NameNotFoundException(component.toString());
+        }
+        ServiceInfo info = new ServiceInfo();
+        info.name = component.getClassName();
+        info.packageName = component.getPackageName();
+        info.applicationInfo = appInfo();
+        return info;
+    }
+
+    public ActivityInfo getReceiverInfo(android.content.ComponentName component, int flags)
+            throws NameNotFoundException {
+        if (!Host.packageName().equals(component.getPackageName())) {
+            throw new NameNotFoundException(component.toString());
+        }
+        ActivityInfo info = new ActivityInfo();
+        info.name = component.getClassName();
+        info.packageName = component.getPackageName();
+        info.applicationInfo = appInfo();
+        return info;
+    }
+
+    public ProviderInfo getProviderInfo(android.content.ComponentName component, int flags)
+            throws NameNotFoundException {
+        if (!Host.packageName().equals(component.getPackageName())) {
+            throw new NameNotFoundException(component.toString());
+        }
+        ProviderInfo info = new ProviderInfo();
+        info.name = component.getClassName();
+        info.packageName = component.getPackageName();
+        return info;
+    }
+
+    public PermissionInfo getPermissionInfo(String name, int flags) throws NameNotFoundException {
+        throw new NameNotFoundException(name);
+    }
+
+    public PackageInfo getPackageArchiveInfo(String archiveFilePath, int flags) {
+        return null;
+    }
+
+    public FeatureInfo[] getSystemAvailableFeatures() {
+        return new FeatureInfo[0];
+    }
+
+    public CharSequence getApplicationLabel(ApplicationInfo info) {
+        return Host.appLabel();
+    }
+
+    /** 아이콘을 그릴 것으로 달라는 것: 메아리는 빈 그림을 준다. */
+    public android.graphics.drawable.Drawable getDefaultActivityIcon() {
+        return new android.graphics.drawable.ColorDrawable(0);
+    }
+
+    public android.graphics.drawable.Drawable getApplicationIcon(String packageName)
+            throws NameNotFoundException {
+        return getDefaultActivityIcon();
+    }
+
+    public android.graphics.drawable.Drawable getApplicationIcon(ApplicationInfo info) {
+        return getDefaultActivityIcon();
+    }
+
+    public android.graphics.drawable.Drawable getActivityIcon(android.content.ComponentName activityName)
+            throws NameNotFoundException {
+        return getDefaultActivityIcon();
+    }
+
+    public android.graphics.drawable.Drawable getActivityIcon(android.content.Intent intent)
+            throws NameNotFoundException {
+        return getDefaultActivityIcon();
+    }
+
+    public android.graphics.drawable.Drawable getDrawable(String packageName, int resid,
+            ApplicationInfo appInfo) {
+        return null;
+    }
+
+    public android.content.res.Resources getResourcesForApplication(ApplicationInfo app)
+            throws NameNotFoundException {
+        return getResourcesForApplication(app.packageName);
+    }
+
+    public android.content.res.Resources getResourcesForApplication(String appPackageName)
+            throws NameNotFoundException {
+        if (!Host.packageName().equals(appPackageName)) {
+            throw new NameNotFoundException(appPackageName);
+        }
+        return Host.anyContext().getResources();
+    }
+
+    public boolean isSafeMode() {
+        return false;
+    }
+
     /** 앱을 설치한 곳(스토어). 메아리는 그런 것이 없다. */
     public String getInstallerPackageName(String packageName) {
         return null;

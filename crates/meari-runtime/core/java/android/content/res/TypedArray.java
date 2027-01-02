@@ -147,6 +147,18 @@ public class TypedArray {
         return defValue;
     }
 
+    /** 몫으로 적힌 값 (`50%`는 base의 절반, `50%p`는 pbase의 절반). */
+    public float getFraction(int index, int base, int pbase, float defValue) {
+        Object value = value(index);
+        if (value instanceof Float) {
+            return ((Float) value) * base;
+        }
+        if (value instanceof Integer) {
+            return ((Integer) value) * (float) base;
+        }
+        return defValue;
+    }
+
     public float getDimension(int index, float defValue) {
         return getFloat(index, defValue);
     }

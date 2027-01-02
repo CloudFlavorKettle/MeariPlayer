@@ -333,6 +333,19 @@ public abstract class AbsListView extends AdapterView<ListAdapter> {
     }
 
     /** 그 항목이 맨 위에 오게 민다. 자리는 화면을 한 번 그린 뒤에야 알 수 있다. */
+    /** 그 줄이 위에서 y만큼 떨어진 곳에 오게 민다. 메아리는 그 줄이 보이게만 한다. */
+    public void setSelectionFromTop(int position, int y) {
+        setSelection(position);
+    }
+
+    public void smoothScrollToPositionFromTop(int position, int offset) {
+        setSelection(position);
+    }
+
+    public void smoothScrollToPositionFromTop(int position, int offset, int duration) {
+        setSelection(position);
+    }
+
     public void setSelection(final int position) {
         sync();
         if (position <= 0) {

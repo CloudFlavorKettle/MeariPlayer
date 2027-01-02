@@ -197,6 +197,35 @@ pub(crate) fn register(runtime: &mut Runtime) -> Result<()> {
     runtime.define_class(
         NativeClass::new(CLASS, Some(OBJECT))
             .implements(SERIALIZABLE)
+            .implements("Ljava/lang/reflect/Type;")
+            .implements("Ljava/lang/reflect/AnnotatedElement;")
+            .implements("Ljava/lang/reflect/GenericDeclaration;")
+            // 이 클래스가 (직접) 구현한 인터페이스들. 인터페이스라면 물려받은 인터페이스들.
+            .method("getInterfaces", "()[Ljava/lang/Class;", |runtime, args| {
+                let class = class_of_mirror(runtime, this(args))?;
+                let interfaces = runtime.class(class).interfaces.clone();
+                let array_class = runtime.find_class("[Ljava/lang/Class;")?;
+                let array = runtime.new_array(array_class, interfaces.len() as i32)?;
+                for (index, interface) in interfaces.into_iter().enumerate() {
+                    let mirror = runtime.class_object(interface)?;
+                    if let Some(crate::ArrayData::Ref(slots)) = runtime.array_mut(array) {
+                        slots[index] = Some(mirror);
+                    }
+                }
+                Ok(Some(array.into()))
+            })
+            .method("isAnnotation", "()Z", |runtime, args| {
+                let class = class_of_mirror(runtime, this(args))?;
+                let flags = runtime.class(class).access_flags;
+                Ok(Some(Value::Int(
+                    (flags & meari_dex::access::ANNOTATION != 0) as i32,
+                )))
+            })
+            .method("isSynthetic", "()Z", |runtime, args| {
+                let class = class_of_mirror(runtime, this(args))?;
+                let flags = runtime.class(class).access_flags;
+                Ok(Some(Value::Int((flags & 0x1000 != 0) as i32)))
+            })
             .with(crate::reflect::class_methods)
             // 이름으로 클래스 찾기 ("a.b.C", 배열은 "[I"·"[La.b.C;").
             .static_method(
@@ -460,6 +489,23 @@ pub(crate) fn register(runtime: &mut Runtime) -> Result<()> {
                     .is_some_and(|object| runtime.is_subclass(runtime.class_of(object), class));
                 Ok(Some(Value::Int(is_instance as i32)))
             })
+            // 이 클래스가 그 클래스의 것(또는 그 아래)이면 자기를 돌려준다.
+            .method(
+                "asSubclass",
+                "(Ljava/lang/Class;)Ljava/lang/Class;",
+                |runtime, args| {
+                    let class = class_of_mirror(runtime, this(args))?;
+                    let Some(other) = reference(args, 1) else {
+                        return Err(runtime.throw(NULL_POINTER_EXCEPTION, "clazz == null"));
+                    };
+                    let of = class_of_mirror(runtime, other)?;
+                    if !runtime.is_subclass(class, of) {
+                        let message = binary_name(&runtime.class(class).descriptor);
+                        return Err(runtime.throw("Ljava/lang/ClassCastException;", &message));
+                    }
+                    Ok(Some(args[0]))
+                },
+            )
             // 그 클래스의 것인지 확인하고 그대로 돌려준다 (null은 그대로 null).
             .method(
                 "cast",
@@ -717,6 +763,94 @@ pub(crate) fn register(runtime: &mut Runtime) -> Result<()> {
                     runtime.call(class, key, &[value])
                 },
             )
+            // 칸에 값을 넣는다. 기본 타입의 배열이면 싸인 값을 풀어 넣는다.
+            .static_method(
+                "set",
+                "(Ljava/lang/Object;ILjava/lang/Object;)V",
+                |runtime, args| {
+                    let Some(array) = reference(args, 0) else {
+                        return Err(runtime.throw(NULL_POINTER_EXCEPTION, "array == null"));
+                    };
+                    let index = int(args, 1);
+                    let value = reference(args, 2);
+                    let (letter, length) = match runtime.array(array) {
+                        Some(ArrayData::Ref(items)) => ("L", items.len()),
+                        Some(ArrayData::Boolean(items)) => ("Z", items.len()),
+                        Some(ArrayData::Byte(items)) => ("B", items.len()),
+                        Some(ArrayData::Char(items)) => ("C", items.len()),
+                        Some(ArrayData::Short(items)) => ("S", items.len()),
+                        Some(ArrayData::Int(items)) => ("I", items.len()),
+                        Some(ArrayData::Long(items)) => ("J", items.len()),
+                        Some(ArrayData::Float(items)) => ("F", items.len()),
+                        Some(ArrayData::Double(items)) => ("D", items.len()),
+                        None => {
+                            return Err(runtime.throw(ILLEGAL_ARGUMENT_EXCEPTION, "배열이 아닙니다"))
+                        }
+                    };
+                    if index < 0 || index as usize >= length {
+                        return Err(runtime.throw(
+                            "Ljava/lang/ArrayIndexOutOfBoundsException;",
+                            &format!("length={length}; index={index}"),
+                        ));
+                    }
+                    let at = index as usize;
+                    if letter == "L" {
+                        if let Some(ArrayData::Ref(items)) = runtime.array_mut(array) {
+                            items[at] = value;
+                        }
+                        return Ok(None);
+                    }
+                    let Some(value) = value else {
+                        return Err(runtime.throw(ILLEGAL_ARGUMENT_EXCEPTION, "value == null"));
+                    };
+                    // 싸인 값을 배열의 타입으로 푼다. 글자와 참·거짓은 제 타입의 배열에만 들어간다.
+                    let wrapper = runtime.class(runtime.class_of(value)).descriptor.clone();
+                    let key = match (wrapper.as_str(), letter) {
+                        ("Ljava/lang/Boolean;", "Z") => "booleanValue()Z",
+                        ("Ljava/lang/Character;", "C") => "charValue()C",
+                        (
+                            "Ljava/lang/Byte;"
+                            | "Ljava/lang/Short;"
+                            | "Ljava/lang/Integer;"
+                            | "Ljava/lang/Long;"
+                            | "Ljava/lang/Float;"
+                            | "Ljava/lang/Double;",
+                            _,
+                        ) => match letter {
+                            "B" => "byteValue()B",
+                            "S" => "shortValue()S",
+                            "I" => "intValue()I",
+                            "J" => "longValue()J",
+                            "F" => "floatValue()F",
+                            "D" => "doubleValue()D",
+                            _ => "",
+                        },
+                        _ => "",
+                    };
+                    if key.is_empty() {
+                        return Err(
+                            runtime.throw(ILLEGAL_ARGUMENT_EXCEPTION, "값의 타입이 맞지 않습니다")
+                        );
+                    }
+                    let plain = runtime.call_virtual(value, key, &[])?;
+                    match (runtime.array_mut(array), plain) {
+                        (Some(ArrayData::Boolean(items)), Some(Value::Int(v))) => {
+                            items[at] = v as u8
+                        }
+                        (Some(ArrayData::Byte(items)), Some(Value::Int(v))) => items[at] = v as i8,
+                        (Some(ArrayData::Char(items)), Some(Value::Int(v))) => items[at] = v as u16,
+                        (Some(ArrayData::Short(items)), Some(Value::Int(v))) => {
+                            items[at] = v as i16
+                        }
+                        (Some(ArrayData::Int(items)), Some(Value::Int(v))) => items[at] = v,
+                        (Some(ArrayData::Long(items)), Some(Value::Long(v))) => items[at] = v,
+                        (Some(ArrayData::Float(items)), Some(Value::Float(v))) => items[at] = v,
+                        (Some(ArrayData::Double(items)), Some(Value::Double(v))) => items[at] = v,
+                        _ => {}
+                    }
+                    Ok(None)
+                },
+            )
             .static_method(
                 "newInstance",
                 "(Ljava/lang/Class;I)Ljava/lang/Object;",
@@ -878,6 +1012,12 @@ pub(crate) fn register(runtime: &mut Runtime) -> Result<()> {
             .static_method("lineSeparator", "()Ljava/lang/String;", |runtime, _| {
                 Ok(Some(runtime.intern_string("\n")?.into()))
             })
+            // 환경 변수. 앱에는 이 컴퓨터의 환경 변수를 보여 주지 않는다.
+            .static_method(
+                "getenv",
+                "(Ljava/lang/String;)Ljava/lang/String;",
+                |_, _| Ok(Some(Value::NULL)),
+            )
             // 시스템 속성. 없는 것은 자바처럼 null(또는 주어진 기본값)이다.
             .static_method(
                 "getProperty",

@@ -313,6 +313,8 @@ impl Runtime {
         crate::files::register(&mut runtime)?;
         crate::threads::register(&mut runtime);
         crate::reflect::register(&mut runtime)?;
+        crate::annot::register(&mut runtime);
+        crate::annot::graft(&mut runtime)?;
         crate::lowlevel::register(&mut runtime);
         Ok(runtime)
     }
@@ -322,6 +324,33 @@ impl Runtime {
     /// DEX의 클래스들을 등록한다. 각 클래스는 처음 쓰일 때 준비된다.
     pub fn load_dex(&mut self, dex: Dex) -> Result<()> {
         self.load_shared_dex(Rc::new(LoadedDex::new(dex)?))
+    }
+
+    /// 앱의 DEX를 등록한다. 앱이 안드로이드(또는 자기의 앞선 DEX)와 같은 이름의 클래스를 담아
+    /// 왔으면 폰에서처럼 먼저 있던 것이 이기고 앱의 것은 쓰이지 않는다.
+    pub fn load_app_dex(&mut self, dex: Dex) -> Result<()> {
+        let loaded = Rc::new(LoadedDex::new(dex)?);
+        let mut skipped = 0usize;
+        let mut first = String::new();
+        for (index, class) in loaded.dex.classes().iter().enumerate() {
+            let descriptor = loaded.dex.type_descriptor(class.class).unwrap_or_default();
+            if self.by_descriptor.contains_key(descriptor) || self.pending.contains_key(descriptor)
+            {
+                if skipped == 0 {
+                    first = binary_name(descriptor);
+                }
+                skipped += 1;
+                continue;
+            }
+            self.pending
+                .insert(descriptor.to_string(), (loaded.clone(), index));
+        }
+        if skipped > 0 {
+            self.notice(format!(
+                "앱이 담아 온 클래스 {skipped}개는 같은 이름이 이미 있어 쓰지 않음 ({first} 등)"
+            ));
+        }
+        Ok(())
     }
 
     pub(crate) fn load_shared_dex(&mut self, loaded: Rc<LoadedDex>) -> Result<()> {
@@ -388,6 +417,7 @@ impl Runtime {
             .unwrap_or_default();
         self.by_descriptor.insert(definition.descriptor.clone(), id);
         self.classes.push(Class {
+            source: None,
             descriptor: definition.descriptor,
             superclass,
             interfaces,
@@ -436,6 +466,17 @@ impl Runtime {
         result.map_err(|e: Error| e.at(format!("{descriptor} 클래스를 준비하는 중")))
     }
 
+    /// 있는 클래스면 준비해서 돌려주고, 없거나 준비하지 못하면 `None`.
+    pub(crate) fn lookup_class(&mut self, descriptor: &str) -> Option<ClassId> {
+        let known = self.by_descriptor.contains_key(descriptor)
+            || self.pending.contains_key(descriptor)
+            || descriptor.starts_with('[');
+        if !known {
+            return None;
+        }
+        self.find_class(descriptor).ok()
+    }
+
     fn define_array_class(&mut self, descriptor: &str) -> Result<ClassId> {
         let dimensions = descriptor.len() - descriptor.trim_start_matches('[').len();
         if dimensions > MAX_ARRAY_DIMENSIONS {
@@ -464,6 +505,7 @@ impl Runtime {
                     let new = ClassId(self.classes.len() as u32);
                     self.by_descriptor.insert(name.to_string(), new);
                     self.classes.push(Class {
+                        source: None,
                         descriptor: name.to_string(),
                         superclass: Some(object),
                         interfaces: Vec::new(),
@@ -660,6 +702,7 @@ impl Runtime {
         let descriptor = type_of(definition.class).to_string();
         self.by_descriptor.insert(descriptor.clone(), class_id);
         self.classes.push(Class {
+            source: Some((loaded.clone(), index)),
             descriptor,
             superclass,
             interfaces,
@@ -898,6 +941,59 @@ impl Runtime {
         } else {
             self.added_defaults.push(entry);
         }
+    }
+
+    /// 런타임이 Rust로 구현한 클래스(`target`)에, 자바로 쓴 곁 클래스(`helper`)의 public static
+    /// 메서드들을 덧붙인다. 첫 인자가 `target` 타입인 것은 인스턴스 메서드가 되고(받는 객체가 그
+    /// 첫 인자), 아닌 것은 static 메서드가 된다. `target`에 이미 있는 메서드는 건드리지 않는다.
+    /// 하는 일이 적은 메서드 수백 개를 Rust 대신 자바로 쓸 수 있게 하는 길이다.
+    pub(crate) fn graft(&mut self, target: &str, helper: &'static str) -> Result<()> {
+        let target_id = self.find_class(target)?;
+        let Some((loaded, index)) = self.pending.get(helper).cloned() else {
+            return Err(ErrorKind::ClassNotFound(helper.to_string()).into());
+        };
+        let dex = &loaded.dex;
+        let definition = &dex.classes()[index];
+        let wanted = access::PUBLIC | access::STATIC;
+        for method in &definition.direct_methods {
+            if method.access_flags & wanted != wanted {
+                continue;
+            }
+            let id = &dex.methods()[method.method as usize];
+            let name = dex.string(id.name).unwrap_or_default().to_string();
+            let helper_descriptor = dex.proto_descriptor(id.proto).unwrap_or_default();
+            if name.starts_with('<') {
+                continue;
+            }
+            let receiver = format!("({target}");
+            let (descriptor, flags) = match helper_descriptor.strip_prefix(&receiver) {
+                Some(rest) => (format!("({rest}"), access::PUBLIC),
+                None => (helper_descriptor.clone(), wanted),
+            };
+            let key = format!("{name}{descriptor}");
+            if self.class(target_id).methods.contains_key(&key) {
+                continue;
+            }
+            let (params, ret) = parse_method_descriptor(&descriptor)?;
+            let helper_key = format!("{name}{helper_descriptor}");
+            let body: NativeFn = Rc::new(move |runtime: &mut Runtime, args: &[Value]| {
+                runtime.call(helper, &helper_key, args)
+            });
+            let method_id = MethodId(self.methods.len() as u32);
+            self.methods.push(Method {
+                class: target_id,
+                name,
+                descriptor,
+                access_flags: flags,
+                params,
+                ret,
+                body: Body::Native(body),
+            });
+            self.classes[target_id.0 as usize]
+                .methods
+                .insert(key, method_id);
+        }
+        Ok(())
     }
 
     /// 런타임이 직접 구현하는 클래스에 static 필드를 더한다. `key`는 `name:type`.

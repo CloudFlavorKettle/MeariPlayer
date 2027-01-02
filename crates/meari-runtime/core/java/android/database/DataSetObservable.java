@@ -7,35 +7,37 @@ package android.database;
 import java.util.ArrayList;
 
 /** 자료가 바뀌었음을 지켜보는 쪽들에 알린다. */
-public class DataSetObservable {
-    private final ArrayList<DataSetObserver> observers = new ArrayList<DataSetObserver>();
-
+public class DataSetObservable extends Observable<DataSetObserver> {
+    // 폰과 달리 두 번 맡기거나 맡기지 않은 것을 빼도 오류로 치지 않는다 (메아리의 목록 부품이
+    // 그렇게 쓴다).
+    @Override
     public void registerObserver(DataSetObserver observer) {
         if (observer == null) {
             throw new IllegalArgumentException("The observer is null.");
         }
-        if (!observers.contains(observer)) {
-            observers.add(observer);
+        if (!mObservers.contains(observer)) {
+            mObservers.add(observer);
         }
     }
 
+    @Override
     public void unregisterObserver(DataSetObserver observer) {
-        observers.remove(observer);
-    }
-
-    public void unregisterAll() {
-        observers.clear();
+        mObservers.remove(observer);
     }
 
     public void notifyChanged() {
-        for (int i = observers.size() - 1; i >= 0; i--) {
-            observers.get(i).onChanged();
+        synchronized (mObservers) {
+            for (int i = mObservers.size() - 1; i >= 0; i--) {
+                mObservers.get(i).onChanged();
+            }
         }
     }
 
     public void notifyInvalidated() {
-        for (int i = observers.size() - 1; i >= 0; i--) {
-            observers.get(i).onInvalidated();
+        synchronized (mObservers) {
+            for (int i = mObservers.size() - 1; i >= 0; i--) {
+                mObservers.get(i).onInvalidated();
+            }
         }
     }
 }

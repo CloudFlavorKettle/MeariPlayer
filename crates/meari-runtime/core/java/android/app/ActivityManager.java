@@ -9,6 +9,31 @@ import java.util.List;
 
 /** 돌고 있는 앱들을 묻는 창구. 메아리에서는 앱이 자기 자신밖에 보지 못한다. */
 public class ActivityManager {
+    /** 최근 앱 목록에 보일 이름과 그림. 메아리에는 그 목록이 없다. */
+    public static class TaskDescription {
+        private final String label;
+
+        public TaskDescription() {
+            this(null);
+        }
+
+        public TaskDescription(String label) {
+            this.label = label;
+        }
+
+        public TaskDescription(String label, android.graphics.Bitmap icon) {
+            this(label);
+        }
+
+        public TaskDescription(String label, android.graphics.Bitmap icon, int colorPrimary) {
+            this(label);
+        }
+
+        public String getLabel() {
+            return label;
+        }
+    }
+
     public static class MemoryInfo {
         public long availMem;
         public long totalMem;

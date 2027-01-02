@@ -4,7 +4,7 @@
 //! `Class.getDeclaredFields` 등으로 찾아 `Field`(자바로 쓴 클래스)로 읽고 쓴다. 생성자,
 //! 어노테이션 등 나머지는 아직 없다.
 
-use crate::java::{ILLEGAL_ARGUMENT_EXCEPTION, NULL_POINTER_EXCEPTION, OBJECT};
+use crate::java::{ILLEGAL_ARGUMENT_EXCEPTION, NULL_POINTER_EXCEPTION};
 use crate::native::{reference, this};
 use meari_dex::access;
 
@@ -14,12 +14,13 @@ use crate::{
 
 pub const METHOD: &str = "Ljava/lang/reflect/Method;";
 const CONSTRUCTOR: &str = "Ljava/lang/reflect/Constructor;";
+const ACCESSIBLE_OBJECT: &str = "Ljava/lang/reflect/AccessibleObject;";
 const FIELD: &str = "Ljava/lang/reflect/Field;";
 const NO_SUCH_METHOD_EXCEPTION: &str = "Ljava/lang/NoSuchMethodException;";
 const INVOCATION_TARGET_EXCEPTION: &str = "Ljava/lang/reflect/InvocationTargetException;";
 
 /// 기본 타입 하나를 객체로 싸고 푸는 방법: (타입 글자, 싸는 클래스, 푸는 메서드).
-const BOXES: &[(&str, &str, &str)] = &[
+pub(crate) const BOXES: &[(&str, &str, &str)] = &[
     ("Z", "Ljava/lang/Boolean;", "booleanValue"),
     ("B", "Ljava/lang/Byte;", "byteValue"),
     ("C", "Ljava/lang/Character;", "charValue"),
@@ -37,7 +38,7 @@ pub(crate) fn mirror_class(runtime: &Runtime, mirror: ObjRef) -> Option<ClassId>
     }
 }
 
-fn method_of(runtime: &Runtime, object: ObjRef) -> Result<MethodId> {
+pub(crate) fn method_of(runtime: &Runtime, object: ObjRef) -> Result<MethodId> {
     match runtime.object(object).native {
         Native::Method(method) => Ok(method),
         _ => Err(ErrorKind::InvalidCode("Method가 아닌 객체를 Method로 썼습니다".into()).into()),
@@ -77,7 +78,7 @@ fn find_public(runtime: &Runtime, class: ClassId, name: &str, params: &str) -> O
 }
 
 /// 메서드 설명(`(ILjava/lang/String;)V`)을 매개변수 타입들과 반환 타입으로 나눈다.
-fn split_descriptor(descriptor: &str) -> (Vec<&str>, &str) {
+pub(crate) fn split_descriptor(descriptor: &str) -> (Vec<&str>, &str) {
     let (params, ret) = descriptor
         .strip_prefix('(')
         .and_then(|rest| rest.split_once(')'))
@@ -208,7 +209,7 @@ fn parameter_text(runtime: &mut Runtime, types: Option<ObjRef>) -> Result<String
 }
 
 /// 메서드(또는 생성자)를 가리키는 자바 객체를 만든다.
-fn method_mirror(runtime: &mut Runtime, method: MethodId) -> Result<ObjRef> {
+pub(crate) fn method_mirror(runtime: &mut Runtime, method: MethodId) -> Result<ObjRef> {
     let name = if runtime.method(method).name == "<init>" {
         CONSTRUCTOR
     } else {
@@ -425,19 +426,21 @@ fn member_methods(class: NativeClass) -> NativeClass {
         // 접근 제한은 가리지 않는다: 언제나 부를 수 있다.
         .method("setAccessible", "(Z)V", |_, _| Ok(None))
         .method("isAccessible", "()Z", |_, _| Ok(Some(Value::Int(1))))
+        // 컴파일러가 만든 다리 메서드인가, 인자 개수가 정해지지 않은 메서드인가 (DEX의 표시).
+        .method("isBridge", "()Z", |runtime, args| {
+            let method = method_of(runtime, this(args))?;
+            let bridge = runtime.method(method).access_flags & 0x40 != 0;
+            Ok(Some(Value::Int(bridge as i32)))
+        })
+        .method("isVarArgs", "()Z", |runtime, args| {
+            let method = method_of(runtime, this(args))?;
+            let varargs = runtime.method(method).access_flags & 0x80 != 0;
+            Ok(Some(Value::Int(varargs as i32)))
+        })
         .method("isSynthetic", "()Z", |runtime, args| {
             let method = method_of(runtime, this(args))?;
             let synthetic = runtime.method(method).access_flags & 0x1000 != 0;
             Ok(Some(Value::Int(synthetic as i32)))
-        })
-        // 붙어 있는 주석은 읽지 못한다: 없다고 답한다.
-        .method(
-            "getAnnotation",
-            "(Ljava/lang/Class;)Ljava/lang/annotation/Annotation;",
-            |_, _| Ok(Some(Value::NULL)),
-        )
-        .method("isAnnotationPresent", "(Ljava/lang/Class;)Z", |_, _| {
-            Ok(Some(Value::Int(0)))
         })
         .method("hashCode", "()I", |runtime, args| {
             let method = method_of(runtime, this(args))?;
@@ -826,6 +829,15 @@ fn register_field(runtime: &mut Runtime) {
         };
         Ok(Some(Value::Int(flags)))
     });
+    runtime.register_intrinsic(FIELD, "nFlags", "()I", |runtime, args| {
+        let (class, key, _, is_static) = field_target(runtime, this(args))?;
+        let flags = match runtime.class(class).field_flags.get(&key) {
+            Some(&flags) => flags as i32,
+            None if is_static => 9,
+            None => 1,
+        };
+        Ok(Some(Value::Int(flags)))
+    });
     runtime.register_intrinsic(FIELD, "nType", "()Ljava/lang/Class;", |runtime, args| {
         let (_, _, kind, _) = field_target(runtime, this(args))?;
         // 기본 타입은 싸는 클래스의 TYPE이 그 타입이다.
@@ -850,21 +862,28 @@ fn register_field(runtime: &mut Runtime) {
 pub(crate) fn register(runtime: &mut Runtime) -> Result<()> {
     register_field(runtime);
     runtime.define_class(
-        member_methods(NativeClass::new(METHOD, Some(OBJECT)))
-            .method(
-                "invoke",
-                "(Ljava/lang/Object;[Ljava/lang/Object;)Ljava/lang/Object;",
-                invoke,
-            )
-            .method("getReturnType", "()Ljava/lang/Class;", |runtime, args| {
-                let method = method_of(runtime, this(args))?;
-                let descriptor = runtime.method(method).descriptor.clone();
-                let (_, ret) = split_descriptor(&descriptor);
-                Ok(Some(type_mirror(runtime, ret)?))
-            }),
+        member_methods(
+            NativeClass::new(METHOD, Some(ACCESSIBLE_OBJECT))
+                .implements("Ljava/lang/reflect/Member;"),
+        )
+        .method(
+            "invoke",
+            "(Ljava/lang/Object;[Ljava/lang/Object;)Ljava/lang/Object;",
+            invoke,
+        )
+        .method("getReturnType", "()Ljava/lang/Class;", |runtime, args| {
+            let method = method_of(runtime, this(args))?;
+            let descriptor = runtime.method(method).descriptor.clone();
+            let (_, ret) = split_descriptor(&descriptor);
+            Ok(Some(type_mirror(runtime, ret)?))
+        }),
     )?;
     runtime.define_class(
-        member_methods(NativeClass::new(CONSTRUCTOR, Some(OBJECT))).method(
+        member_methods(
+            NativeClass::new(CONSTRUCTOR, Some(ACCESSIBLE_OBJECT))
+                .implements("Ljava/lang/reflect/Member;"),
+        )
+        .method(
             "newInstance",
             "([Ljava/lang/Object;)Ljava/lang/Object;",
             new_instance,

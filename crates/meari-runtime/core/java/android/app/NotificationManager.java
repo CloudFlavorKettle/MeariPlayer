@@ -114,6 +114,42 @@ public class NotificationManager {
         return false;
     }
 
+    // 채널 묶음: 기억만 한다.
+    private final java.util.ArrayList<NotificationChannelGroup> groups =
+            new java.util.ArrayList<NotificationChannelGroup>();
+
+    public void createNotificationChannelGroup(NotificationChannelGroup group) {
+        deleteNotificationChannelGroup(group.getId());
+        groups.add(group);
+    }
+
+    public void createNotificationChannelGroups(java.util.List<NotificationChannelGroup> list) {
+        for (int i = 0; i < list.size(); i++) {
+            createNotificationChannelGroup(list.get(i));
+        }
+    }
+
+    public java.util.List<NotificationChannelGroup> getNotificationChannelGroups() {
+        return new java.util.ArrayList<NotificationChannelGroup>(groups);
+    }
+
+    public NotificationChannelGroup getNotificationChannelGroup(String id) {
+        for (int i = 0; i < groups.size(); i++) {
+            if (groups.get(i).getId().equals(id)) {
+                return groups.get(i);
+            }
+        }
+        return null;
+    }
+
+    public void deleteNotificationChannelGroup(String id) {
+        for (int i = groups.size() - 1; i >= 0; i--) {
+            if (groups.get(i).getId().equals(id)) {
+                groups.remove(i);
+            }
+        }
+    }
+
     public void createNotificationChannel(NotificationChannel channel) {
         channels.put(channel.getId(), channel);
     }

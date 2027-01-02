@@ -8,6 +8,13 @@
 package android.view;
 
 public class ViewGroup extends View {
+    /** 자식이 붙고 떨어질 때 알려 달라고 맡기는 것. */
+    public interface OnHierarchyChangeListener {
+        void onChildViewAdded(View parent, View child);
+
+        void onChildViewRemoved(View parent, View child);
+    }
+
     /** 뷰가 부모에게 바라는 크기. */
     public static class LayoutParams {
         public static final int FILL_PARENT = -1;

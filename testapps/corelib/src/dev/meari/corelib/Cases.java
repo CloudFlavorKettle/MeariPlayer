@@ -2719,4 +2719,188 @@ public class Cases {
         }
         return out.toString();
     }
+
+    // ---- 주석, 제네릭 타입, 동적 대리 객체 ----
+
+    @java.lang.annotation.Retention(java.lang.annotation.RetentionPolicy.RUNTIME)
+    @interface Tag {
+        String value() default "none";
+        int level() default 3;
+        Class<?> kind() default Object.class;
+        java.util.concurrent.TimeUnit unit() default java.util.concurrent.TimeUnit.SECONDS;
+        String[] names() default {};
+        int[] sizes() default {1, 2};
+    }
+
+    @java.lang.annotation.Retention(java.lang.annotation.RetentionPolicy.RUNTIME)
+    @java.lang.annotation.Inherited
+    @interface Family {
+        String value();
+    }
+
+    @java.lang.annotation.Retention(java.lang.annotation.RetentionPolicy.CLASS)
+    @interface Hidden {
+    }
+
+    @Tag(value = "base", names = {"a", "b"}, kind = String.class)
+    @Family("f")
+    @Hidden
+    static class AnnBase<T extends Comparable<T>> implements Comparable<AnnBase<T>> {
+        @Tag(level = 7)
+        public java.util.List<String> items;
+        public T one;
+        public java.util.Map<String, ? extends Number>[] maps;
+        public int plain;
+
+        @Tag("m")
+        public <U> java.util.List<U> pick(@Tag("p") U first, int n) throws java.io.IOException {
+            return null;
+        }
+
+        public int compareTo(AnnBase<T> other) {
+            return 0;
+        }
+    }
+
+    static class AnnChild extends AnnBase<String> {
+    }
+
+    interface Greeter {
+        String greet(String name, int times);
+
+        long count();
+
+        void nothing();
+    }
+
+    /** 주석 읽기, 제네릭 타입, 바깥 클래스, 동적 대리 객체. */
+    public static String annotationsAndProxies() throws Exception {
+        final StringBuilder out = new StringBuilder();
+        Tag tag = AnnBase.class.getAnnotation(Tag.class);
+        out.append(tag.value()).append(tag.level()).append(tag.kind().getName()).append(tag.unit())
+                .append(java.util.Arrays.toString(tag.names()))
+                .append(java.util.Arrays.toString(tag.sizes()))
+                .append(tag.annotationType() == Tag.class)
+                .append(AnnBase.class.isAnnotationPresent(Hidden.class))
+                .append(tag.equals(AnnBase.class.getAnnotation(Tag.class)))
+                .append(tag.hashCode() == AnnBase.class.getAnnotation(Tag.class).hashCode())
+                .append(tag instanceof java.lang.annotation.Annotation);
+        out.append(" child:").append(AnnChild.class.getAnnotation(Family.class).value())
+                .append(AnnChild.class.getAnnotation(Tag.class))
+                .append(AnnChild.class.getDeclaredAnnotations().length)
+                .append(AnnChild.class.getAnnotations().length)
+                .append(AnnBase.class.getAnnotations().length)
+                .append(Tag.class.getMethod("level").getDefaultValue())
+                .append(Tag.class.isAnnotation()).append(AnnBase.class.isAnnotation());
+
+        java.lang.reflect.Field items = AnnBase.class.getField("items");
+        java.lang.reflect.Field one = AnnBase.class.getField("one");
+        out.append(" field:").append(items.getAnnotation(Tag.class).level())
+                .append(items.getAnnotation(Tag.class).value())
+                .append(items.getDeclaredAnnotations().length)
+                .append(one.getAnnotation(Tag.class))
+                .append(items.getGenericType()).append('|').append(one.getGenericType())
+                .append('|').append(AnnBase.class.getField("maps").getGenericType())
+                .append('|').append(AnnBase.class.getField("plain").getGenericType())
+                .append(one.getGenericType().equals(AnnBase.class.getTypeParameters()[0]))
+                .append(items.getGenericType().equals(items.getGenericType()));
+        java.lang.reflect.ParameterizedType listOfString =
+                (java.lang.reflect.ParameterizedType) items.getGenericType();
+        out.append(listOfString.getRawType() == java.util.List.class)
+                .append(listOfString.getActualTypeArguments()[0] == String.class)
+                .append(listOfString.getOwnerType());
+
+        java.lang.reflect.Method pick =
+                AnnBase.class.getMethod("pick", Object.class, int.class);
+        java.lang.annotation.Annotation[][] params = pick.getParameterAnnotations();
+        out.append(" method:").append(pick.getAnnotation(Tag.class).value())
+                .append(params.length).append(params[0].length).append(params[1].length)
+                .append(((Tag) params[0][0]).value())
+                .append(pick.getGenericReturnType()).append('|')
+                .append(pick.getGenericParameterTypes()[0]).append('|')
+                .append(pick.getGenericParameterTypes()[1]).append('|')
+                .append(pick.getExceptionTypes()[0].getName())
+                .append(pick.getTypeParameters()[0].getName())
+                .append(pick.isBridge()).append(pick.isVarArgs())
+                .append(pick.getDeclaredAnnotations().length);
+
+        java.lang.reflect.ParameterizedType parent =
+                (java.lang.reflect.ParameterizedType) AnnChild.class.getGenericSuperclass();
+        java.lang.reflect.TypeVariable<?> t = AnnBase.class.getTypeParameters()[0];
+        out.append(" class:").append(parent).append('|')
+                .append(parent.getOwnerType() == Cases.class)
+                .append(parent.getRawType() == AnnBase.class)
+                .append(AnnBase.class.getGenericInterfaces()[0]).append('|')
+                .append(AnnBase.class.getGenericSuperclass()).append('|')
+                .append(t.getName()).append(t.getBounds()[0])
+                .append(t.getGenericDeclaration() == AnnBase.class)
+                .append(Cases.class.getTypeParameters().length)
+                .append(AnnChild.class.getGenericInterfaces().length);
+
+        Object anonymous = new Object() { };
+        out.append(" nest:").append(AnnBase.class.getEnclosingClass() == Cases.class)
+                .append(AnnBase.class.getDeclaringClass() == Cases.class)
+                .append(Cases.class.getEnclosingClass())
+                .append(anonymous.getClass().isAnonymousClass())
+                .append(anonymous.getClass().getEnclosingMethod().getName())
+                .append(anonymous.getClass().getDeclaringClass())
+                .append(anonymous.getClass().getEnclosingClass() == Cases.class)
+                .append(AnnBase.class.isMemberClass());
+
+        java.lang.reflect.InvocationHandler handler = new java.lang.reflect.InvocationHandler() {
+            public Object invoke(Object proxy, java.lang.reflect.Method method, Object[] args) {
+                out.append('<').append(method.getDeclaringClass().getSimpleName()).append('.')
+                        .append(method.getName()).append(args == null ? "" : java.util.Arrays.toString(args))
+                        .append('>');
+                String name = method.getName();
+                if (name.equals("greet")) {
+                    return "hi " + args[0] + "x" + args[1];
+                }
+                if (name.equals("count")) {
+                    return Long.valueOf(1L << 40);
+                }
+                if (name.equals("toString")) {
+                    return "proxy!";
+                }
+                if (name.equals("hashCode")) {
+                    return Integer.valueOf(77);
+                }
+                if (name.equals("equals")) {
+                    return Boolean.valueOf(proxy == args[0]);
+                }
+                if (name.equals("nothing")) {
+                    throw new IllegalStateException("no");
+                }
+                return null;
+            }
+        };
+        out.append(" proxy:");
+        Greeter greeter = (Greeter) java.lang.reflect.Proxy.newProxyInstance(
+                Cases.class.getClassLoader(), new Class<?>[] {Greeter.class, Runnable.class}, handler);
+        out.append(greeter.greet("you", 2)).append(greeter.count()).append(greeter.toString())
+                .append(greeter.hashCode()).append(greeter.equals(greeter))
+                .append(greeter.equals("x"));
+        ((Runnable) greeter).run();
+        try {
+            greeter.nothing();
+        } catch (IllegalStateException e) {
+            out.append(e.getMessage());
+        }
+        Object second = java.lang.reflect.Proxy.newProxyInstance(
+                Cases.class.getClassLoader(), new Class<?>[] {Greeter.class, Runnable.class}, handler);
+        out.append(java.lang.reflect.Proxy.isProxyClass(greeter.getClass()))
+                .append(java.lang.reflect.Proxy.isProxyClass(String.class))
+                .append(java.lang.reflect.Proxy.getInvocationHandler(greeter) == handler)
+                .append(second.getClass() == greeter.getClass())
+                .append(greeter instanceof Runnable)
+                .append(greeter.getClass().getInterfaces().length)
+                .append(java.lang.reflect.Modifier.isFinal(greeter.getClass().getModifiers()));
+        try {
+            java.lang.reflect.Proxy.newProxyInstance(Cases.class.getClassLoader(),
+                    new Class<?>[] {String.class}, handler);
+        } catch (IllegalArgumentException e) {
+            out.append(" 인터페이스아님");
+        }
+        return out.toString();
+    }
 }

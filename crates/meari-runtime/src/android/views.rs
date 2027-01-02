@@ -217,6 +217,8 @@ fn shape_methods(mut class: NativeClass) -> NativeClass {
     class
 }
 
+const VIEW_GROUP_MORE: &str = "Landroid/view/ViewGroupMore;";
+
 /// 자식 뷰를 부모(자식을 담는 뷰)에 붙인다.
 pub(crate) fn add_child(runtime: &mut Runtime, parent: ObjRef, child: ObjRef) -> Result<()> {
     if !matches!(view(runtime, parent)?.widget, Widget::Group { .. }) {
@@ -232,6 +234,9 @@ pub(crate) fn add_child(runtime: &mut Runtime, parent: ObjRef, child: ObjRef) ->
         children.push(child);
     }
     runtime.request_redraw();
+    // 부모에 알린다 (`onViewAdded`와 맡겨 둔 `OnHierarchyChangeListener`).
+    let key = "childAdded(Landroid/view/ViewGroup;Landroid/view/View;)V";
+    runtime.call(VIEW_GROUP_MORE, key, &[parent.into(), child.into()])?;
     Ok(())
 }
 
@@ -254,6 +259,9 @@ fn remove_child(runtime: &mut Runtime, parent: ObjRef, child: ObjRef) -> Result<
     if removed {
         view_mut(runtime, child)?.parent = Parent::None;
         runtime.request_redraw();
+        super::announce_detached(runtime, child)?;
+        let key = "childRemoved(Landroid/view/ViewGroup;Landroid/view/View;)V";
+        runtime.call(VIEW_GROUP_MORE, key, &[parent.into(), child.into()])?;
     }
     Ok(())
 }
@@ -604,8 +612,6 @@ fn child_argument(runtime: &mut Runtime, args: &[Value]) -> Result<ObjRef> {
 
 pub(crate) fn register(runtime: &mut Runtime) -> Result<()> {
     runtime.define_class(NativeClass::interface(ATTRIBUTE_SET))?;
-    runtime.define_class(NativeClass::interface("Landroid/view/ViewParent;"))?;
-    runtime.define_class(NativeClass::interface("Landroid/view/ViewManager;"))?;
     runtime.define_class(
         NativeClass::new(inflate::ATTRIBUTES_IMPL, Some(OBJECT))
             .implements(ATTRIBUTE_SET)
@@ -655,7 +661,6 @@ pub(crate) fn register(runtime: &mut Runtime) -> Result<()> {
                     "setOnSystemUiVisibilityChangeListener",
                     "(Landroid/view/View$OnSystemUiVisibilityChangeListener;)V",
                 ),
-                ("setLongClickable", "(Z)V"),
                 ("setScrollBarStyle", "(I)V"),
                 ("setVerticalScrollBarEnabled", "(Z)V"),
                 ("setHorizontalScrollBarEnabled", "(Z)V"),
@@ -673,7 +678,6 @@ pub(crate) fn register(runtime: &mut Runtime) -> Result<()> {
                 ("setSoundEffectsEnabled", "(Z)V"),
                 ("setOverScrollMode", "(I)V"),
                 ("setSaveEnabled", "(Z)V"),
-                ("setDuplicateParentStateEnabled", "(Z)V"),
                 (
                     "setOnFocusChangeListener",
                     "(Landroid/view/View$OnFocusChangeListener;)V",
@@ -683,14 +687,6 @@ pub(crate) fn register(runtime: &mut Runtime) -> Result<()> {
                     "(Landroid/view/View$OnCreateContextMenuListener;)V",
                 ),
                 ("setElevation", "(F)V"),
-                (
-                    "addOnAttachStateChangeListener",
-                    "(Landroid/view/View$OnAttachStateChangeListener;)V",
-                ),
-                (
-                    "removeOnAttachStateChangeListener",
-                    "(Landroid/view/View$OnAttachStateChangeListener;)V",
-                ),
                 ("setForeground", "(Landroid/graphics/drawable/Drawable;)V"),
                 (
                     "setOnHoverListener",
@@ -1656,7 +1652,6 @@ pub(crate) fn register(runtime: &mut Runtime) -> Result<()> {
                 ("endViewTransition", "(Landroid/view/View;)V"),
                 ("setScrollContainer", "(Z)V"),
                 ("setClipToPadding", "(Z)V"),
-                ("setDescendantFocusability", "(I)V"),
                 (
                     "setLayoutTransition",
                     "(Landroid/animation/LayoutTransition;)V",
@@ -1664,7 +1659,6 @@ pub(crate) fn register(runtime: &mut Runtime) -> Result<()> {
                 ("requestDisallowInterceptTouchEvent", "(Z)V"),
                 ("setMotionEventSplittingEnabled", "(Z)V"),
                 ("setAlwaysDrawnWithCacheEnabled", "(Z)V"),
-                ("setChildrenDrawingOrderEnabled", "(Z)V"),
                 ("setForegroundGravity", "(I)V"),
                 (
                     "setForegroundTintList",
@@ -1956,6 +1950,16 @@ pub(crate) fn register(runtime: &mut Runtime) -> Result<()> {
             // LinearLayout은 따로 정하지 않으면 가로 방향이다.
             Widget::group(GroupKind::Linear { vertical: false })
         })
+        .method("getOrientation", "()I", |runtime, args| {
+            let vertical = matches!(
+                super::view(runtime, this(args))?.widget,
+                Widget::Group {
+                    kind: GroupKind::Linear { vertical: true },
+                    ..
+                }
+            );
+            Ok(Some(Value::Int(if vertical { VERTICAL } else { 0 })))
+        })
         .method(
             "setOrientation",
             "(I)V",
@@ -2149,39 +2153,11 @@ pub(crate) fn register(runtime: &mut Runtime) -> Result<()> {
             "TextView",
             &[
                 ("setEllipsize", "(Landroid/text/TextUtils$TruncateAt;)V"),
-                ("setMaxLines", "(I)V"),
-                ("setMinLines", "(I)V"),
                 ("setMaxWidth", "(I)V"),
                 ("setMaxHeight", "(I)V"),
                 ("setHintTextColor", "(I)V"),
                 ("setAllCaps", "(Z)V"),
-                ("setLetterSpacing", "(F)V"),
-                ("setBreakStrategy", "(I)V"),
-                ("setHyphenationFrequency", "(I)V"),
-                ("setTextScaleX", "(F)V"),
-                ("setLinksClickable", "(Z)V"),
-                ("setLineSpacing", "(FF)V"),
-                ("setIncludeFontPadding", "(Z)V"),
                 ("setHorizontallyScrolling", "(Z)V"),
-                ("setCompoundDrawablePadding", "(I)V"),
-                ("setCompoundDrawablesWithIntrinsicBounds", "(IIII)V"),
-                (
-                    "setCompoundDrawablesWithIntrinsicBounds",
-                    "(Landroid/graphics/drawable/Drawable;Landroid/graphics/drawable/Drawable;Landroid/graphics/drawable/Drawable;Landroid/graphics/drawable/Drawable;)V",
-                ),
-                (
-                    "setCompoundDrawables",
-                    "(Landroid/graphics/drawable/Drawable;Landroid/graphics/drawable/Drawable;Landroid/graphics/drawable/Drawable;Landroid/graphics/drawable/Drawable;)V",
-                ),
-                ("setCompoundDrawablesRelativeWithIntrinsicBounds", "(IIII)V"),
-                (
-                    "setCompoundDrawablesRelativeWithIntrinsicBounds",
-                    "(Landroid/graphics/drawable/Drawable;Landroid/graphics/drawable/Drawable;Landroid/graphics/drawable/Drawable;Landroid/graphics/drawable/Drawable;)V",
-                ),
-                (
-                    "setCompoundDrawablesRelative",
-                    "(Landroid/graphics/drawable/Drawable;Landroid/graphics/drawable/Drawable;Landroid/graphics/drawable/Drawable;Landroid/graphics/drawable/Drawable;)V",
-                ),
             ],
         )
         // 줄을 어떻게 나눴는지 담은 것. 메아리는 그릴 때에만 줄을 접으므로, 줄 바꿈 글자로만
@@ -2359,6 +2335,24 @@ pub(crate) fn register(runtime: &mut Runtime) -> Result<()> {
             };
             Ok(Some(Value::Int(kind)))
         })
+        // 글을 보일 때 바꿔 보이는 것 (비밀번호 가리기 등). 기억만 한다: 가리는 일은 입력 종류가 한다.
+        .method(
+            "setTransformationMethod",
+            "(Landroid/text/method/TransformationMethod;)V",
+            |runtime, args| {
+                let key = super::TAG_TRANSFORMATION;
+                super::set_extra(runtime, this(args), key, reference(args, 1))?;
+                Ok(None)
+            },
+        )
+        .method(
+            "getTransformationMethod",
+            "()Landroid/text/method/TransformationMethod;",
+            |runtime, args| {
+                let found = super::extra(runtime, this(args), super::TAG_TRANSFORMATION)?;
+                Ok(Some(Value::Ref(found)))
+            },
+        )
         .method("setSingleLine", "()V", |runtime, args| {
             with_edit(runtime, this(args), "setSingleLine", |edit| {
                 edit.single_line = true
@@ -2612,7 +2606,15 @@ pub(crate) fn register(runtime: &mut Runtime) -> Result<()> {
                     *gravity = int(args, 1);
                 }
             }),
-        ),
+        )
+        // 정하지 않았으면 폰의 기본값(위, 시작 쪽)이다.
+        .method("getGravity", "()I", |runtime, args| {
+            let gravity = match &view(runtime, this(args))?.widget {
+                Widget::Text { gravity, .. } if *gravity != 0 => *gravity,
+                _ => 0x0080_0033,
+            };
+            Ok(Some(Value::Int(gravity)))
+        }),
     )?;
     runtime.define_class(with_constructors(
         NativeClass::new(BUTTON, Some(TEXT_VIEW)),

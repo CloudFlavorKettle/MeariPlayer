@@ -122,6 +122,32 @@ public class ProgressBar extends View {
         postInvalidate();
     }
 
+    // 막대의 그림을 앱이 정하는 것: 메아리는 막대를 스스로 그리므로 기억만 한다.
+    private android.graphics.drawable.Drawable progressDrawable;
+    private android.graphics.drawable.Drawable indeterminateDrawable;
+
+    public void setProgressDrawable(android.graphics.drawable.Drawable d) {
+        progressDrawable = d;
+    }
+
+    public android.graphics.drawable.Drawable getProgressDrawable() {
+        return progressDrawable;
+    }
+
+    public void setIndeterminateDrawable(android.graphics.drawable.Drawable d) {
+        indeterminateDrawable = d;
+    }
+
+    public android.graphics.drawable.Drawable getIndeterminateDrawable() {
+        return indeterminateDrawable;
+    }
+
+    public void setInterpolator(android.content.Context context, int resID) {
+    }
+
+    public void setInterpolator(android.view.animation.Interpolator interpolator) {
+    }
+
     public synchronized boolean isIndeterminate() {
         return indeterminate;
     }

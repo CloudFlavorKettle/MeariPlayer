@@ -223,6 +223,12 @@ public abstract class Drawable {
         return false;
     }
 
+    /** 이 그릴 것의 윤곽: 자리 전체인 네모. */
+    public void getOutline(android.graphics.Outline outline) {
+        outline.setRect(getBounds());
+        outline.setAlpha(0);
+    }
+
     public void jumpToCurrentState() {
     }
 

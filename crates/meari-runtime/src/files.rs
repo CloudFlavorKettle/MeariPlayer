@@ -216,6 +216,18 @@ pub(crate) fn register(runtime: &mut Runtime) -> Result<()> {
     runtime.register_intrinsic(FILE, "isFile", "()Z", |runtime, args| {
         boolean(host_of(runtime, this(args))?.is_some_and(|host| host.is_file()))
     });
+    // 남은 자리: 이 컴퓨터의 디스크를 묻지 않고 StatFs와 같은 고정된 수를 답한다 (모두 64GB,
+    // 남은 것 32GB). 앱이 볼 수 없는 경로는 0이다.
+    for (name, bytes) in [
+        ("getTotalSpace", 64i64 << 30),
+        ("getFreeSpace", 32i64 << 30),
+        ("getUsableSpace", 32i64 << 30),
+    ] {
+        runtime.register_intrinsic(FILE, name, "()J", move |runtime, args| {
+            let known = host_of(runtime, this(args))?.is_some();
+            Ok(Some(Value::Long(if known { bytes } else { 0 })))
+        });
+    }
     runtime.register_intrinsic(FILE, "length", "()J", |runtime, args| {
         let length = host_of(runtime, this(args))?
             .and_then(|host| fs::metadata(host).ok())

@@ -1,3 +1,4 @@
+annotationsAndProxies	base3java.lang.StringSECONDS[a, b][1, 2]truefalsetruetruetrue child:fnull0123truefalse field:7none1nulljava.util.List<java.lang.String>|T|java.util.Map<java.lang.String, ? extends java.lang.Number>[]|inttruetruetruetruenull method:m210pjava.util.List<U>|U|int|java.io.IOExceptionUfalsefalse1 class:dev.meari.corelib.Cases$AnnBase<java.lang.String>|truetruejava.lang.Comparable<dev.meari.corelib.Cases$AnnBase<T>>|class java.lang.Object|Tjava.lang.Comparable<T>true00 nest:truetruenulltrueannotationsAndProxiesnulltruetrue proxy:<Greeter.greet[you, 2]>hi youx2<Greeter.count>1099511627776<Object.toString>proxy!<Object.hashCode>77<Object.equals<Object.toString>[proxy!]>true<Object.equals[x]>false<Runnable.run><Greeter.nothing>notruefalsetruetruetrue2true 인터페이스아님
 arrayCopy	[1, 2, 1, 2, 3, 4] [a, b, c] IOOBE ASE
 arrayList	19 first v5 9 false [v1, v2, v4] false IOOBE [] 0
 arrayListIteration	[8, 2] CME 3 8 true 37641
