@@ -247,17 +247,49 @@ pub(crate) fn settle(runtime: &mut Runtime) -> Result<()> {
             runtime.activity_requests.clear();
             return Ok(());
         };
-        if activity(runtime, current)?.finishing {
+        // 닫히려는 화면이 다른 화면을 열어 달라고 해 두었으면 (시작 화면이 다음 화면을 열고
+        // 자기는 닫는 방식) 그 화면부터 연다. 닫히려던 화면은 그 밑에 깔린 뒤에 치운다.
+        let finishing = activity(runtime, current)?.finishing;
+        if finishing && runtime.activity_requests.is_empty() {
             close_top(runtime, current)?;
             continue;
         }
         if runtime.activity_requests.is_empty() {
+            close_buried(runtime)?;
             return Ok(());
         }
         let (intent, request) = runtime.activity_requests.remove(0);
         start(runtime, current, intent, request)?;
     }
     Err(ErrorKind::Unsupported("화면이 끝없이 열리고 닫힙니다".into()).into())
+}
+
+/// 다른 화면 밑에 깔린 채 닫히려는 화면들을 치운다 (이미 가려져 멈춰 있으므로 끝내기만 한다).
+fn close_buried(runtime: &mut Runtime) -> Result<()> {
+    for _ in 0..64 {
+        let count = runtime.activities.len();
+        let mut buried = None;
+        for index in 0..count.saturating_sub(1) {
+            let object = runtime.activities[index];
+            if activity(runtime, object)?.finishing {
+                buried = Some((index, object));
+                break;
+            }
+        }
+        let Some((index, object)) = buried else {
+            return Ok(());
+        };
+        runtime.activities.remove(index);
+        let (gone, kept): (Vec<_>, Vec<_>) = std::mem::take(&mut runtime.dialogs)
+            .into_iter()
+            .partition(|window| window.owner == Some(object));
+        runtime.dialogs = kept;
+        for window in gone {
+            super::view_mut(runtime, window.view)?.parent = super::Parent::None;
+        }
+        lifecycle(runtime, object, "onDestroy()V")?;
+    }
+    Ok(())
 }
 
 /// 맨 위 화면을 닫고 아래 화면을 다시 보인다.
@@ -1085,6 +1117,7 @@ pub(crate) fn activity_methods(class: NativeClass) -> NativeClass {
             },
         )
         // 화면을 이 앱에 묶어 두기(아이 잠금 같은 것): 창은 언제나 닫을 수 있다.
+        .method("setFinishOnTouchOutside", "(Z)V", |_, _| Ok(None))
         .method("startLockTask", "()V", |runtime, _| {
             runtime.notice("Activity.startLockTask");
             Ok(None)

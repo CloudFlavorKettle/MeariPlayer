@@ -11,7 +11,7 @@ public final class Host {
 
     /** 앱 창 안쪽의 너비(픽셀). 아직 한 번도 그리지 않았으면 기본 창 크기. */
     /** 맨 위 화면의 내용 뷰. 없으면 빈 뷰. */
-    public static native android.view.View decorView();
+    public static native android.view.View decorView(android.view.Window window);
 
     // ---- 데이터베이스 (값의 모양: null, String, byte[], 길이 1인 long[]·double[]) ----
 

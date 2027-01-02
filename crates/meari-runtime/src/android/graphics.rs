@@ -1276,6 +1276,21 @@ fn register_bitmap(runtime: &mut Runtime) {
         let height = pixmap.borrow().height();
         Ok(Some(Value::Int(height)))
     });
+    // 그림을 PNG 파일의 내용으로 (`Bitmap.compress`의 밑).
+    runtime.register_intrinsic(BITMAP, "nPng", "()[B", |runtime, args| {
+        let pixmap = pixmap_of(runtime, Some(this(args)))?;
+        let Some(bytes) = crate::icon::png_bytes(&pixmap.borrow()) else {
+            return Ok(Some(Value::NULL));
+        };
+        let class = runtime.find_class("[B")?;
+        let array = runtime.new_array(class, bytes.len() as i32)?;
+        if let Some(ArrayData::Byte(slots)) = runtime.array_mut(array) {
+            for (slot, byte) in slots.iter_mut().zip(&bytes) {
+                *slot = *byte as i8;
+            }
+        }
+        Ok(Some(array.into()))
+    });
     runtime.register_intrinsic(BITMAP, "getPixel", "(II)I", |runtime, args| {
         let pixmap = pixmap_of(runtime, Some(this(args)))?;
         let pixel = pixmap.borrow().pixel(int(args, 1), int(args, 2));

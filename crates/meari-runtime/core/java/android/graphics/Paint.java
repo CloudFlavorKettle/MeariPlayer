@@ -402,6 +402,21 @@ public class Paint {
     }
 
     private ColorFilter colorFilter;
+    private MaskFilter maskFilter;
+
+    /** 가장자리를 바꾸는 거르개(흐리게 등). 기억만 한다. */
+    public MaskFilter setMaskFilter(MaskFilter filter) {
+        if (filter != null && maskFilter == null) {
+            dev.meari.android.Host.notice("Paint.setMaskFilter");
+        }
+        maskFilter = filter;
+        return filter;
+    }
+
+    public MaskFilter getMaskFilter() {
+        return maskFilter;
+    }
+
     /** 그림에 입힐 색이 있는가, 그 색. 런타임이 그림을 그릴 때 읽는다 (이름을 바꾸지 말 것). */
     private boolean tinted;
     private int tint;

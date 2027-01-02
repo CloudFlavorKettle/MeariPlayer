@@ -10,6 +10,42 @@ public final class Bitmap {
         ALPHA_8, RGB_565, ARGB_4444, ARGB_8888
     }
 
+    /** 그림을 파일로 적을 때의 형식. */
+    public enum CompressFormat {
+        JPEG, PNG, WEBP
+    }
+
+    private static boolean toldFormat;
+
+    private native byte[] nPng();
+
+    /**
+     * 그림을 파일의 내용으로 적는다. 메아리가 적을 줄 아는 형식은 PNG뿐이라, 다른 형식을
+     * 달라고 해도 PNG로 적는다 (quality는 보지 않는다).
+     */
+    public boolean compress(CompressFormat format, int quality, java.io.OutputStream stream) {
+        if (stream == null) {
+            throw new NullPointerException();
+        }
+        if (quality < 0 || quality > 100) {
+            throw new IllegalArgumentException("quality must be 0..100");
+        }
+        if (format != CompressFormat.PNG && !toldFormat) {
+            toldFormat = true;
+            dev.meari.android.Host.notice("Bitmap.compress " + format + " (PNG로 적는다)");
+        }
+        byte[] bytes = nPng();
+        if (bytes == null) {
+            return false;
+        }
+        try {
+            stream.write(bytes);
+        } catch (java.io.IOException e) {
+            return false;
+        }
+        return true;
+    }
+
     private Config config;
     private boolean recycled;
 

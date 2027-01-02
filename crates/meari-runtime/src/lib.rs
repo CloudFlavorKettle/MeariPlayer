@@ -38,7 +38,7 @@ mod value;
 
 pub use android::parts::{Clipboard, MemoryClipboard};
 pub use android::screens::Touch;
-pub use app::{default_data_root, keys, App};
+pub use app::{default_data_root, keys, set_first_window_size, window_size_for, App};
 pub use class::{Body, Class, ClassId, Element, Kind, Method, MethodId, NativeClass, NativeFn};
 pub use error::{Error, ErrorKind, Result};
 pub use heap::{ArrayData, Memory, Native, Object};

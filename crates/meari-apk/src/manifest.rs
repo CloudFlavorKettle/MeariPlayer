@@ -7,6 +7,7 @@ const ATTR_LABEL: u32 = 0x0101_0001;
 const ATTR_ICON: u32 = 0x0101_0002;
 const ATTR_NAME: u32 = 0x0101_0003;
 const ATTR_AUTHORITIES: u32 = 0x0101_0018;
+const ATTR_SCREEN_ORIENTATION: u32 = 0x0101_001e;
 const ATTR_VALUE: u32 = 0x0101_0024;
 const ATTR_RESOURCE: u32 = 0x0101_0025;
 const ATTR_TARGET_ACTIVITY: u32 = 0x0101_0202;
@@ -49,6 +50,9 @@ pub struct Activity {
     pub theme: Option<Value>,
     /// 이 Activity에 적어 둔 이름 붙은 값들 (`<meta-data android:name=… android:value=…>`).
     pub meta_data: Vec<(String, Value)>,
+    /// 이 화면이 바라는 방향 (`android:screenOrientation`): 가로로만이면 `Some(true)`,
+    /// 세로로만이면 `Some(false)`, 상관없으면 `None`.
+    pub landscape: Option<bool>,
 }
 
 impl Manifest {
@@ -92,6 +96,16 @@ impl Manifest {
                 class_name: resolve_class_name(&package, name),
                 is_launcher: is_launcher(element),
                 theme: element.android_attr(ATTR_THEME, "theme").cloned(),
+                landscape: match element
+                    .android_attr(ATTR_SCREEN_ORIENTATION, "screenOrientation")
+                    .and_then(Value::as_int)
+                {
+                    // landscape, sensorLandscape, reverseLandscape, userLandscape
+                    Some(0 | 6 | 8 | 11) => Some(true),
+                    // portrait, sensorPortrait, reversePortrait, userPortrait
+                    Some(1 | 7 | 9 | 12) => Some(false),
+                    _ => None,
+                },
                 meta_data: element
                     .children_named("meta-data")
                     .filter_map(|meta| {
@@ -160,6 +174,17 @@ impl Manifest {
     /// 앱을 실행하면 처음 띄울 Activity. 런처 Activity가 여럿이면 먼저 나온 것.
     pub fn launcher_activity(&self) -> Option<&Activity> {
         self.activities.iter().find(|a| a.is_launcher)
+    }
+
+    /// 앱의 창 크기: 시작 화면이 가로로만(또는 세로로만) 보이기를 바라는데 `size`가 그 반대로
+    /// 길면 너비와 높이를 바꾼다 (폰을 돌려 잡는 것과 같다).
+    pub fn window_size(&self, size: (i32, i32)) -> (i32, i32) {
+        let (width, height) = size;
+        match self.launcher_activity().and_then(|a| a.landscape) {
+            Some(true) if height > width => (height, width),
+            Some(false) if width > height => (height, width),
+            _ => size,
+        }
     }
 }
 

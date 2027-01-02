@@ -149,13 +149,13 @@ public class Window {
 
     /** 창의 맨 바깥 뷰. 메아리에서는 화면의 내용 뷰(없으면 빈 뷰)다. */
     public View getDecorView() {
-        View decor = Host.decorView();
+        View decor = Host.decorView(this);
         // 아직 화면을 정하지 않았으면 화면을 담는 틀이 맨 바깥 뷰다.
         return decor != null ? decor : Host.contentFrame(this);
     }
 
     public View peekDecorView() {
-        return Host.decorView();
+        return Host.decorView(this);
     }
 
     public void setNavigationBarColor(int color) {

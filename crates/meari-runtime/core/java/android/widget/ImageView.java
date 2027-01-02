@@ -39,6 +39,14 @@ public class ImageView extends View {
             }
         }
         int source = Host.attrResource(attrs, "src");
+        if (source == 0 && attrs != null && attrs.getAttributeValue(
+                "http://schemas.android.com/apk/res/android", "src") != null) {
+            // 그림을 테마의 값으로 적은 것(`?attr/…`): 테마에서 찾는다.
+            android.content.res.TypedArray values =
+                    context.obtainStyledAttributes(attrs, new int[] {android.R.attr.src});
+            source = values.getResourceId(0, 0);
+            values.recycle();
+        }
         if (source != 0) {
             // 앱이 재정의한 setImageResource를 거치지 않는다: 앱의 클래스는 아직 만들어지는
             // 중이라 자기 필드를 쓸 수 없다 (폰에서도 생성자는 그림을 바로 단다).

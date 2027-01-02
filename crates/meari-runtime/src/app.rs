@@ -43,6 +43,32 @@ fn package_is_safe(package: &str) -> bool {
         })
 }
 
+/// 앞으로 여는 앱이 처음에 보게 될 창 크기. (0, 0)이면 기본 크기다.
+static FIRST_WINDOW_SIZE: std::sync::Mutex<(i32, i32)> = std::sync::Mutex::new((0, 0));
+
+/// 앞으로 여는 앱의 창 크기를 미리 알려 둔다 (창 안쪽의 너비와 높이). 앱은 첫 화면을 만들 때
+/// 이미 이 크기를 본다. 알려 두지 않으면 480×360이다. 앱을 열기 전에 부른다.
+pub fn set_first_window_size(width: i32, height: i32) {
+    if let Ok(mut size) = FIRST_WINDOW_SIZE.lock() {
+        *size = (width.max(0), height.max(0));
+    }
+}
+
+/// 이 앱을 띄울 창의 크기: 앱이 가로로만(또는 세로로만) 보이기를 바라는데 `size`가 그 반대로
+/// 길면 너비와 높이를 바꾼 것. 앱 파일을 읽지 못하면 `size` 그대로다.
+pub fn window_size_for(path: impl AsRef<Path>, size: (i32, i32)) -> (i32, i32) {
+    Apk::open(path)
+        .and_then(|mut apk| apk.manifest())
+        .map_or(size, |manifest| manifest.window_size(size))
+}
+
+fn first_window_size() -> (i32, i32) {
+    match FIRST_WINDOW_SIZE.lock().map(|size| *size) {
+        Ok((width, height)) if width > 0 && height > 0 => (width, height),
+        _ => (480, 360),
+    }
+}
+
 impl App {
     /// APK 파일을 열어 시작 Activity를 만들고 `onCreate`까지 실행한다.
     /// 앱의 파일은 [`default_data_root`] 아래에 둔다.
@@ -137,6 +163,12 @@ impl App {
             manifest.version_code.unwrap_or(0),
             manifest.version_name.clone(),
         );
+        // 창의 크기를 화면을 만들기 전에 알려 둔다: 앱이 onCreate에서 화면 크기를 묻고,
+        // 화면 방향별로 따로 둔 화면 파일(layout-port 등)도 이때 골라진다.
+        let (width, height) = first_window_size();
+        runtime.set_window_size(width, height);
+        let mut resources = resources;
+        resources.set_portrait(height > width);
         runtime.set_resources(resources);
         runtime.set_launcher_activity(&launcher.class_name);
         for activity in &manifest.activities {

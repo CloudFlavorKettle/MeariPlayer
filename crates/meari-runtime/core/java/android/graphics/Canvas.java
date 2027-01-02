@@ -215,6 +215,23 @@ public class Canvas {
     private native void nDrawBitmap(Bitmap bitmap, int srcLeft, int srcTop, int srcRight,
             int srcBottom, float left, float top, float right, float bottom, Paint paint);
 
+    /** 적어 둔 그리기를 다시 그린다 (메아리에서는 그려 둔 그림을 그린다). */
+    public void drawPicture(Picture picture) {
+        if (picture.recorded() != null) {
+            drawBitmap(picture.recorded(), 0, 0, null);
+        }
+    }
+
+    public void drawPicture(Picture picture, RectF dst) {
+        if (picture.recorded() != null) {
+            drawBitmap(picture.recorded(), null, dst, null);
+        }
+    }
+
+    public void drawPicture(Picture picture, Rect dst) {
+        drawPicture(picture, new RectF(dst));
+    }
+
     public void drawBitmap(Bitmap bitmap, float left, float top, Paint paint) {
         int width = bitmap.getWidth();
         int height = bitmap.getHeight();

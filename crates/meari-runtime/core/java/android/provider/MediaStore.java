@@ -22,6 +22,20 @@ public final class MediaStore {
             private Media() {
             }
 
+            /** 그 주소의 사진. 메아리에는 사진첩이 없어서 앱 자신의 자료 창구나 파일만 열린다. */
+            public static android.graphics.Bitmap getBitmap(
+                    android.content.ContentResolver resolver, Uri uri)
+                    throws java.io.FileNotFoundException, java.io.IOException {
+                java.io.InputStream in = resolver.openInputStream(uri);
+                try {
+                    return android.graphics.BitmapFactory.decodeStream(in);
+                } finally {
+                    if (in != null) {
+                        in.close();
+                    }
+                }
+            }
+
             public static final Uri INTERNAL_CONTENT_URI =
                     Uri.parse("content://media/internal/images/media");
             public static final Uri EXTERNAL_CONTENT_URI =

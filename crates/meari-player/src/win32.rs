@@ -82,6 +82,9 @@ pub fn open_app_window(path: &Path, size: (i32, i32)) -> Result<(), String> {
     // 관리 창의 목록에 넣는다. 켜지지 않는 앱도 목록에 있어야 그 까닭을 볼 수 있다.
     // 넣지 못해도 앱 실행은 계속한다.
     let _ = Library::load(root.as_deref()).add(path);
+    // 가로로만 보이려는 앱에 세로로 긴 창을 주면(또는 그 반대면) 창을 돌려 준다.
+    let size = meari_runtime::window_size_for(path, size);
+    meari_runtime::set_first_window_size(size.0, size.1);
     let mut app = App::open(path).map_err(|error| {
         journal.failure(&error);
         error.to_string()

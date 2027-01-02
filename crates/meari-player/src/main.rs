@@ -624,6 +624,10 @@ fn cmd_run(path: &str, options: RunOptions) -> Result<(), Box<dyn std::error::Er
         .steps
         .iter()
         .any(|step| matches!(step, Step::Wait(_)));
+    // 가로로만 보이려는 앱에 세로로 긴 창을 주면(또는 그 반대면) 창을 돌려 준다.
+    let mut options = options;
+    options.size = meari_runtime::window_size_for(path, options.size);
+    meari_runtime::set_first_window_size(options.size.0, options.size.1);
     let app = if timed {
         App::open_with_manual_clock(path, meari_runtime::default_data_root().as_deref())?
     } else {

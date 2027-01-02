@@ -161,7 +161,9 @@ pub(crate) fn resource_file(runtime: &Runtime, id: u32) -> Option<(String, u16)>
                 .iter()
                 .filter(|(config, _)| config.language.is_empty())
         };
-        let (config, value) = meari_apk::resources::base_variant(variants)
+        let (config, value) = resources
+            .oriented(variants)
+            .or_else(|| meari_apk::resources::base_variant(variants))
             .or_else(|| {
                 plain()
                     .filter(|(config, _)| {
@@ -251,6 +253,31 @@ pub(crate) fn decode_image(data: &[u8], density: u16) -> Option<Pixmap> {
         }
     }
     Pixmap::from_pixels(small_w as i32, small_h as i32, small)
+}
+
+/// `View.getDrawingCache`: 뷰가 그려진 모습. 메아리가 그림으로 쥐고 있는 것(바탕색, 바탕 그림,
+/// `onDraw`가 마지막으로 그린 것)만 겹쳐 준다: 글자·단추 같은 기본 뷰와 자식 뷰들은 창에 바로
+/// 그려져서 담기지 않는다. 스스로 그린 적이 없는 뷰에는 null이다.
+pub(crate) fn snapshot(runtime: &mut Runtime, object: ObjRef) -> Result<Option<Value>> {
+    use crate::pixmap::Clip;
+    let data = super::view(runtime, object)?;
+    let (width, height) = (data.frame.width, data.frame.height);
+    let layers = [data.backdrop_picture.clone(), data.picture.clone()];
+    if layers.iter().all(Option::is_none) {
+        runtime.notice("View.getDrawingCache (스스로 그리는 뷰가 아니면 없다고 답한다)");
+        return Ok(Some(Value::NULL));
+    }
+    let Some(mut pixmap) = Pixmap::new(width, height, data.background.unwrap_or(0)) else {
+        return Ok(Some(Value::NULL));
+    };
+    let whole = Clip::new(0, 0, width, height);
+    for layer in layers.iter().flatten() {
+        let layer = layer.borrow();
+        let to = (0.0, 0.0, layer.width() as f32, layer.height() as f32);
+        pixmap.draw_pixmap(&layer, layer.bounds(), to, 255, whole);
+    }
+    let bitmap = new_bitmap(runtime, pixmap)?;
+    Ok(Some(bitmap.into()))
 }
 
 /// 그림을 쥔 `Bitmap` 객체를 만든다.
@@ -383,7 +410,11 @@ fn theme_item(runtime: &Runtime, styles: &[u32], attribute: u32) -> Option<ResVa
 
 /// 값 하나를 (값, 가리키던 리소스 번호)로. 테마 속성을 가리키는 값(`?attr/…`)은 테마에서
 /// 찾아 바꾸고, 리소스를 가리키는 값은 그 리소스의 값으로 바꾼다.
-fn through_theme(runtime: &Runtime, styles: &[u32], value: &ResValue) -> (Option<ResValue>, u32) {
+pub(crate) fn through_theme(
+    runtime: &Runtime,
+    styles: &[u32],
+    value: &ResValue,
+) -> (Option<ResValue>, u32) {
     let mut value = value.clone();
     for _ in 0..16 {
         match value {
@@ -418,7 +449,7 @@ fn theme_of(runtime: &mut Runtime, context: ObjRef) -> Result<Option<ObjRef>> {
 }
 
 /// 그 Context에 입혀진 테마의 스타일들.
-fn theme_styles(runtime: &mut Runtime, context: Option<ObjRef>) -> Result<Vec<u32>> {
+pub(crate) fn theme_styles(runtime: &mut Runtime, context: Option<ObjRef>) -> Result<Vec<u32>> {
     let Some(context) = context else {
         return Ok(Vec::new());
     };
@@ -445,6 +476,151 @@ fn style_item(runtime: &Runtime, style: u32, attribute: u32) -> Option<ResValue>
         return None;
     }
     theme_item(runtime, &[style], attribute)
+}
+
+/// 글자 모양 묶음(`textAppearance` 스타일)에서 메아리가 그릴 줄 아는 것을 꺼낸다: (글자색, 글자
+/// 크기). 값이 테마를 가리키면 그 Context의 테마에서 찾고, 상태별 색이면 평소의 색을 쓴다.
+pub(crate) fn text_appearance(
+    runtime: &mut Runtime,
+    context: Option<ObjRef>,
+    style: u32,
+) -> Result<(Option<u32>, Option<i32>)> {
+    if style == 0 {
+        return Ok((None, None));
+    }
+    let styles = theme_styles(runtime, context)?;
+    let (color, size) = appearance_items(runtime, style);
+    let color = match color {
+        Some(value) => text_color(runtime, &styles, &value)?,
+        None => None,
+    };
+    let size = size
+        .and_then(|value| through_theme(runtime, &styles, &value).0)
+        .and_then(|value| super::inflate::pixels_of(&value))
+        .map(|size| size.max(1));
+    Ok((color, size))
+}
+
+/// 글자 모양 묶음과 물려받은 것들에서 (글자색, 글자 크기)로 적힌 값을 찾는다. 요즘 앱의 묶음은
+/// 거의 안드로이드 자체의 묶음을 물려받기만 하므로, 거기에 닿으면 아래 표에서 찾는다.
+fn appearance_items(runtime: &Runtime, style: u32) -> (Option<ResValue>, Option<ResValue>) {
+    const ATTR_TEXT_SIZE: u32 = 0x0101_0095;
+    const ATTR_TEXT_COLOR: u32 = 0x0101_0098;
+    let resources = runtime.resources();
+    let (mut color, mut size) = (None, None);
+    let mut id = style;
+    for _ in 0..64 {
+        if id >> 24 == 0x01 {
+            if let Some((_, points, tone)) = PLATFORM_TEXT.iter().find(|(known, ..)| *known == id) {
+                size = size.or(Some(ResValue::Int(*points)));
+                if *tone != 0 {
+                    color = color.or(Some(ResValue::Other {
+                        data_type: 2,
+                        data: *tone,
+                    }));
+                }
+            }
+            break;
+        }
+        let Some(ResValue::Bag { parent, items }) = resources.get(id) else {
+            break;
+        };
+        let own = |attribute: u32| {
+            items
+                .iter()
+                .find(|(key, _)| *key == attribute)
+                .map(|(_, value)| value.clone())
+        };
+        color = color.or_else(|| own(ATTR_TEXT_COLOR));
+        size = size.or_else(|| own(ATTR_TEXT_SIZE));
+        if *parent == 0 || (color.is_some() && size.is_some()) {
+            break;
+        }
+        id = *parent;
+    }
+    (color, size)
+}
+
+/// 테마의 글자색 속성들: 보통 글자, 덜 중요한 글자, 바탕이 반대일 때의 글자.
+const TONE_PRIMARY: u32 = 0x0101_0036;
+const TONE_SECONDARY: u32 = 0x0101_0038;
+const TONE_INVERSE: u32 = 0x0101_0039;
+
+/// 안드로이드 자체의 글자 모양 묶음 (`android.R.style.TextAppearance…`): (번호, 글자 크기,
+/// 글자색을 정하는 테마 속성). 크기는 머티리얼 디자인이 공개한 글자 크기 표의 값이다.
+const PLATFORM_TEXT: &[(u32, i32, u32)] = &[
+    (16973886, 16, 0),               // TextAppearance
+    (16973890, 22, TONE_PRIMARY),    // Large
+    (16973892, 18, TONE_SECONDARY),  // Medium
+    (16973894, 14, TONE_SECONDARY),  // Small
+    (16974255, 22, TONE_PRIMARY),    // DeviceDefault.Large
+    (16974257, 18, TONE_SECONDARY),  // DeviceDefault.Medium
+    (16974259, 14, TONE_SECONDARY),  // DeviceDefault.Small
+    (16974317, 16, TONE_PRIMARY),    // Material
+    (16974318, 14, TONE_PRIMARY),    // Button
+    (16974319, 14, TONE_PRIMARY),    // Body2
+    (16974320, 14, TONE_PRIMARY),    // Body1
+    (16974321, 12, TONE_SECONDARY),  // Caption
+    (16974322, 20, TONE_PRIMARY),    // DialogWindowTitle
+    (16974323, 112, TONE_SECONDARY), // Display4
+    (16974324, 56, TONE_SECONDARY),  // Display3
+    (16974325, 45, TONE_SECONDARY),  // Display2
+    (16974326, 34, TONE_SECONDARY),  // Display1
+    (16974327, 24, TONE_PRIMARY),    // Headline
+    (16974328, 16, TONE_INVERSE),    // Inverse
+    (16974329, 22, TONE_PRIMARY),    // Large
+    (16974330, 22, TONE_INVERSE),    // Large.Inverse
+    (16974331, 18, TONE_SECONDARY),  // Medium
+    (16974332, 18, TONE_INVERSE),    // Medium.Inverse
+    (16974333, 16, TONE_PRIMARY),    // Menu
+    (16974340, 14, TONE_SECONDARY),  // SearchResult.Subtitle
+    (16974341, 18, TONE_PRIMARY),    // SearchResult.Title
+    (16974342, 14, TONE_SECONDARY),  // Small
+    (16974343, 14, TONE_INVERSE),    // Small.Inverse
+    (16974344, 16, TONE_PRIMARY),    // Subhead
+    (16974345, 20, TONE_PRIMARY),    // Title
+    (16974346, 20, TONE_PRIMARY),    // WindowTitle
+    (16974347, 16, TONE_PRIMARY),    // Widget
+    (16974348, 14, TONE_PRIMARY),    // Widget.ActionBar.Menu
+    (16974349, 16, TONE_SECONDARY),  // Widget.ActionBar.Subtitle
+    (16974350, 16, TONE_INVERSE),    // Widget.ActionBar.Subtitle.Inverse
+    (16974351, 20, TONE_PRIMARY),    // Widget.ActionBar.Title
+    (16974352, 20, TONE_INVERSE),    // Widget.ActionBar.Title.Inverse
+    (16974353, 16, TONE_SECONDARY),  // Widget.ActionMode.Subtitle
+    (16974354, 16, TONE_INVERSE),    // Widget.ActionMode.Subtitle.Inverse
+    (16974355, 20, TONE_PRIMARY),    // Widget.ActionMode.Title
+    (16974356, 20, TONE_INVERSE),    // Widget.ActionMode.Title.Inverse
+    (16974357, 14, TONE_PRIMARY),    // Widget.Button
+    (16974359, 16, TONE_PRIMARY),    // Widget.DropDownItem
+    (16974360, 16, TONE_PRIMARY),    // Widget.EditText
+    (16974362, 16, TONE_PRIMARY),    // Widget.PopupMenu
+    (16974363, 16, TONE_PRIMARY),    // Widget.PopupMenu.Large
+    (16974364, 14, TONE_SECONDARY),  // Widget.PopupMenu.Small
+    (16974365, 14, TONE_PRIMARY),    // Widget.TabWidget
+    (16974366, 16, TONE_PRIMARY),    // Widget.TextView
+    (16974367, 16, TONE_PRIMARY),    // Widget.TextView.PopupMenu
+    (16974368, 16, TONE_PRIMARY),    // Widget.TextView.SpinnerItem
+    (16974369, 16, TONE_SECONDARY),  // Widget.Toolbar.Subtitle
+    (16974370, 20, TONE_PRIMARY),    // Widget.Toolbar.Title
+];
+
+/// 글자색으로 적힌 값을 색으로: 색 그대로이거나, 테마를 거치거나, 상태별 색의 평소 색.
+pub(crate) fn text_color(
+    runtime: &mut Runtime,
+    styles: &[u32],
+    value: &ResValue,
+) -> Result<Option<u32>> {
+    let (found, reference) = through_theme(runtime, styles, value);
+    Ok(match found {
+        Some(ResValue::Color(color)) => Some(color),
+        Some(ResValue::String(path)) if path.starts_with("res/") && reference != 0 => {
+            match default_color(runtime, reference as i32)? {
+                Some(Value::Int(color)) if color != 0 => Some(color as u32),
+                _ => None,
+            }
+        }
+        _ => None,
+    })
 }
 
 /// 값이 가리키는 스타일의 번호 (`@style/…`, 또는 테마를 거쳐 `?attr/…`).

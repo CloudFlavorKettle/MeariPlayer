@@ -204,7 +204,45 @@ pub fn render(
     }
     super::graphics::prepare(runtime, root, 0)?;
     settle_taps(runtime, canvas, root)?;
+    // 고칠 때 쓰는 것: 환경 변수 MEARI_TREE가 있으면 뷰들의 클래스와 자리를 표준 오류에 적는다.
+    if std::env::var_os("MEARI_TREE").is_some() {
+        for &screen in &runtime.activities {
+            let class = &runtime.class(runtime.class_of(screen)).descriptor;
+            eprintln!("화면 {class}");
+        }
+        print_tree(runtime, root, 0);
+    }
     draw(runtime, canvas, root, None, 0)
+}
+
+/// 뷰 트리를 표준 오류에 적는다 (클래스, 자리와 크기, 보이는지).
+fn print_tree(runtime: &Runtime, object: ObjRef, depth: usize) {
+    let Ok(data) = view(runtime, object) else {
+        return;
+    };
+    if depth > MAX_DEPTH {
+        return;
+    }
+    let class = &runtime.class(runtime.class_of(object)).descriptor;
+    let frame = data.frame;
+    let shown = match data.visibility {
+        Visibility::Visible => "",
+        Visibility::Invisible => " (숨김)",
+        Visibility::Gone => " (없음)",
+    };
+    eprintln!(
+        "{}{class} ({}, {}) {}x{}{shown}",
+        "  ".repeat(depth),
+        frame.x,
+        frame.y,
+        frame.width,
+        frame.height
+    );
+    if let Widget::Group { children, .. } = &data.widget {
+        for &child in children {
+            print_tree(runtime, child, depth + 1);
+        }
+    }
 }
 
 /// 이 뷰 아래의 뷰들이 가진 `ViewTreeObserver`를 모두 부른다 (자리 잡음·그리기 직전 알림).

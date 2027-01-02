@@ -25,6 +25,8 @@ public final class FragmentManagerImpl extends FragmentManager {
     /** 화면마다의 관리자. 화면이 닫히면 뺀다. */
     private static final HashMap<Activity, FragmentManagerImpl> MANAGERS =
             new HashMap<Activity, FragmentManagerImpl>();
+    /** 화면마다 지금까지 와 있는 상태 (관리자가 아직 없는 화면의 것도 적어 둔다). */
+    private static final HashMap<Activity, Integer> STATES = new HashMap<Activity, Integer>();
 
     final Activity activity;
     /** 조각 안의 조각을 맡은 관리자이면 그 바깥 조각. */
@@ -55,6 +57,11 @@ public final class FragmentManagerImpl extends FragmentManager {
         FragmentManagerImpl manager = MANAGERS.get(activity);
         if (manager == null) {
             manager = new FragmentManagerImpl(activity, null);
+            // 화면이 이미 떠 있는 뒤에 처음 찾은 것이면, 화면이 와 있는 상태에서 시작한다.
+            Integer reached = STATES.get(activity);
+            if (reached != null) {
+                manager.state = reached.intValue();
+            }
             MANAGERS.put(activity, manager);
         }
         return manager;
@@ -63,6 +70,11 @@ public final class FragmentManagerImpl extends FragmentManager {
     /** 화면이 이 상태가 됐다. 조각들을 따라 옮긴다. */
     public static void dispatch(Activity activity, int state) {
         FragmentManagerImpl manager = MANAGERS.get(activity);
+        if (state == Fragment.INITIALIZING) {
+            STATES.remove(activity);
+        } else {
+            STATES.put(activity, Integer.valueOf(state));
+        }
         if (manager == null) {
             return;
         }

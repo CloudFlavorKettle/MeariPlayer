@@ -24,6 +24,7 @@ pub(crate) const ATTRIBUTES_IMPL: &str = "Lmeari/android/XmlAttributes;";
 const MAX_DEPTH: usize = 64;
 
 // `android.R.attr`의 번호들.
+const ATTR_TEXT_APPEARANCE: u32 = 0x0101_0034;
 const ATTR_TEXT_SIZE: u32 = 0x0101_0095;
 const ATTR_TEXT_COLOR: u32 = 0x0101_0098;
 const ATTR_GRAVITY: u32 = 0x0101_00af;
@@ -130,6 +131,7 @@ fn left_to_right(id: u32) -> u32 {
 
 /// 이름만 있고 번호가 없는 속성(일부 도구가 만든 파일)을 위한 이름표.
 const NAMES: &[(&str, u32)] = &[
+    ("textAppearance", ATTR_TEXT_APPEARANCE),
     ("textSize", ATTR_TEXT_SIZE),
     ("textColor", ATTR_TEXT_COLOR),
     ("gravity", ATTR_GRAVITY),
@@ -837,6 +839,26 @@ pub(crate) fn apply_attributes(
             value: value_of(runtime, &attribute.value),
         });
     }
+    // 테마의 값으로 적힌 것(`?attr/…`)은 이 뷰의 Context의 테마에서 찾아 바꾼다.
+    let is_themed = |item: &Item| matches!(item.value, Some(ResValue::Other { data_type: 2, .. }));
+    let context = view(runtime, object)?.context;
+    let mut theme = Vec::new();
+    if items.iter().any(is_themed) {
+        theme = super::parts::theme_styles(runtime, context)?;
+        for item in items.iter_mut().filter(|item| is_themed(item)) {
+            let Some(value) = item.value.take() else {
+                continue;
+            };
+            let (found, reference) = super::parts::through_theme(runtime, &theme, &value);
+            item.text = match &found {
+                Some(ResValue::String(text)) => Some(text.clone()),
+                _ => None,
+            };
+            item.reference = (reference != 0).then_some(reference);
+            // 테마에 없는 값(안드로이드 자체의 테마가 정해 주는 것)은 그대로 두어 이름이 적히게 한다.
+            item.value = found.or(Some(value));
+        }
+    }
     for attribute in &items {
         // 이름이 있으면 이름으로 찾는다 (번호는 이름이 없는 파일에서만 쓴다).
         let id = NAMES
@@ -883,6 +905,27 @@ pub(crate) fn apply_attributes(
                 )?;
                 if let Some(Value::Ref(Some(drawable))) = made {
                     super::views::set_backdrop(runtime, object, Some(drawable))?;
+                }
+                continue;
+            }
+        }
+        // 글자 모양 묶음: 그 스타일의 글자색과 크기를, 아직 정해지지 않은 것만 채운다.
+        if let (Some(ATTR_TEXT_APPEARANCE), Some(style)) = (id, attribute.reference) {
+            let (new_color, new_size) = super::parts::text_appearance(runtime, context, style)?;
+            if let Widget::Text { size, color, .. } = &mut view_mut(runtime, object)?.widget {
+                *color = color.or(new_color);
+                *size = size.or(new_size);
+            }
+            continue;
+        }
+        // 상태별 색(눌렸을 때 다른 색 등)으로 적힌 글자색은 평소의 색을 쓴다.
+        if let (Some(ATTR_TEXT_COLOR), Some(ResValue::String(_)), Some(target)) =
+            (id, &attribute.value, attribute.reference)
+        {
+            let reference = ResValue::Reference(target);
+            if let Some(found) = super::parts::text_color(runtime, &theme, &reference)? {
+                if let Widget::Text { color, .. } = &mut view_mut(runtime, object)?.widget {
+                    *color = Some(found);
                 }
                 continue;
             }

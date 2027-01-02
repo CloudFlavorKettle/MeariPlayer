@@ -209,6 +209,7 @@ cargo run -- run tests/fixtures/alarm.apk --headless --click 240,120 --notificat
 cargo run -- run tests/fixtures/stack.apk --headless --size 360x640
                                                            # 화면 크기를 정한다 (기본 480x360)
 MEARI_GC_STRESS=1 cargo test                 # 쓰레기 수집을 기회마다 돌리며 테스트 (=reuse도 있다)
+MEARI_TREE=1 cargo run -- run 앱.apk --headless          # 고칠 때: 그릴 때마다 쌓인 화면과 뷰들의 클래스·자리를 표준 오류에 적는다
 cargo build && target\debug\meariw                        # 관리 창 (윈도우). `meari manager`도 같다
 cargo build && target\debug\meari register                 # .apk 더블클릭 등록 (윈도우)
 target\debug\meari unregister                              # 등록 해제
@@ -545,6 +546,61 @@ ARM 번역, .so 로딩, OpenGL ES, 구글 플레이 서비스, 게임 호환, �
     `View.measure`·`layout` 19, `Context.getApplicationInfo` 22.
   - 다음에 넓힌다면: `java.util.concurrent`와 약한 참조가 가장 많은 앱의 첫 걸림돌이다 (AndroidX를
     담아 온 앱은 거의 모두 여기서 멈춘다). 그다음이 리플렉션의 생성자, 색의 흐름, 움직임이다.
+
+### 켜진 앱들 눌러 보며 고치기 (완료)
+- 켜지는 앱 81개의 첫 화면을 폰 모양 창의 Wine에서 모두 찍어 훑어보고, 틀린 것을 고쳤다. 받아 둔
+  97개 가운데 오류 없이 켜지는 수는 81 그대로지만, "켜지기만 하고 빈 화면"이던 앱들이 내용을 보인다.
+  모두 F-Droid의 오픈소스 앱이고 저장소에 넣지 않는다.
+- 새로 되는 앱:
+  - Acrylic Paint(`anupam.acrylic`. 그림판): 시작 화면 → 안내 대화 상자 → 끌면 선이 그려지고, 메뉴 키의
+    "Save"가 그림을 공유 저장소(`sdcard/Acrylic Paint/`)에 PNG 파일로 적는다 (적힌 파일을 열어 선이
+    있는 것을 봤다). 지금까지는 시작 화면만 뜨고 그 뒤에서 멈췄다. 붓 효과(흐리게, 돋을새김)는
+    그려지지 않고, 색 고르기·지우개·배경 그림 열기는 눌러 보지 않았다.
+  - Mindful Attention Awareness Scale, Perceived Stress Scale(`biz.binarysolutions.…`. AppCompat으로 만든
+    설문 앱): 설명 화면과 아래 단추가 나온다 (지금까지는 빈 화면이었다). 설문을 끝까지 해 보지 않았다.
+  - CryptoPass(`krasilnikov.alexey.cryptopass`): 입력 칸 셋과 막대가 나온다 (지금까지는 빈 화면).
+    비밀번호 만들기는 해 보지 않았다.
+  - Alarm Klock: "+"를 누르면 시각 고르는 대화 상자가 뜬다.
+  - Signal Generator: 가로로 긴 창으로 뜨고 단추의 그림이 나온다 (손잡이는 여전히 창 아래로 넘친다).
+- 고친 것:
+  - 시작 화면이 다음 화면을 열고 자기는 닫는 방식 (`startActivity` 뒤에 `finish`): 닫는 것부터 해서 열
+    화면이 버려지고 빈 창이 남았다. 이제 새 화면을 먼저 열고, 밑에 깔린 닫히려던 화면을 그 뒤에
+    치운다 (`screens.rs`의 `close_buried`).
+  - 창(`Window`)의 맨 바깥 뷰(`getDecorView`)가 "맨 위 화면"의 것이 아니라 그 창을 가진 화면의 것이다.
+    밑에 깔린 화면의 AppCompat이 맨 위 화면의 내용을 제 것인 줄 알고 가져가 빈 화면이 되던 것.
+  - 화면이 뜬 뒤에 처음 찾은 조각 관리자(`getFragmentManager`)가 화면의 지금 상태를 따라간다
+    (처음 상태에 머물러 대화 상자 조각이 뜨지 않았다).
+  - 글자 모양 묶음 (`TextView.setTextAppearance`, 화면 XML의 `textAppearance`, `TextAppearanceSpan`):
+    스타일에 적힌 글자색과 크기를 따른다 (굵기·글꼴은 여전히 아니다). 요즘 앱의 묶음은 안드로이드
+    자체의 묶음(`TextAppearance.Material.Title` 등)을 물려받기만 하므로, 그 53가지의 크기와 색 종류
+    (보통 글자·덜 중요한 글자·반대 바탕의 글자)를 표로 넣었다 (`parts.rs`의 `PLATFORM_TEXT`. 번호는
+    android.jar의 것, 크기는 머티리얼 디자인이 공개한 글자 크기 표). AppCompat 앱의 제목·본문
+    크기가 폰과 비슷해지고, 어두운 띠 위의 제목이 흰색으로 나온다.
+  - 화면 XML에 테마의 값으로 적힌 속성(`?attr/…`)을 그 뷰의 Context의 테마에서 찾아 쓴다 (지금까지는
+    모르는 값으로 넘어갔다). 상태별 색으로 적힌 글자색은 평소의 색을 쓴다. `ImageView`의 `src`도 같다.
+  - 앱이 가져온 Context 껍데기(AppCompat의 `ContextThemeWrapper`)가 `getTheme()`으로 내주는 테마를 그
+    Context의 테마로 쓴다 (위쪽 띠가 자기만의 어두운 테마를 본다).
+  - 세로·가로별로 따로 둔 리소스(`layout-land`, `values-port` 등): 창이 세로로 긴지에 맞는 것을 고른다.
+  - 앱은 `onCreate`에서부터 진짜 창 크기를 본다 (지금까지는 첫 그리기 전까지 480×360이라고 답했다:
+    창 크기로 배치를 정하는 앱이 틀어졌다).
+  - 매니페스트에서 가로(또는 세로)로만 쓰겠다고 한 앱(`screenOrientation`)은 창의 가로·세로를 바꿔
+    띄운다 (`Manifest::window_size`. 360×640으로 열라고 해도 가로 앱은 640×360으로 뜬다).
+- 메운 것: `Bitmap.compress`(PNG로 적는다. JPEG·WEBP를 달라고 해도 PNG로 적고 알림을 남긴다),
+  `View.getDrawingCache`(스스로 그리는 뷰만: 바탕과 `onDraw`가 마지막으로 그린 것을 겹쳐 준다. 글자·
+  단추 같은 기본 뷰와 자식 뷰는 담기지 않고, 그런 뷰에는 null이다), `Picture`(일을 적어 두지 않고
+  그 크기의 그림에 바로 그려 둔다)·`Canvas.drawPicture`, `ColorMatrix`(셈은 진짜다)·
+  `ColorMatrixColorFilter`(기억만 한다), `MaskFilter`·`BlurMaskFilter`·`EmbossMaskFilter`·
+  `Paint.setMaskFilter`(기억만 한다), `MediaStore.Images.Media.getBitmap`(앱 자신의 자료 창구나 파일만
+  열린다), `ViewGroup.dispatchDraw`·`Activity.setFinishOnTouchOutside`(받기만 한다).
+- 고칠 때 쓰는 것: 환경 변수 `MEARI_TREE`를 주면 그릴 때마다 쌓인 화면과 뷰 트리(클래스, 자리, 크기,
+  숨김)를 표준 오류에 적는다.
+- 확인: 위의 앱들(창 없이 눌러 보고, Wine의 창에서 첫 화면을 봤다), 켜지는 81개의 첫 화면을 고치기
+  전과 견줘 본 것(달라진 화면은 위에 적은 것과 글자 크기뿐이다), 있던 테스트 전부. 새로 쓴 검사는 없다.
+- 확인하지 못한 것: `ColorMatrix`의 셈, `Picture`, 세로·가로별 리소스(Signal Generator 하나로만 봤다),
+  `TextAppearanceSpan`이 그려지는 모습, 글자 크기 표의 값이 폰과 얼마나 같은지 (눈으로 비슷한지만 봤다).
+- 훑어보며 알게 된, 아직 틀린 것: Tuning fork의 목록 첫 줄이 띠에 조금 가린다. Voucher Calc의 위쪽 글자
+  둘이 겹친다. Solitaire는 세로 창에서 카드가 작다. Tuty Fruty Slot의 게임판이 창 왼쪽 위에 작게 나온다.
+  스크립트로 된 웹 앱들(King Pong, Noir Gym, 1toX 등)은 그대로 내용이 나오지 않는다.
 
 ### 남은 걸림돌 치우기: 위쪽 띠, 탭, 자료 창구, 쪽 넘기기의 밑 (완료)
 - 받아 둔 97개를 창 없이 켜 봤을 때 오류 없이 켜지는 앱: 62 → 81. 전에 켜지던 62개의 화면은

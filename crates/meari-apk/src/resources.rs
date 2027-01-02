@@ -85,6 +85,9 @@ pub struct Config {
     pub density: u16,
     /// 조건이 "안드로이드 버전이 이 수 이상"(`-v21` 등) 하나뿐일 때 그 수. 아니면 0.
     pub version: u16,
+    /// 조건이 화면 방향(`-port` 1, `-land` 2) 하나뿐이거나 거기에 버전만 더 붙었을 때 그 방향.
+    /// 아니면 0. 이런 값은 `version`이 0이다 (버전만으로 고르는 길에 끼지 않게).
+    pub orientation: u8,
 }
 
 /// 메아리가 앱에 알려 주는 안드로이드 버전 (API 23). 이보다 새 버전용 값은 고르지 않는다.
@@ -111,6 +114,8 @@ struct Entry {
 #[derive(Debug, Clone, Default)]
 pub struct Resources {
     entries: HashMap<u32, Entry>,
+    /// 화면이 세로로 긴가. 정해 두면 화면 방향별로 따로 둔 파일(`layout-port` 등)을 고른다.
+    portrait: Option<bool>,
 }
 
 fn err(msg: impl Into<String>) -> Error {
@@ -374,12 +379,31 @@ impl Resources {
             .map(|(id, _)| *id)
     }
 
+    /// 화면의 방향을 알려 둔다 (세로로 긴가). 그 뒤로 방향별로 따로 둔 값을 고른다.
+    pub fn set_portrait(&mut self, portrait: bool) {
+        self.portrait = Some(portrait);
+    }
+
+    /// 조건별 값 가운데 지금 화면 방향에 맞춰 따로 둔 것 (`-port`·`-land`). 없으면 `None`.
+    pub fn oriented<'a, T>(&self, values: &'a [(Config, T)]) -> Option<&'a (Config, T)> {
+        let wanted = match self.portrait? {
+            true => 1,
+            false => 2,
+        };
+        values
+            .iter()
+            .find(|(config, _)| config.orientation == wanted)
+    }
+
     /// 리소스의 값. 참조는 따라가지 않는다.
     pub fn get(&self, id: u32) -> Option<&ResValue> {
         let Some(entry) = self.entries.get(&id) else {
             return framework_color(id).or_else(|| framework_string(id));
         };
         let values = &entry.values;
+        if let Some((_, value)) = self.oriented(values) {
+            return Some(value);
+        }
         // 버전별로 따로 둔 것은 파일(화면, 그림 등)일 때만 새 것을 고른다. 값(스타일, 크기
         // 등)은 새 버전용이 안드로이드 자체의 스타일에 기대는데 메아리에는 그것이 없다.
         let is_file =
@@ -468,11 +492,29 @@ fn read_config(body: &[u8], at: usize) -> Result<Config> {
         }
         _ => 0,
     };
+    // 방향 칸(12번째 바이트)이 차 있고, 그 밖에는 버전 칸만 차 있을 수 있다.
+    let orientation = match bytes.get(12) {
+        Some(&side @ (1 | 2))
+            if bytes
+                .iter()
+                .enumerate()
+                .skip(4)
+                .all(|(index, &byte)| byte == 0 || matches!(index, 12 | 24 | 25)) =>
+        {
+            side
+        }
+        _ => 0,
+    };
+    let newer = bytes
+        .get(24..26)
+        .is_some_and(|v| u16::from_le_bytes([v[0], v[1]]) > PLATFORM_VERSION);
     Ok(Config {
         is_default,
         language,
         density,
         version,
+        // 메아리의 버전보다 새 버전용인 것은 고르지 않는다.
+        orientation: if newer { 0 } else { orientation },
     })
 }
 

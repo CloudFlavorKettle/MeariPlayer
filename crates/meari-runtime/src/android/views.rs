@@ -512,6 +512,26 @@ fn offset_in_parent(runtime: &Runtime, object: ObjRef) -> Result<(i32, i32)> {
     })
 }
 
+/// `TextView.setTextAppearance`: 스타일에 적힌 글자색과 크기를 입힌다.
+fn set_text_appearance(
+    runtime: &mut Runtime,
+    object: ObjRef,
+    context: Option<ObjRef>,
+    style: i32,
+) -> Result<Option<Value>> {
+    let (new_color, new_size) = super::parts::text_appearance(runtime, context, style as u32)?;
+    if let Widget::Text { size, color, .. } = &mut view_mut(runtime, object)?.widget {
+        if new_color.is_some() {
+            *color = new_color;
+        }
+        if new_size.is_some() {
+            *size = new_size;
+        }
+    }
+    runtime.request_redraw();
+    Ok(None)
+}
+
 /// `View.scrollTo`: 내용을 민 만큼을 적고, 바뀌었으면 뷰에 알린다.
 fn pan_to(runtime: &mut Runtime, object: ObjRef, to: (i32, i32)) -> Result<Option<Value>> {
     let old = view(runtime, object)?.pan;
@@ -618,6 +638,9 @@ pub(crate) fn register(runtime: &mut Runtime) -> Result<()> {
                 ("setTextAlignment", "(I)V"),
                 ("setTextDirection", "(I)V"),
                 ("setDrawingCacheEnabled", "(Z)V"),
+                ("destroyDrawingCache", "()V"),
+                ("buildDrawingCache", "()V"),
+                ("buildDrawingCache", "(Z)V"),
                 ("setSoundEffectsEnabled", "(Z)V"),
                 ("setOverScrollMode", "(I)V"),
                 ("setSaveEnabled", "(Z)V"),
@@ -1249,6 +1272,16 @@ pub(crate) fn register(runtime: &mut Runtime) -> Result<()> {
         .method("onFinishInflate", "()V", |_, _| Ok(None))
         // 아래 셋도 앱이 재정의해서 쓴다. 뷰 자체는 할 일이 없다.
         .method("onDraw", "(Landroid/graphics/Canvas;)V", |_, _| Ok(None))
+        // 자식들을 그리는 차례: 메아리는 자식을 스스로 그리므로 앱이 부른 `super`는 할 일이 없다.
+        .method("dispatchDraw", "(Landroid/graphics/Canvas;)V", |_, _| {
+            Ok(None)
+        })
+        // 뷰가 그려진 모습을 그림으로: 스스로 그리는 뷰만 된다 (바탕과 `onDraw`가 그린 것).
+        .method(
+            "getDrawingCache",
+            "()Landroid/graphics/Bitmap;",
+            |runtime, args| super::parts::snapshot(runtime, this(args)),
+        )
         .method("onSizeChanged", "(IIII)V", |_, _| Ok(None))
         // 앱이 재정의하고 super를 부르는 것들. 뷰 자체는 할 일이 없다.
         .method("onLayout", "(ZIIII)V", |runtime, args| {
@@ -1989,8 +2022,6 @@ pub(crate) fn register(runtime: &mut Runtime) -> Result<()> {
                 ("setAllCaps", "(Z)V"),
                 ("setLetterSpacing", "(F)V"),
                 ("setBreakStrategy", "(I)V"),
-                ("setTextAppearance", "(Landroid/content/Context;I)V"),
-                ("setTextAppearance", "(I)V"),
                 ("setHyphenationFrequency", "(I)V"),
                 ("setTextScaleX", "(F)V"),
                 ("setLinksClickable", "(Z)V"),
@@ -2366,6 +2397,19 @@ pub(crate) fn register(runtime: &mut Runtime) -> Result<()> {
                 }
             }),
         )
+        // 글자 모양 묶음(스타일)을 입힌다: 그 가운데 글자색과 크기를 따른다.
+        .method(
+            "setTextAppearance",
+            "(Landroid/content/Context;I)V",
+            |runtime, args| {
+                let context = reference(args, 1).or(view(runtime, this(args))?.context);
+                set_text_appearance(runtime, this(args), context, int(args, 2))
+            },
+        )
+        .method("setTextAppearance", "(I)V", |runtime, args| {
+            let context = view(runtime, this(args))?.context;
+            set_text_appearance(runtime, this(args), context, int(args, 1))
+        })
         .method(
             "setTextColor",
             "(I)V",

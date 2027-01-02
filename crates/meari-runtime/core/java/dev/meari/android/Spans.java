@@ -9,6 +9,7 @@ import android.text.style.AbsoluteSizeSpan;
 import android.text.style.BackgroundColorSpan;
 import android.text.style.ClickableSpan;
 import android.text.style.ForegroundColorSpan;
+import android.text.style.TextAppearanceSpan;
 import android.text.style.RelativeSizeSpan;
 import android.text.style.StrikethroughSpan;
 import android.text.style.UnderlineSpan;
@@ -58,6 +59,20 @@ public final class Spans {
             } else if (span instanceof AbsoluteSizeSpan) {
                 kind = ABSOLUTE_SIZE;
                 value = ((AbsoluteSizeSpan) span).getSize();
+            } else if (span instanceof TextAppearanceSpan) {
+                // 글자 모양 묶음: 그 가운데 색과 크기.
+                TextAppearanceSpan look = (TextAppearanceSpan) span;
+                if (look.getTextColor() != null) {
+                    out[count++] = start;
+                    out[count++] = end;
+                    out[count++] = COLOR;
+                    out[count++] = look.getTextColor().getDefaultColor();
+                }
+                if (look.getTextSize() <= 0) {
+                    continue;
+                }
+                kind = ABSOLUTE_SIZE;
+                value = look.getTextSize();
             } else if (span instanceof StrikethroughSpan) {
                 kind = STRIKE;
             } else if (span instanceof UnderlineSpan) {

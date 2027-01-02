@@ -14,6 +14,8 @@ import java.util.WeakHashMap;
 public final class Themes {
     private static final WeakHashMap<Context, Resources.Theme> THEMES =
             new WeakHashMap<Context, Resources.Theme>();
+    /** 지금 getTheme()을 묻고 있는 Context들 (끝없이 되묻지 않게). */
+    private static final java.util.ArrayList<Context> ASKING = new java.util.ArrayList<Context>();
 
     private Themes() {
     }
@@ -21,6 +23,24 @@ public final class Themes {
     /** 그 Context의 테마. 처음 물을 때 만든다. */
     public static Resources.Theme of(Context context) {
         Resources.Theme theme = THEMES.get(context);
+        // 앱이 가져온 Context 껍데기(AppCompat의 ContextThemeWrapper 등)는 테마를 스스로 만들어
+        // getTheme()으로 내준다. 그것이 있으면 그것이 그 Context의 테마다. 묻는 동안 다시
+        // 이리로 들어오면(껍데기가 getTheme을 재정의하지 않았을 때) 아래에서 만들어 준다.
+        if (theme == null && context instanceof ContextWrapper
+                && !(context instanceof ContextThemeWrapper)
+                && !(context instanceof android.app.Activity)
+                && !(context instanceof android.app.Application)
+                && !ASKING.contains(context)) {
+            ASKING.add(context);
+            try {
+                Resources.Theme own = context.getTheme();
+                if (own != null) {
+                    return own;
+                }
+            } finally {
+                ASKING.remove(context);
+            }
+        }
         if (theme == null) {
             theme = context.getResources().newTheme();
             if (context instanceof ContextThemeWrapper) {

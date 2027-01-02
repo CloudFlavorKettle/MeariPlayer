@@ -740,13 +740,20 @@ fn register_host(runtime: &mut Runtime) {
             }
         },
     );
-    runtime.register_intrinsic(HOST, "decorView", "()Landroid/view/View;", |runtime, _| {
-        let Some(top) = screens::top(runtime) else {
-            return Ok(Some(Value::NULL));
-        };
-        // 아직 화면을 정하지 않았으면 null: 자바 쪽이 화면을 담는 틀을 만들어 쓴다.
-        Ok(Some(Value::Ref(activity(runtime, top)?.content)))
-    });
+    runtime.register_intrinsic(
+        HOST,
+        "decorView",
+        "(Landroid/view/Window;)Landroid/view/View;",
+        |runtime, args| {
+            // 그 창을 가진 화면의 것이다: 맨 위 화면의 것을 주면, 밑에 깔린 화면의 부품이 맨 위
+            // 화면의 뷰를 제 것인 줄 알고 가져간다.
+            let Some(owner) = window_owner(runtime, reference(args, 0)) else {
+                return Ok(Some(Value::NULL));
+            };
+            // 아직 화면을 정하지 않았으면 null: 자바 쪽이 화면을 담는 틀을 만들어 쓴다.
+            Ok(Some(Value::Ref(activity(runtime, owner)?.content)))
+        },
+    );
     runtime.register_intrinsic(
         HOST,
         "contentFrame",
