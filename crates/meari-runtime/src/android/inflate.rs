@@ -29,6 +29,8 @@ const ATTR_TEXT_COLOR: u32 = 0x0101_0098;
 const ATTR_GRAVITY: u32 = 0x0101_00af;
 const ATTR_LAYOUT_GRAVITY: u32 = 0x0101_00b3;
 const ATTR_ORIENTATION: u32 = 0x0101_00c4;
+const ATTR_STRETCH_COLUMNS: u32 = 0x0101_0149;
+const ATTR_SHRINK_COLUMNS: u32 = 0x0101_014a;
 const ATTR_ID: u32 = 0x0101_00d0;
 const ATTR_BACKGROUND: u32 = 0x0101_00d4;
 const ATTR_PADDING: u32 = 0x0101_00d5;
@@ -835,6 +837,18 @@ fn apply_view(data: &mut super::ViewData, id: u32, value: &ResValue) -> Option<(
             ResValue::Bool(clickable) => data.clickable = *clickable,
             _ => return None,
         },
+        ATTR_STRETCH_COLUMNS | ATTR_SHRINK_COLUMNS => {
+            let table = data.table.as_mut()?;
+            let columns = match value {
+                ResValue::String(text) => super::Columns::parse(text),
+                other => super::Columns::parse(&int(other)?.to_string()),
+            };
+            if id == ATTR_STRETCH_COLUMNS {
+                table.stretch = columns;
+            } else {
+                table.shrink = columns;
+            }
+        }
         ATTR_MIN_WIDTH => data.min_size.0 = pixels(value)?.max(0),
         ATTR_MIN_HEIGHT => data.min_size.1 = pixels(value)?.max(0),
         ATTR_PADDING => data.padding = Some([pixels(value)?; 4]),

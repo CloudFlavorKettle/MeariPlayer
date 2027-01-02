@@ -30,6 +30,11 @@ public class View {
         }
     }
 
+    /** 상태 막대 같은 것이 보이고 숨는 것을 듣는 것. 메아리의 창에는 그런 것이 없어 부르지 않는다. */
+    public interface OnSystemUiVisibilityChangeListener {
+        void onSystemUiVisibilityChange(int visibility);
+    }
+
     public interface OnApplyWindowInsetsListener {
         WindowInsets onApplyWindowInsets(View v, WindowInsets insets);
     }

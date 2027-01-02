@@ -207,6 +207,7 @@ impl Native {
                     layout_object,
                     click_hook: _,
                     observer,
+                    table: _,
                     on_insets,
                 } = &**view;
                 maybe(observer);

@@ -88,6 +88,11 @@ public abstract class CompoundButton extends Button implements Checkable {
         this.listener = listener;
     }
 
+    /** 표시의 색 바꾸기: 받기만 한다 (메아리의 표시는 테마의 색으로 그린다). */
+    public void setButtonTintList(android.content.res.ColorStateList tint) {
+        dev.meari.android.Host.notice("CompoundButton.setButtonTintList");
+    }
+
     public void setButtonDrawable(int resource) {
     }
 

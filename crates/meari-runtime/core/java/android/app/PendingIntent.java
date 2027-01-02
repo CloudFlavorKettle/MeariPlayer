@@ -16,7 +16,7 @@ import java.util.ArrayList;
  * 나중에 할 일(화면 열기, 방송 보내기, 서비스 시작하기)을 적어 둔 표. 알림을 눌렀을 때나
  * 알람이 울릴 때 쓰인다. 메아리에서는 이 앱 안에서만, 앱이 떠 있는 동안에만 쓰인다.
  */
-public final class PendingIntent {
+public final class PendingIntent implements android.os.Parcelable {
     public static final int FLAG_ONE_SHOT = 1 << 30;
     public static final int FLAG_NO_CREATE = 1 << 29;
     public static final int FLAG_CANCEL_CURRENT = 1 << 28;
@@ -195,5 +195,13 @@ public final class PendingIntent {
 
     public boolean isImmutable() {
         return true;
+    }
+
+    public int describeContents() {
+        return 0;
+    }
+
+    public void writeToParcel(android.os.Parcel dest, int flags) {
+        dest.writeValue(this);
     }
 }

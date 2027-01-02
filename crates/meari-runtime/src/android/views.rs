@@ -41,6 +41,16 @@ pub(crate) fn with_constructors(class: NativeClass, widget: fn() -> Widget) -> N
         // 입력창은 따로 정하지 않아도 키 입력을 받는다.
         data.focusable = matches!(data.widget, Widget::Text { edit: Some(_), .. });
         data.measure_hook = overridden(runtime, "onMeasure(II)V");
+        // 표와 표의 줄은 칸 너비를 맞추는 상태를 갖는다.
+        for (name, row) in [(TABLE_LAYOUT, false), (TABLE_ROW, true)] {
+            let table = runtime.find_class(name)?;
+            if runtime.is_subclass(class, table) {
+                data.table = Some(Box::new(super::Table {
+                    row,
+                    ..Default::default()
+                }));
+            }
+        }
         runtime.object_mut(this(args)).native = Native::View(data);
         if let Some(Some(attributes)) = args.get(2).map(|_| reference(args, 2)) {
             inflate::apply_attributes(runtime, this(args), attributes)?;
@@ -341,6 +351,13 @@ pub(crate) fn register(runtime: &mut Runtime) -> Result<()> {
                 ("setAlpha", "(F)V"),
                 ("setWillNotDraw", "(Z)V"),
                 ("setContentDescription", "(Ljava/lang/CharSequence;)V"),
+                ("getContentDescription", "()Ljava/lang/CharSequence;"),
+                // 화면 만드는 도구 안에서 보이는 중인가: 아니다.
+                ("isInEditMode", "()Z"),
+                (
+                    "setOnSystemUiVisibilityChangeListener",
+                    "(Landroid/view/View$OnSystemUiVisibilityChangeListener;)V",
+                ),
                 ("setLongClickable", "(Z)V"),
                 ("setScrollBarStyle", "(I)V"),
                 ("setVerticalScrollBarEnabled", "(Z)V"),
@@ -1204,10 +1221,30 @@ pub(crate) fn register(runtime: &mut Runtime) -> Result<()> {
             ("setColumnOrderPreserved", "(Z)V"),
         ],
     ))?;
-    // 표는 세로로 쌓인 줄들이고, 줄은 가로로 놓인 칸들이다. 줄끼리 칸의 너비를
-    // 맞추는 일은 아직 하지 않는다.
+    // 표는 세로로 쌓인 줄들이고, 줄은 가로로 놓인 칸들이다. 줄끼리 칸의 너비를 맞추는
+    // 일은 잴 때 한다 (`ui.rs`의 `table_columns`).
+    let columns = |stretch: bool, all: bool| {
+        change(move |data, args| {
+            if let Some(table) = &mut data.table {
+                let columns = if stretch {
+                    &mut table.stretch
+                } else {
+                    &mut table.shrink
+                };
+                if all {
+                    columns.all = int(args, 1) != 0;
+                } else if let Ok(column) = usize::try_from(int(args, 1)) {
+                    columns.set(column, int(args, 2) != 0);
+                }
+            }
+        })
+    };
     runtime.define_class(with_constructors(
-        NativeClass::new(TABLE_LAYOUT, Some(LINEAR_LAYOUT)),
+        NativeClass::new(TABLE_LAYOUT, Some(LINEAR_LAYOUT))
+            .method("setStretchAllColumns", "(Z)V", columns(true, true))
+            .method("setShrinkAllColumns", "(Z)V", columns(false, true))
+            .method("setColumnStretchable", "(IZ)V", columns(true, false))
+            .method("setColumnShrinkable", "(IZ)V", columns(false, false)),
         || Widget::group(GroupKind::Linear { vertical: true }),
     ))?;
     runtime.define_class(with_constructors(

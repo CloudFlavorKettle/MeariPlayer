@@ -400,6 +400,12 @@ impl CanvasState {
     }
 
     /// 돌리거나 기울이지 않았는가 (사각형이 사각형으로 남는가).
+    /// 돌리지도 뒤집지도 않았는가 (옮기고 늘이기만 했는가).
+    fn straight(&self) -> bool {
+        let [a, b, c, d, ..] = self.matrix;
+        b.abs() < 1e-6 && c.abs() < 1e-6 && a > 0.0 && d > 0.0
+    }
+
     fn upright(&self) -> bool {
         self.matrix[1] == 0.0 && self.matrix[2] == 0.0
     }
@@ -927,13 +933,14 @@ fn register_canvas(runtime: &mut Runtime) {
                 None => 255,
             };
             let from = Clip::new(int(args, 2), int(args, 3), int(args, 4), int(args, 5));
-            let (upright, has_texts) = with_canvas(runtime, this(args), |state| {
-                let to = state.map_bounds(
+            let has_texts = with_canvas(runtime, this(args), |state| {
+                let place = (
                     float(args, 6),
                     float(args, 7),
                     float(args, 8),
                     float(args, 9),
                 );
+                let to = state.map_bounds(place.0, place.1, place.2, place.3);
                 // 자기 자신을 자기에게 그리는 경우에는 먼저 베껴 둔다.
                 let copy;
                 let borrowed;
@@ -944,15 +951,22 @@ fn register_canvas(runtime: &mut Runtime) {
                     borrowed = source.borrow();
                     &borrowed
                 };
-                state
-                    .target
-                    .borrow_mut()
-                    .draw_pixmap(picture, from, to, alpha, state.clip);
-                (state.upright(), !picture.texts.is_empty())
+                let mut target = state.target.borrow_mut();
+                if state.straight() {
+                    target.draw_pixmap(picture, from, to, alpha, state.clip);
+                } else {
+                    // 돌렸거나 뒤집은 상태: 점마다 거꾸로 옮겨 그린다.
+                    target.draw_pixmap_turned(
+                        picture,
+                        from,
+                        place,
+                        state.matrix,
+                        alpha,
+                        state.clip,
+                    );
+                }
+                !picture.texts.is_empty()
             })?;
-            if !upright {
-                runtime.notice("Canvas.drawBitmap을 돌린 상태로 (똑바로 그린다)");
-            }
             if has_texts {
                 runtime.notice("글자가 그려진 Bitmap을 다른 곳에 그리기 (글자는 옮겨지지 않는다)");
             }

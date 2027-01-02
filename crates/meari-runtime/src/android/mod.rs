@@ -143,6 +143,8 @@ pub struct ViewData {
     pub layout_object: Option<ObjRef>,
     /// 이 뷰의 `ViewTreeObserver` (앱이 달라고 했을 때 만든다). 화면을 그릴 때마다 부른다.
     pub observer: Option<ObjRef>,
+    /// 표(`TableLayout`)이거나 표의 줄(`TableRow`)이면 그 상태.
+    pub table: Option<Box<Table>>,
     /// 창 가장자리를 알려 달라고 맡긴 것 (`setOnApplyWindowInsetsListener`).
     pub on_insets: Option<ObjRef>,
 }
@@ -251,6 +253,51 @@ pub enum Widget {
         gravity: i32,
         children: Vec<ObjRef>,
     },
+}
+
+/// 표와 표의 줄의 상태. 표는 줄들의 칸 너비를 맞추고, 줄은 표가 정해 준 너비대로 칸을 놓는다.
+#[derive(Debug, Clone, PartialEq, Default)]
+pub struct Table {
+    /// 줄(`TableRow`)인가. 아니면 표(`TableLayout`)다.
+    pub row: bool,
+    /// 남는 자리를 나눠 받는 칸들 (`stretchColumns`).
+    pub stretch: Columns,
+    /// 자리가 모자랄 때 줄어드는 칸들 (`shrinkColumns`).
+    pub shrink: Columns,
+    /// 줄: 표가 정해 준 칸마다의 너비 (바깥 여백 포함). 표 밖에 놓인 줄이면 비어 있다.
+    pub widths: Vec<i32>,
+}
+
+/// 칸 번호들 (0부터). `all`이면 모든 칸.
+#[derive(Debug, Clone, PartialEq, Default)]
+pub struct Columns {
+    pub all: bool,
+    pub list: Vec<usize>,
+}
+
+impl Columns {
+    /// XML에 적는 모양("1,4", "*")을 읽는다. 알 수 없는 조각은 버린다.
+    pub fn parse(text: &str) -> Columns {
+        let mut columns = Columns::default();
+        for part in text.split(',') {
+            match part.trim() {
+                "*" => columns.all = true,
+                number => columns.list.extend(number.parse::<usize>().ok()),
+            }
+        }
+        columns
+    }
+
+    pub fn contains(&self, column: usize) -> bool {
+        self.all || self.list.contains(&column)
+    }
+
+    pub fn set(&mut self, column: usize, on: bool) {
+        self.list.retain(|&listed| listed != column);
+        if on {
+            self.list.push(column);
+        }
+    }
 }
 
 /// 글의 일부에 붙은 꾸밈 하나. 자리는 글자(유니코드 문자) 수로 센다.
@@ -413,6 +460,7 @@ impl ViewData {
             on_key: None,
             layout_object: None,
             observer: None,
+            table: None,
             on_insets: None,
         })
     }

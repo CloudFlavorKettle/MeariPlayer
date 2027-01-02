@@ -492,6 +492,54 @@ ARM 번역, .so 로딩, OpenGL ES, 구글 플레이 서비스, 게임 호환, �
   Unix Clock 2/8 (홈 화면 위젯), Sleep Timer 3/47 (빠른 설정 단추), Bouncy 6/43 (`RuntimeShader`),
   Geological Time Scale 8/62 (`ContentProvider`, XML 읽기), Keeply 10/93, Clock 31 12/50.
 
+- 2027-01-02에 F-Droid의 작은 앱 53개를 더 받아 돌려 봤다 (큰 것이 1.3MB, 기계어 부품 없는 것,
+  화면이 있는 종류. 저장소에 넣지 않는다). 받아 둔 앱은 모두 97개가 됐다.
+  - 아래의 것들을 메운 뒤, 53개 가운데 없는 클래스가 0개인 앱 7, 1~9개 10, 10~29개 9, 30개
+    이상 27 (뒤의 것들은 거의 AndroidX를 담아 온 앱이다).
+  - 16개는 화면 전체가 스크립트로 된 웹 페이지인 앱이다 (`setJavaScriptEnabled`를 쓴다). 없는
+    클래스가 적어 보여도 메아리에서는 내용이 나오지 않는다 (Six Shooter, Tuty Fruty Slot, Monly,
+    Space Trader Classic, BreakThrough, BG Clock 등). 작은 새 앱일수록 이런 앱이 많다.
+  - 빠진 것이 작아 바로 메웠고 실제로 동작하는 앱 (폰 모양 창의 Wine에서 눌러 봤다):
+    - SolitaireCG(`net.sourceforge.solitaire_cg`): 메뉴 키 → "Select Game"에서 게임을 고르면
+      카드가 깔리고, 더미를 누르면 카드가 넘어오고, 카드를 끌어 옮긴다. 한 판을 끝까지 해 보지는
+      않았다. 화면 아래 "^"를 길게 눌러 여는 메뉴(context menu)는 없다.
+    - Heading Calculator(`org.debian.eugen.headingcalculator`): 숫자를 넣으면 기수 방향과 속도가
+      계산된다.
+    - Simple Clipboard Editor(`com.trianguloy.clipboardeditor`): 글을 치면 줄·낱말·글자 수가
+      바뀐다. 아래 단추들(알림, 공유 등)은 눌러 보지 않았다.
+    - Bad Pixels(`tk.al54.dev.badpixels`): 화면을 밀면 색이 바뀐다. Red Screen
+      (`org.vi_server.red_screen`)과 FakeBlankScreen도 켜진다 (화면을 한 색으로 채우는 앱들이다).
+    - 전부터 켜지던 것: Guess(숫자 맞히기. 입력창과 단추가 나온다), Acrylic Paint(그림판이 뜬다.
+      끌어서 그려지는지는 확인하지 못했다).
+    - Ethic Compass는 켜지지만 나침반 센서가 없다는 안내가 나오고 배치가 좁게 틀어진다.
+  - 이때 메운 것: 표의 칸 맞추기(아래 "화면 XML과 배치"), 돌리거나 뒤집은 상태로 그림 그리기
+    (`Canvas.drawBitmap`. 점마다 거꾸로 옮겨 그린다. 카드의 거꾸로 선 귀퉁이가 이것이다),
+    `Parcelable`·`Parcel`과 Bundle·Intent에 객체 담기(아래), `Class.newInstance`,
+    `Paint.getTextBounds`(어림값), `WindowManager.LayoutParams`의 `type` 등 필드와 상수,
+    `View.isInEditMode`(아니다)·`getContentDescription`·`setOnSystemUiVisibilityChangeListener`
+    (부르지 않는다), `Activity.onCreateContextMenu`(받기만 한다), `Thread.getStackTrace`(빈 배열),
+    `CompoundButton.setButtonTintList`(받기만 한다).
+  - `Parcelable`(자바로 썼다): 폰에서는 객체를 바이트로 적어 화면 사이로 보내지만, 메아리에서는
+    앱이 한 프로그램 안에서만 돌아서 Bundle과 Intent가 객체를 그대로 쥔다 (`putParcelable`,
+    `putSerializable`, `putBundle`, `putExtra(이름, Parcelable)` 등). 그래서 꺼내면 베낀 것이 아니라
+    넣은 바로 그 객체가 나온다. `Parcel`은 값을 차례로 적고 같은 차례로 읽는 목록이다: 바이트로
+    꺼내고 넣기(`marshall`·`unmarshall`)는 없고, `writeParcelable`은 그 객체의 `writeToParcel`을
+    부르지 않는다. Intent·Bundle·Uri·ClipData·PendingIntent가 `Parcelable`이다.
+  - 가까운데 아직 막힌 앱과 막는 것: Crossword·MK 61/54(`PopupMenu`, `Toolbar`, `MessageFormat`,
+    `Executors`), Hash Droid(`TabActivity`·`TabHost`, `ProgressDialog`, `java.util.zip`의 CRC32),
+    Editor(액션 바가 없어 `getActionBar()`가 null), isUserAMonkey(`LayoutTransition`), Signal
+    Generator(`ValueAnimator`), Little File Explorer(`Executors`), Particle Physics·Twist Cubee
+    (OpenGL: 하지 않는다).
+  - 여럿이 함께 찾는 것 (53개 가운데 앱 수): `java.util.concurrent`(`TimeUnit`·`Executors` 25,
+    `AtomicInteger`·`Executor` 20), `ContentProvider` 24, `ParcelFileDescriptor` 24,
+    `reflect.Constructor` 23 (`Class.getConstructor` 19, `getDeclaredMethod` 23), `Uri.Builder` 23,
+    색의 흐름 `Shader`(`Paint.setShader` 22), `android.os.Process` 21, 약한 참조 `WeakReference`·
+    `WeakHashMap` 20, XML 읽기 `XmlPullParser` 17~20, 움직임 `ValueAnimator` 18·
+    `ViewPropertyAnimator` 17, `ViewConfiguration` 18, `ClassLoader` 17, `VelocityTracker` 16,
+    `View.measure`·`layout` 19, `Context.getApplicationInfo` 22.
+  - 다음에 넓힌다면: `java.util.concurrent`와 약한 참조가 가장 많은 앱의 첫 걸림돌이다 (AndroidX를
+    담아 온 앱은 거의 모두 여기서 멈춘다). 그다음이 리플렉션의 생성자, 색의 흐름, 움직임이다.
+
 ### 글자 일부만 꾸미기, 그리기의 빈 곳 (완료)
 - 이때부터 부품마다 테스트 앱을 새로 만들지 않는다 (사용자의 결정: 부품을 먼저 만들고 앱은
   나중에. 실제 앱이 중요하다). 확인은 실제 앱을 돌려 보는 것과 값싼 검사(진짜 자바와 비교하는
@@ -1261,7 +1309,9 @@ ARM 번역, .so 로딩, OpenGL ES, 구글 플레이 서비스, 게임 호환, �
     `textSize`, `textColor`, `lines`.
   - 배치는 안드로이드의 측정·배치 규칙을 줄여 옮긴 것이다: 부모가 자리의 조건을 주고
     자식이 크기를 정한다. LinearLayout(남는 자리를 weight로 나눔), FrameLayout(겹침),
-    TableLayout·TableRow(줄끼리 칸 너비를 맞추지는 않음).
+    TableLayout·TableRow(줄끼리 칸 너비를 맞춘다: 칸은 그 칸에 든 것 가운데 가장 넓은 것만큼이고,
+    `stretchColumns`의 칸들이 남는 자리를 똑같이 나눠 받고 `shrinkColumns`의 칸들이 모자란 만큼
+    줄어든다. 여러 칸을 차지하는 것(`layout_span`)과 칸 번호 정하기(`layout_column`)는 없다).
   - 크기 단위는 화면 밀도를 보지 않는다: 1dp = 1sp = 1픽셀.
   - 테마: 매니페스트의 테마가 안드로이드의 밝은 테마를 물려받았는지만 본다. 어두우면
     창 바탕·글자·버튼 색이 바뀐다. 테마를 정하지 않은 앱은 밝은 바탕으로 둔다 (폰에서는

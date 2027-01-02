@@ -269,6 +269,34 @@ public class Paint {
     }
 
     /** 런타임에는 글꼴이 없어서 치수는 글자 크기에서 어림한 값이다. */
+    /**
+     * 글을 에워싸는 네모 (글의 밑줄이 0이고 위쪽이 음수다). 런타임에는 글꼴이 없어서 어림값이다:
+     * 너비는 measureText, 높이는 글자 크기의 0.8배 위로, 꼬리가 내려오는 글자가 있으면 0.2배 아래로.
+     */
+    public void getTextBounds(String text, int start, int end, Rect bounds) {
+        String part = text.substring(start, end);
+        if (part.length() == 0) {
+            bounds.set(0, 0, 0, 0);
+            return;
+        }
+        boolean tail = false;
+        for (int i = 0; i < part.length(); i++) {
+            if ("gjpqy,;()[]{}".indexOf(part.charAt(i)) >= 0) {
+                tail = true;
+            }
+        }
+        bounds.set(0, -Math.round(textSize * 0.8f), (int) Math.ceil(measureText(part)),
+                tail ? Math.round(textSize * 0.2f) : 0);
+    }
+
+    public void getTextBounds(char[] text, int index, int count, Rect bounds) {
+        getTextBounds(new String(text, index, count), 0, count, bounds);
+    }
+
+    public void getTextBounds(CharSequence text, int start, int end, Rect bounds) {
+        getTextBounds(text.toString(), start, end, bounds);
+    }
+
     public FontMetrics getFontMetrics() {
         FontMetrics metrics = new FontMetrics();
         getFontMetrics(metrics);

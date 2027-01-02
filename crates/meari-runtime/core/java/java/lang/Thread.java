@@ -201,4 +201,9 @@ public class Thread implements Runnable {
     public String toString() {
         return "Thread[" + name + "," + priority + ",main]";
     }
+
+    /** 이 스레드가 지금 어디를 돌고 있는지. 메아리는 알려 주지 못한다: 언제나 비어 있다. */
+    public StackTraceElement[] getStackTrace() {
+        return new StackTraceElement[0];
+    }
 }

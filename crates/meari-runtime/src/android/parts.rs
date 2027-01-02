@@ -1489,6 +1489,12 @@ pub(crate) fn activity_methods(class: NativeClass) -> NativeClass {
             |runtime, _| Ok(Some(application(runtime)?.into())),
         )
         // 옵션 메뉴: 메뉴 키(윈도우의 메뉴 키나 F10)를 누르면 항목들이 대화 상자로 뜬다.
+        // 뷰를 길게 눌러 여는 메뉴는 없다: 앱이 `super`로 부르는 자리만 받는다.
+        .method(
+            "onCreateContextMenu",
+            "(Landroid/view/ContextMenu;Landroid/view/View;Landroid/view/ContextMenu$ContextMenuInfo;)V",
+            |_, _| Ok(None),
+        )
         .method("onCreateOptionsMenu", "(Landroid/view/Menu;)Z", |_, _| {
             Ok(Some(Value::Int(1)))
         })

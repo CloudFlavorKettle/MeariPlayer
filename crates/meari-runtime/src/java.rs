@@ -237,6 +237,18 @@ pub(crate) fn register(runtime: &mut Runtime) -> Result<()> {
             })
             // 꾸러미와 바깥 클래스의 이름을 뗀 이름. 배열은 뒤에 "[]"가 붙는다.
             // (이름 없는 클래스는 자바에서는 빈 글이지만 여기서는 번호가 남는다.)
+            // 인자 없는 생성자로 새 객체를 만든다.
+            .method("newInstance", "()Ljava/lang/Object;", |runtime, args| {
+                let class = class_of_mirror(runtime, this(args))?;
+                let descriptor = runtime.class(class).descriptor.clone();
+                if runtime.find_method(class, "<init>()V").is_none() {
+                    let name = crate::runtime::binary_name(&descriptor);
+                    return Err(runtime.throw("Ljava/lang/InstantiationException;", &name));
+                }
+                let object = runtime.new_object(class)?;
+                runtime.call(&descriptor, "<init>()V", &[object.into()])?;
+                Ok(Some(object.into()))
+            })
             .method("getSimpleName", "()Ljava/lang/String;", |runtime, args| {
                 let class = class_of_mirror(runtime, this(args))?;
                 let descriptor = runtime.class(class).descriptor.clone();

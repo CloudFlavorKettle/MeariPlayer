@@ -5,7 +5,7 @@
 package android.content;
 
 /** 클립보드에 담는 것. 메아리는 글자 하나만 담는다. */
-public class ClipData {
+public class ClipData implements android.os.Parcelable {
     public static class Item {
         private final CharSequence text;
 
@@ -52,5 +52,13 @@ public class ClipData {
 
     public CharSequence getLabel() {
         return label;
+    }
+
+    public int describeContents() {
+        return 0;
+    }
+
+    public void writeToParcel(android.os.Parcel dest, int flags) {
+        dest.writeValue(this);
     }
 }

@@ -4,6 +4,10 @@
  */
 package android.content;
 
+import android.os.Parcel;
+import android.os.Parcelable;
+import java.io.Serializable;
+import java.util.ArrayList;
 import android.net.Uri;
 import android.os.Bundle;
 
@@ -11,7 +15,7 @@ import android.os.Bundle;
  * 다른 화면(Activity)을 열어 달라는 부탁. 메아리는 같은 앱 안의 화면을 클래스로 가리킨 것만
  * 열 수 있다.
  */
-public class Intent {
+public class Intent implements Parcelable {
     public static final String ACTION_MAIN = "android.intent.action.MAIN";
     public static final String ACTION_VIEW = "android.intent.action.VIEW";
     public static final String ACTION_SEND = "android.intent.action.SEND";
@@ -293,5 +297,91 @@ public class Intent {
 
     public double getDoubleExtra(String name, double defaultValue) {
         return extras == null ? defaultValue : extras.getDouble(name, defaultValue);
+    }
+
+    // 아래 것들은 폰에서는 적어서 보내지만 메아리에서는 객체를 그대로 쥔다.
+
+    public Intent putExtra(String name, Parcelable value) {
+        extras().putParcelable(name, value);
+        return this;
+    }
+
+    public <T extends Parcelable> T getParcelableExtra(String name) {
+        return extras == null ? null : extras.<T>getParcelable(name);
+    }
+
+    public <T> T getParcelableExtra(String name, Class<T> type) {
+        return extras == null ? null : extras.getParcelable(name, type);
+    }
+
+    public Intent putExtra(String name, Parcelable[] value) {
+        extras().putParcelableArray(name, value);
+        return this;
+    }
+
+    public Parcelable[] getParcelableArrayExtra(String name) {
+        return extras == null ? null : extras.getParcelableArray(name);
+    }
+
+    public Intent putParcelableArrayListExtra(String name, ArrayList<? extends Parcelable> value) {
+        extras().putParcelableArrayList(name, value);
+        return this;
+    }
+
+    public <T extends Parcelable> ArrayList<T> getParcelableArrayListExtra(String name) {
+        return extras == null ? null : extras.<T>getParcelableArrayList(name);
+    }
+
+    public Intent putExtra(String name, Serializable value) {
+        extras().putSerializable(name, value);
+        return this;
+    }
+
+    public Serializable getSerializableExtra(String name) {
+        return extras == null ? null : extras.getSerializable(name);
+    }
+
+    public Intent putExtra(String name, Bundle value) {
+        extras().putBundle(name, value);
+        return this;
+    }
+
+    public Bundle getBundleExtra(String name) {
+        return extras == null ? null : extras.getBundle(name);
+    }
+
+    public Intent putExtra(String name, CharSequence value) {
+        extras().putCharSequence(name, value);
+        return this;
+    }
+
+    public CharSequence getCharSequenceExtra(String name) {
+        return extras == null ? null : extras.getCharSequence(name);
+    }
+
+    public Intent putStringArrayListExtra(String name, ArrayList<String> value) {
+        extras().putStringArrayList(name, value);
+        return this;
+    }
+
+    public ArrayList<String> getStringArrayListExtra(String name) {
+        return extras == null ? null : extras.getStringArrayList(name);
+    }
+
+    public Intent putExtra(String name, byte[] value) {
+        extras().putByteArray(name, value);
+        return this;
+    }
+
+    public byte[] getByteArrayExtra(String name) {
+        return extras == null ? null : extras.getByteArray(name);
+    }
+
+    public int describeContents() {
+        return 0;
+    }
+
+    public void writeToParcel(Parcel dest, int flags) {
+        dest.writeValue(this);
     }
 }

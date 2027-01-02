@@ -601,6 +601,77 @@ impl Pixmap {
             }
         }
     }
+
+    /// [`Pixmap::draw_pixmap`]과 같지만 돌리거나 뒤집어 그린다. `to`는 돌리기 전의 자리이고,
+    /// `matrix`(a, b, c, d, e, f)는 그 자리의 점 (x, y)를 이 그림의 점
+    /// (a·x + c·y + e, b·x + d·y + f)로 옮긴다. 이 그림의 점마다 거꾸로 옮겨 원본의 가장
+    /// 가까운 점을 쓴다.
+    pub fn draw_pixmap_turned(
+        &mut self,
+        source: &Pixmap,
+        from: Clip,
+        (left, top, right, bottom): (f32, f32, f32, f32),
+        matrix: [f32; 6],
+        alpha: u8,
+        clip: Clip,
+    ) {
+        let from = from.intersect(source.bounds());
+        let [a, b, c, d, e, f] = matrix;
+        let determinant = a * d - b * c;
+        let (span_x, span_y) = (right - left, bottom - top);
+        let numbers = [left, top, right, bottom, a, b, c, d, e, f];
+        if from.is_empty()
+            || alpha == 0
+            || !numbers.iter().all(|v| v.is_finite())
+            || determinant.abs() < 1e-9
+            || span_x <= 0.0
+            || span_y <= 0.0
+        {
+            return;
+        }
+        let map = |(x, y): (f32, f32)| (a * x + c * y + e, b * x + d * y + f);
+        let corners = [(left, top), (right, top), (right, bottom), (left, bottom)].map(map);
+        let low = |v: [f32; 4]| v.into_iter().fold(f32::INFINITY, f32::min);
+        let high = |v: [f32; 4]| v.into_iter().fold(f32::NEG_INFINITY, f32::max);
+        let to_int = |v: f32| v.clamp(-1e9, 1e9) as i32;
+        let area = Clip::new(
+            to_int(low(corners.map(|p| p.0)).floor()),
+            to_int(low(corners.map(|p| p.1)).floor()),
+            to_int(high(corners.map(|p| p.0)).ceil()),
+            to_int(high(corners.map(|p| p.1)).ceil()),
+        )
+        .intersect(clip)
+        .intersect(self.bounds());
+        if area.is_empty() {
+            return;
+        }
+        let (from_w, from_h) = (from.right - from.left, from.bottom - from.top);
+        let coverage = u32::from(alpha);
+        for y in area.top..area.bottom {
+            for x in area.left..area.right {
+                // 이 점을 돌리기 전의 자리로 되돌린다.
+                let (px, py) = (x as f32 + 0.5 - e, y as f32 + 0.5 - f);
+                let back_x = (d * px - c * py) / determinant;
+                let back_y = (a * py - b * px) / determinant;
+                let along_x = ((back_x - left) / span_x * from_w as f32).floor();
+                let along_y = ((back_y - top) / span_y * from_h as f32).floor();
+                if along_x < 0.0
+                    || along_y < 0.0
+                    || along_x >= from_w as f32
+                    || along_y >= from_h as f32
+                {
+                    continue;
+                }
+                let source_x = from.left + along_x as i32;
+                let source_y = from.top + along_y as i32;
+                let pixel = source.pixels[(source_y * source.width + source_x) as usize];
+                if pixel >> 24 != 0 {
+                    let target = (y * self.width + x) as usize;
+                    blend_pixel(&mut self.pixels[target], pixel, coverage);
+                }
+            }
+        }
+    }
 }
 
 #[cfg(test)]
@@ -825,5 +896,39 @@ mod tests {
         map.fill_polygons_with(&[square], false, 0xFFFFFFFF, true, all, Blend::Clear);
         assert_eq!(map.pixel(4, 4), Some(0), "안쪽은 비었다");
         assert_eq!(map.pixel(0, 0), Some(0xFF00FF00), "바깥은 그대로");
+    }
+
+    #[test]
+    fn a_turned_picture_lands_upside_down() {
+        // 2x1 그림(빨강, 파랑)을 반 바퀴 돌려 (2,1)~(4,2)에 그린다: 좌우가 바뀐다.
+        let mut picture = Pixmap::new(2, 1, 0).unwrap();
+        picture.pixels[0] = 0xffff0000;
+        picture.pixels[1] = 0xff0000ff;
+        let mut target = Pixmap::new(6, 4, 0).unwrap();
+        let whole = target.bounds();
+        // (x, y) → (6 - x, 4 - y): 가운데 (3, 2)를 중심으로 반 바퀴.
+        let matrix = [-1.0, 0.0, 0.0, -1.0, 6.0, 4.0];
+        target.draw_pixmap_turned(
+            &picture,
+            picture.bounds(),
+            (2.0, 2.0, 4.0, 3.0),
+            matrix,
+            255,
+            whole,
+        );
+        // 돌리기 전 자리 (2,2)~(4,3)은 (2,1)~(4,2)로 간다. 빨강은 오른쪽에.
+        assert_eq!(target.pixels[6 + 2], 0xff0000ff);
+        assert_eq!(target.pixels[6 + 3], 0xffff0000);
+        assert_eq!(target.pixels.iter().filter(|p| **p != 0).count(), 2);
+        // 넓이가 0이 되는 행렬에서는 아무것도 그리지 않는다.
+        target.draw_pixmap_turned(
+            &picture,
+            picture.bounds(),
+            (0.0, 0.0, 6.0, 4.0),
+            [0.0; 6],
+            255,
+            whole,
+        );
+        assert_eq!(target.pixels.iter().filter(|p| **p != 0).count(), 2);
     }
 }

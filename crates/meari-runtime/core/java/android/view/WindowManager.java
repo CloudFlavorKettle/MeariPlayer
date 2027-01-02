@@ -23,8 +23,33 @@ public interface WindowManager {
         public static final int LAYOUT_IN_DISPLAY_CUTOUT_MODE_NEVER = 2;
         public static final int LAYOUT_IN_DISPLAY_CUTOUT_MODE_ALWAYS = 3;
         public static final float BRIGHTNESS_OVERRIDE_NONE = -1.0f;
+        public static final float BRIGHTNESS_OVERRIDE_OFF = 0.0f;
+        public static final float BRIGHTNESS_OVERRIDE_FULL = 1.0f;
+        public static final int TYPE_BASE_APPLICATION = 1;
+        public static final int TYPE_APPLICATION = 2;
+        public static final int TYPE_APPLICATION_PANEL = 1000;
+        public static final int TYPE_SYSTEM_ALERT = 2003;
+        public static final int TYPE_APPLICATION_OVERLAY = 2038;
+        public static final int FLAG_NOT_FOCUSABLE = 0x00000008;
+        public static final int FLAG_NOT_TOUCHABLE = 0x00000010;
+        public static final int FLAG_NOT_TOUCH_MODAL = 0x00000020;
+        public static final int FLAG_DIM_BEHIND = 0x00000002;
+        public static final int FLAG_SHOW_WHEN_LOCKED = 0x00080000;
+        public static final int FLAG_DISMISS_KEYGUARD = 0x00400000;
+        public static final int FLAG_TURN_SCREEN_ON = 0x00200000;
+        public static final int FLAG_TRANSLUCENT_STATUS = 0x04000000;
+        public static final int FLAG_TRANSLUCENT_NAVIGATION = 0x08000000;
+        public static final int FLAG_HARDWARE_ACCELERATED = 0x01000000;
+        public static final int FLAG_FORCE_NOT_FULLSCREEN = 0x00000800;
 
         public int flags;
+        /** 창의 종류. 메아리의 앱 창은 언제나 보통 창이다. */
+        public int type = TYPE_APPLICATION;
+        public int format;
+        public int rotationAnimation;
+        public float buttonBrightness = BRIGHTNESS_OVERRIDE_NONE;
+        public float horizontalMargin;
+        public float verticalMargin;
         public int gravity;
         public int x;
         public int y;

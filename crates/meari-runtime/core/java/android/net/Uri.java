@@ -5,7 +5,7 @@
 package android.net;
 
 /** 주소 하나 (예: http://example.com/, file:///…). 글자 그대로 들고만 있는다. */
-public final class Uri implements Comparable<Uri> {
+public final class Uri implements Comparable<Uri>, android.os.Parcelable {
     public static final Uri EMPTY = new Uri("");
 
     private final String text;
@@ -76,5 +76,13 @@ public final class Uri implements Comparable<Uri> {
     @Override
     public String toString() {
         return text;
+    }
+
+    public int describeContents() {
+        return 0;
+    }
+
+    public void writeToParcel(android.os.Parcel dest, int flags) {
+        dest.writeValue(this);
     }
 }

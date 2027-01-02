@@ -639,9 +639,22 @@ fn measure_plain(
             let inner_w = shrink(width, pad_w);
             let inner_h = shrink(height, pad_h);
             let content = match kind {
-                GroupKind::Linear { vertical } => measure_linear(
-                    runtime, canvas, &children, vertical, inner_w, inner_h, depth,
-                )?,
+                GroupKind::Linear { vertical } => {
+                    // 표는 줄들의 칸 너비를 먼저 맞추고, 줄은 표가 정해 준 너비대로 칸을 잰다.
+                    let role = match view(runtime, object)?.table.as_deref() {
+                        Some(table) if !table.row => {
+                            table_columns(runtime, canvas, &children, inner_w, depth)?;
+                            TableRole::Table
+                        }
+                        Some(table) if !table.widths.is_empty() && !vertical => {
+                            TableRole::Row(table.widths.clone())
+                        }
+                        _ => TableRole::None,
+                    };
+                    measure_linear(
+                        runtime, canvas, &children, vertical, inner_w, inner_h, &role, depth,
+                    )?
+                }
                 GroupKind::Frame => {
                     measure_frame(runtime, canvas, &children, inner_w, inner_h, depth)?
                 }
@@ -717,6 +730,106 @@ fn shrink(spec: Spec, by: i32) -> Spec {
 /// 한 줄로 놓는 자식들을 측정하고 내용 전체의 크기를 돌려준다.
 ///
 /// 아래에서 "길이"는 늘어놓는 방향(세로 배치면 높이), "폭"은 그 반대 방향이다.
+/// 한 줄로 늘어놓는 뷰가 표에서 맡은 일.
+enum TableRole {
+    None,
+    /// 표: 줄들은 언제나 표만큼 넓다.
+    Table,
+    /// 표의 줄: 칸마다 표가 정해 준 너비 (바깥 여백 포함).
+    Row(Vec<i32>),
+}
+
+/// 표의 줄들을 보고 칸마다의 너비를 정해 줄들에 적어 둔다. 칸의 너비는 그 칸에 든 것 가운데
+/// 가장 넓은 것이고, 자리가 남으면 늘어나는 칸들(`stretchColumns`)이 똑같이 나눠 받고,
+/// 모자라면 줄어드는 칸들(`shrinkColumns`)이 똑같이 줄어든다.
+fn table_columns(
+    runtime: &mut Runtime,
+    canvas: &mut dyn Canvas,
+    rows: &[ObjRef],
+    width: Spec,
+    depth: usize,
+) -> Result<()> {
+    let kind = GroupKind::Linear { vertical: false };
+    let mut columns: Vec<i32> = Vec::new();
+    let mut table_rows = Vec::new();
+    for &row in rows {
+        let data = view(runtime, row)?;
+        if !data.table.as_deref().is_some_and(|table| table.row) {
+            continue;
+        }
+        let cells = match &data.widget {
+            Widget::Group { children, .. } => present(runtime, children)?,
+            _ => Vec::new(),
+        };
+        // 줄의 안쪽 여백은 모든 줄이 같다고 보고 첫 칸과 마지막 칸 밖에 둔다.
+        for (index, &cell) in cells.iter().enumerate() {
+            let layout = layout_of(runtime, cell, kind)?;
+            let margin = layout.margin[0] + layout.margin[2];
+            // 칸의 너비는 표가 정한다: 칸에 적힌 너비는 보지 않고 내용만큼으로 잰다.
+            let size = measure(
+                runtime,
+                canvas,
+                cell,
+                Spec::AtMost(UNBOUNDED),
+                Spec::AtMost(UNBOUNDED).for_child(0, layout.height),
+                depth + 2,
+            )?;
+            if columns.len() <= index {
+                columns.resize(index + 1, 0);
+            }
+            columns[index] = columns[index].max(size.width + margin);
+        }
+        table_rows.push(row);
+    }
+    let (stretch, shrink) = match table_rows.first() {
+        Some(&row) => match view(runtime, row)?.parent {
+            Parent::View(table) => match view(runtime, table)?.table.as_deref() {
+                Some(table) => (table.stretch.clone(), table.shrink.clone()),
+                None => Default::default(),
+            },
+            _ => Default::default(),
+        },
+        None => Default::default(),
+    };
+    let padding = |runtime: &Runtime, row: ObjRef| -> Result<i32> {
+        let padding = padding_of(view(runtime, row)?);
+        Ok(padding[0] + padding[2])
+    };
+    let row_padding = match table_rows.first() {
+        Some(&row) => padding(runtime, row)?,
+        None => 0,
+    };
+    let total: i32 = columns.iter().sum();
+    let spread = |columns: &mut Vec<i32>, which: &super::Columns, mut amount: i32| {
+        let chosen: Vec<usize> = (0..columns.len())
+            .filter(|&column| which.contains(column))
+            .collect();
+        let mut left = chosen.len() as i32;
+        for column in chosen {
+            let share = amount / left;
+            // 줄어들 때 칸이 0보다 좁아지지는 않는다.
+            let share = share.max(-columns[column]);
+            columns[column] += share;
+            amount -= share;
+            left -= 1;
+        }
+    };
+    match width {
+        Spec::Exactly(available) | Spec::AtMost(available) if total + row_padding > available => {
+            spread(&mut columns, &shrink, available - row_padding - total);
+        }
+        Spec::Exactly(available) => spread(&mut columns, &stretch, available - row_padding - total),
+        Spec::AtMost(_) => {}
+    }
+    for row in table_rows {
+        if let Some(table) = &mut view_mut(runtime, row)?.table {
+            table.widths = columns.clone();
+        }
+    }
+    Ok(())
+}
+
+#[allow(clippy::too_many_arguments)]
 fn measure_linear(
     runtime: &mut Runtime,
     canvas: &mut dyn Canvas,
@@ -724,6 +837,7 @@ fn measure_linear(
     vertical: bool,
     width: Spec,
     height: Spec,
+    table: &TableRole,
     depth: usize,
 ) -> Result<Size> {
     let kind = GroupKind::Linear { vertical };
@@ -774,8 +888,29 @@ fn measure_linear(
     let mut widest = 0;
     let mut total_weight = 0.0;
     let mut lengths = Vec::with_capacity(children.len());
-    for &child in children {
-        let layout = layout_of(runtime, child, kind)?;
+    for (index, &child) in children.iter().enumerate() {
+        let mut layout = layout_of(runtime, child, kind)?;
+        match table {
+            TableRole::None => {}
+            // 표의 줄은 언제나 표만큼 넓다.
+            TableRole::Table => {
+                let is_row = view(runtime, child)?
+                    .table
+                    .as_deref()
+                    .is_some_and(|table| table.row);
+                if is_row {
+                    layout.width = Dim::Match;
+                }
+            }
+            // 칸은 표가 정해 준 너비를 갖는다 (몫은 보지 않는다).
+            TableRole::Row(widths) => {
+                if let Some(&width) = widths.get(index) {
+                    let margin = layout.margin[0] + layout.margin[2];
+                    layout.width = Dim::Exact((width - margin).max(0));
+                    layout.weight = 0.0;
+                }
+            }
+        }
         let (margin_main, margin_cross, want_main, want_cross) = wants(&layout);
         total_weight += layout.weight.max(0.0);
         // 몫(weight)을 가진 자식이 나온 뒤로는, 폰에서처럼 앞의 자식들이 쓴 자리를 빼지
